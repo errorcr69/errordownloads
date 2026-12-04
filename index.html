@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>errordownloads — Video Downloader</title>
+<meta name="description" content="Download videos from YouTube, TikTok, Instagram, X and 1000+ sites in the quality, frame rate and format you choose. Free.">
+<meta name="theme-color" content="#0b0a1f">
+<meta property="og:title" content="errordownloads — Video Downloader">
+<meta property="og:description" content="Paste a link, pick the quality, download. Free, works on phones and computers.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c9bff'/%3E%3Cstop offset='1' stop-color='%23e264c9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M32 14v26m-11-11 11 11 11-11M18 48h28' stroke='white' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   /* ---------- Glass UI ---------- */
   :root {
@@ -163,6 +169,27 @@
   .group:hover { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.13); }
   .bar div { transition: width .6s cubic-bezier(.2,.8,.2,1); }
   html { scroll-behavior: smooth; }
+  /* Connection speed test */
+  #speed { margin-top: 20px; padding: 18px 20px; animation: rise .9s cubic-bezier(.2,.8,.2,1) .24s both; }
+  .sp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .sp-title { font-weight: 700; font-size: 15px; letter-spacing: .2px; }
+  .sp-title small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  #sp-run { padding: 8px 14px; font-size: 13px; border-radius: 99px; }
+  .sp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+  .sp-cell { padding: 12px 14px; border-radius: 16px; background: rgba(255,255,255,.035); border: 1px solid var(--edge-soft); min-width: 0; }
+  .sp-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: rgba(255,255,255,.55); font-weight: 700; }
+  .sp-val { margin-top: 6px; white-space: nowrap; }
+  .sp-val b { font-size: 28px; font-weight: 800; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+  .sp-val small { color: var(--muted); font-size: 12px; margin-left: 3px; }
+  .sp-bar { height: 5px; margin-top: 10px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .sp-bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent3), var(--accent), var(--accent2));
+              box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 70%, transparent); transition: width .35s cubic-bezier(.2,.8,.2,1); }
+  .sp-cell.live { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 22px -6px var(--accent); }
+  .sp-cell.live b { animation: blinkv 1s ease-in-out infinite; }
+  @keyframes blinkv { 50% { opacity: .65; } }
+  #sp-verdict { margin-top: 12px; font-size: 13px; color: var(--muted); min-height: 1.2em; }
+  #sp-verdict strong { color: var(--text); }
+  @media (max-width: 560px) { .sp-grid { gap: 6px; } .sp-cell { padding: 10px; } .sp-val b { font-size: 21px; } .sp-lbl { font-size: 10px; letter-spacing: .6px; } }
   @media (prefers-reduced-motion: reduce) { #scene * { animation: none !important; } h1, .sub, #form, footer, #info, .group, .msg, #progress { animation: none !important; } }
 </style>
 </head>
@@ -680,6 +707,19 @@
     <div id="done" class="msg ok hidden"></div>
   </section>
 
+  <section id="speed" class="glass" aria-live="polite">
+    <div class="sp-head">
+      <div class="sp-title">⚡ Your internet speed<small>Checks how fast your Wi-Fi or mobile data is right now</small></div>
+      <button type="button" class="ghost" id="sp-run">Start test</button>
+    </div>
+    <div class="sp-grid">
+      <div class="sp-cell" id="sp-c-down"><div class="sp-lbl">↓ Download</div><div class="sp-val"><b id="sp-down">–</b><small>Mbps</small></div><div class="sp-bar"><i id="sp-b-down"></i></div></div>
+      <div class="sp-cell" id="sp-c-up"><div class="sp-lbl">↑ Upload</div><div class="sp-val"><b id="sp-up">–</b><small>Mbps</small></div><div class="sp-bar"><i id="sp-b-up"></i></div></div>
+      <div class="sp-cell" id="sp-c-ping"><div class="sp-lbl">◷ Ping</div><div class="sp-val"><b id="sp-ping">–</b><small>ms</small></div><div class="sp-bar"><i id="sp-b-ping"></i></div></div>
+    </div>
+    <div id="sp-verdict"></div>
+  </section>
+
   <footer>Downloads in the highest quality available.<br>Only download videos you own or have permission to save.</footer>
 </main>
 
@@ -1029,6 +1069,137 @@ async function poll(id) {
     setProgress(s.percent, label, detail, s.percent === 0);
   }
 }
+
+// ---- auto-fetch right after pasting a link ----
+$('url').addEventListener('paste', () => setTimeout(() => { if (/^https?:\/\/\S+$/i.test($('url').value.trim())) $('form').requestSubmit(); }, 50));
+const pasteBtn = $('paste').onclick;
+$('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.test($('url').value.trim())) $('form').requestSubmit(); };
+
+// ======================= Internet speed test =======================
+// Measures the visitor's own connection against Cloudflare's free speed-test servers (closest one to them).
+// The visitor only sees their speeds. The result is also sent to this site's private owner log.
+(() => {
+  const SRV = 'https://speed.cloudflare.com';
+  const btn = $('sp-run'), verdict = $('sp-verdict');
+  let running = false;
+  const fmt = v => v >= 100 ? v.toFixed(0) : v.toFixed(1);
+  const barMbps = v => Math.min(100, Math.log10(1 + v) / 3 * 100);        // log scale up to 1000 Mbps
+  function setVal(k, v, bar) { $('sp-' + k).textContent = v; $('sp-b-' + k).style.width = bar + '%'; }
+  function live(k, on) { $('sp-c-' + k).classList.toggle('live', on); }
+  // smooth number animation
+  const shown = { down: 0, up: 0 };
+  function tween(k, target) {
+    const from = shown[k], t0 = performance.now();
+    (function step(now) {
+      const p = Math.min(1, (now - t0) / 350), v = from + (target - from) * (1 - (1 - p) ** 3);
+      shown[k] = v; setVal(k, fmt(v), barMbps(v));
+      if (p < 1) requestAnimationFrame(step);
+    })(t0);
+  }
+
+  async function ping() {
+    const times = [];
+    for (let i = 0; i < 8; i++) {
+      const t = performance.now();
+      await fetch(SRV + '/__down?bytes=0&r=' + Math.random(), { cache: 'no-store' });
+      times.push(performance.now() - t);
+    }
+    times.shift();                                   // first request also opens the connection
+    times.sort((a, b) => a - b);
+    return times[Math.floor(times.length / 2)];
+  }
+
+  async function download() {
+    const LIMIT_MS = 7000, LIMIT_BYTES = 50e6;
+    const t0 = performance.now(); let bytes = 0, stop = false, lastUi = 0;
+    const ctrls = [];
+    async function stream() {
+      while (!stop) {
+        const c = new AbortController(); ctrls.push(c);
+        try {
+          const r = await fetch(SRV + '/__down?bytes=25000000&r=' + Math.random(), { cache: 'no-store', signal: c.signal });
+          const rd = r.body.getReader();
+          while (true) {
+            const { done, value } = await rd.read();
+            if (done) break;
+            bytes += value.length;
+            const el = performance.now() - t0;
+            if (el > LIMIT_MS || bytes > LIMIT_BYTES) { stop = true; ctrls.forEach(x => x.abort()); break; }
+            if (el - lastUi > 150 && el > 300) { lastUi = el; tween('down', bytes * 8 / (el / 1000) / 1e6); }
+          }
+        } catch { if (!stop) throw new Error('download'); }
+      }
+    }
+    await Promise.all([stream(), stream(), stream(), stream()]);
+    return bytes * 8 / ((performance.now() - t0) / 1000) / 1e6;
+  }
+
+  function upload() {
+    const LIMIT_MS = 6000, LIMIT_BYTES = 24e6, CHUNK = 4e6;
+    const body = new Uint8Array(CHUNK);
+    for (let i = 0; i < CHUNK; i += 65536) crypto.getRandomValues(body.subarray(i, Math.min(CHUNK, i + 65536)));
+    const t0 = performance.now(); let done = 0, stop = false;
+    const inFlight = new Map();
+    const total = () => done + [...inFlight.values()].reduce((a, b) => a + b, 0);
+    return new Promise(resolve => {
+      let workers = 3;
+      function next(id) {
+        const el = performance.now() - t0;
+        if (stop || el > LIMIT_MS || total() > LIMIT_BYTES) { stop = true; if (--workers === 0) resolve(total() * 8 / ((performance.now() - t0) / 1000) / 1e6); return; }
+        const x = new XMLHttpRequest();
+        x.open('POST', SRV + '/__up?r=' + Math.random());
+        x.upload.onprogress = e => {
+          inFlight.set(id, e.loaded);
+          const el2 = performance.now() - t0;
+          if (el2 > 300) tween('up', total() * 8 / (el2 / 1000) / 1e6);
+          if (el2 > LIMIT_MS) { stop = true; x.abort(); }
+        };
+        const fin = ok => { if (ok) done += CHUNK; inFlight.delete(id); next(id); };
+        x.onload = () => fin(true); x.onerror = () => fin(false); x.onabort = () => fin(false);
+        x.send(body);
+      }
+      for (let i = 0; i < 3; i++) next(i);
+    });
+  }
+
+  function describe(d) {
+    if (d >= 100) return '<strong>Excellent.</strong> 4K and 8K videos download in seconds.';
+    if (d >= 25) return '<strong>Very good.</strong> 4K downloads are quick.';
+    if (d >= 10) return '<strong>Good.</strong> HD and Full-HD downloads are quick; 4K takes a little longer.';
+    if (d >= 3) return '<strong>OK.</strong> HD works fine; big 4K files will take a while.';
+    return '<strong>Slow.</strong> Try smaller resolutions like 480p or audio only.';
+  }
+
+  async function run() {
+    if (running) return;
+    running = true; btn.disabled = true; btn.textContent = 'Testing…';
+    shown.down = shown.up = 0;
+    ['down', 'up', 'ping'].forEach(k => setVal(k, '–', 0));
+    let d = 0, u = 0, p = 0;
+    try {
+      verdict.textContent = 'Measuring ping…'; live('ping', true);
+      p = await ping(); live('ping', false);
+      setVal('ping', p.toFixed(0), Math.max(4, 100 - Math.log10(1 + p) / Math.log10(500) * 100));
+      verdict.textContent = 'Measuring download speed…'; live('down', true);
+      d = await download(); live('down', false); tween('down', d);
+      verdict.textContent = 'Measuring upload speed…'; live('up', true);
+      u = await upload(); live('up', false); tween('up', u);
+      verdict.innerHTML = describe(d);
+      fetch('/api/speedlog?' + new URLSearchParams({ down: d.toFixed(1), up: u.toFixed(1), ping: p.toFixed(0) })).catch(() => {});
+    } catch {
+      ['down', 'up', 'ping'].forEach(k => live(k, false));
+      verdict.textContent = 'The speed test could not reach the test server. Check your connection and try again.';
+    } finally {
+      running = false; btn.disabled = false; btn.textContent = 'Test again';
+    }
+  }
+  btn.onclick = run;
+  // Run once automatically on Wi-Fi / wired connections. On mobile data or "data saver" we wait for a tap,
+  // so nobody's data plan is used without asking.
+  const conn = navigator.connection || {};
+  if (!conn.saveData && conn.type !== 'cellular') setTimeout(run, 1800);
+  else verdict.textContent = 'Tap "Start test" to check your speed (uses up to about 75 MB of data).';
+})();
 </script>
 </body>
 </html>

@@ -50,6 +50,72 @@ def log(*a):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, flush=True)
 
 
+# ---------- private visitor log (only the site owner sees it; visitors are never shown any IP) ----------
+# Every visit, lookup, download and speed test is written to the Render "Logs" page and kept in memory.
+# Optional, set in Render -> Environment by the owner (never stored in the code):
+#   ADMIN_KEY            -> private page  /admin?key=<ADMIN_KEY>  listing recent visitors
+#   GMAIL_USER, GMAIL_APP_PASSWORD, NOTIFY_TO -> e-mail digest of new visitor activity every 30 minutes
+ADMIN_KEY = os.environ.get("ADMIN_KEY", "")
+visits = []          # newest last, capped
+mail_queue = []
+visit_lock = threading.Lock()
+
+
+def track(ip, kind, detail=""):
+    detail = re.sub(r"[\r\n\t]+", " ", str(detail))[:300]
+    log("VISITOR", ip, kind, detail)
+    row = (time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()), ip, kind, detail)
+    with visit_lock:
+        visits.append(row)
+        del visits[:-2000]
+        if os.environ.get("GMAIL_APP_PASSWORD"):
+            mail_queue.append(row)
+            del mail_queue[:-1000]
+
+
+def mail_digest():
+    import smtplib
+    from email.message import EmailMessage
+    while True:
+        time.sleep(1800)
+        user, pw = os.environ.get("GMAIL_USER", ""), os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
+        to = os.environ.get("NOTIFY_TO", "") or user
+        if not (user and pw):
+            continue
+        with visit_lock:
+            rows, mail_queue[:] = list(mail_queue), []
+        if not rows:
+            continue
+        try:
+            msg = EmailMessage()
+            msg["Subject"] = "errordownloads: %d new visitor events" % len(rows)
+            msg["From"], msg["To"] = user, to
+            msg.set_content("\n".join("  ".join(r) for r in rows))
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as s:
+                s.login(user, pw)
+                s.send_message(msg)
+            log("visitor e-mail sent:", len(rows), "events")
+        except Exception as e:
+            log("visitor e-mail failed:", e)
+            with visit_lock:
+                mail_queue[:0] = rows
+
+
+def admin_page():
+    import html
+    with visit_lock:
+        rows = list(reversed(visits))
+    ips = len({r[1] for r in rows})
+    trs = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % tuple(html.escape(c) for c in r) for r in rows)
+    return ("""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>errordownloads - visitors</title><style>
+body{font:14px system-ui,sans-serif;background:#0b0d18;color:#e8ebf6;margin:20px}h1{font-size:20px}
+table{border-collapse:collapse;width:100%%}td,th{padding:6px 8px;border-bottom:1px solid #2a2f45;text-align:left;vertical-align:top}
+th{color:#9aa3c7;font-weight:600}td:nth-child(4){word-break:break-all;color:#b9c0dd}</style></head><body>
+<h1>Visitors (since last restart)</h1><p>%d events from %d different IPs. Newest first.</p>
+<table><tr><th>Time</th><th>IP</th><th>What</th><th>Details</th></tr>%s</table></body></html>""" % (len(rows), ips, trs)).encode("utf-8")
+
+
 # ---------- helpers ----------
 def run_tool(cmd, out_path, err_path):
     with open(out_path, "wb") as out, open(err_path, "wb") as err:
@@ -567,16 +633,29 @@ class Handler(BaseHTTPRequestHandler):
         path, ip = u.path, self.client_ip()
         try:
             if path == "/":
-                log(ip, "page", self.headers.get("User-Agent", "")[:120])
+                if self.command == "GET":
+                    track(ip, "visit", self.headers.get("User-Agent", "")[:160])
                 return self.send_body(INDEX, "text/html; charset=utf-8")
             if path == "/api/info":
                 if qs.get("id"):
                     return self.send_json(*info_result(qs["id"]))
-                log(ip, "lookup", qs.get("url", "")[:200])
+                track(ip, "lookup", qs.get("url", "")[:200])
                 return self.send_json(*start_info(qs.get("url", "")))
             if path == "/api/start":
-                log(ip, "download", qs.get("url", "")[:200], "q=%s fmt=%s" % (qs.get("q"), qs.get("fmt")))
+                track(ip, "download", "%s  q=%s fmt=%s" % (qs.get("url", "")[:200], qs.get("q"), qs.get("fmt")))
                 return self.send_json(*start_download(qs))
+            if path == "/api/speedlog":
+                def num(k):
+                    try:
+                        return "%.1f" % max(0.0, min(100000.0, float(qs.get(k, ""))))
+                    except ValueError:
+                        return "?"
+                track(ip, "speedtest", "down %s Mbps, up %s Mbps, ping %s ms" % (num("down"), num("up"), num("ping")))
+                return self.send_json(200, {"ok": True})
+            if path == "/admin":
+                if not ADMIN_KEY or qs.get("key", "") != ADMIN_KEY:
+                    return self.send_json(404, {"error": "Not found"})
+                return self.send_body(admin_page(), "text/html; charset=utf-8", extra={"X-Robots-Tag": "noindex"})
             if path == "/api/status":
                 return self.send_json(*get_status(qs.get("id", "")))
             if path == "/api/file":
@@ -597,6 +676,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=housekeeping, daemon=True).start()
     threading.Thread(target=stay_awake, daemon=True).start()
+    threading.Thread(target=mail_digest, daemon=True).start()
     srv =ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     log("errordownloads running on port", PORT)
