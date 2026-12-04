@@ -1,0 +1,1068 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>errordownloads — Video Downloader</title>
+<style>
+  /* ---------- Glass UI ---------- */
+  :root {
+    --bg: #070912;
+    --glass: rgba(255,255,255,.07); --glass-strong: rgba(255,255,255,.11); --glass-hover: rgba(255,255,255,.16);
+    --edge: rgba(255,255,255,.16); --edge-soft: rgba(255,255,255,.09);
+    --text: #f2f4fb; --muted: rgba(225,230,245,.62);
+    --accent: #7c9bff; --accent2: #b06cff; --accent3: #36d6c3;
+    --ok: #4be0a0; --err: #ff7a85;
+    --blur: blur(22px) saturate(160%);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    background: var(--bg); color: var(--text); display: flex; justify-content: center; padding: 56px 16px 40px;
+    overflow-x: hidden;
+  }
+  /* Background scene: a brand-new generated background fades in every 30 seconds */
+  #scene { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--bg); }
+  #scene .layer { position: absolute; inset: 0; overflow: hidden; opacity: 0; transition: opacity 2.5s ease; }
+  #scene .layer.show { opacity: 1; }
+  #scene .blob { position: absolute; border-radius: 50%; filter: blur(90px); animation: drift var(--d, 24s) ease-in-out infinite alternate; }
+  @keyframes drift { to { transform: translate(var(--fx, 60px), var(--fy, 40px)) scale(1.15); } }
+  @keyframes pan   { to { background-position: var(--px, 0px) var(--py, 0px); } }
+  @keyframes spin  { to { transform: rotate(360deg); } }
+  @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.18); } }
+  @keyframes sway  { from { translate: -90px 0; } to { translate: 90px 0; } }
+  /* Slow "Ken Burns" zoom on photo wallpapers */
+  @keyframes kb { from { transform: scale(1.12) translate(var(--kx, 0), var(--ky, 0)); } to { transform: scale(1); } }
+  /* Photo credit */
+  #credit { position: fixed; left: 12px; bottom: 10px; z-index: 40; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+            font-size: 11px; color: rgba(255,255,255,.75); text-decoration: none; padding: 5px 10px; border-radius: 99px;
+            background: rgba(10,12,24,.35); border: 1px solid var(--edge-soft); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  #credit:hover { color: #fff; }
+  .sub, footer { text-shadow: 0 1px 3px rgba(0,0,0,.85), 0 0 18px rgba(0,0,0,.6); }
+  footer { color: rgba(235,240,255,.85); }
+  footer { margin-bottom: 30px; }   /* room for the photo credit */
+  /* Small particles flying over the whole page */
+  #fx { position: fixed; inset: 0; z-index: 50; pointer-events: none; }
+  .glass {
+    background: linear-gradient(145deg, rgba(255,255,255,.12), rgba(255,255,255,.04)), rgba(12,14,28,.38);
+    backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+    border: 1px solid var(--edge); border-radius: 22px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  main { width: 100%; max-width: 760px; }
+  h1 { font-size: 46px; margin: 0 0 6px; letter-spacing: -1px; text-align: center; font-weight: 800; }
+  h1 span { background: linear-gradient(90deg, #a9bcff, #d7a8ff 50%, #8ff3e5); -webkit-background-clip: text; background-clip: text; color: transparent;
+            filter: drop-shadow(0 4px 24px rgba(140,120,255,.45)); }
+  .sub { color: var(--muted); text-align: center; margin: 0 0 30px; }
+  form { display: flex; gap: 8px; padding: 8px; border-radius: 18px; }
+  input {
+    flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text);
+    font-size: 16px; padding: 12px 12px;
+  }
+  input::placeholder { color: rgba(255,255,255,.4); }
+  button {
+    border: 0; border-radius: 12px; padding: 12px 18px; font-size: 15px; font-weight: 600; cursor: pointer; color: #fff;
+    background: linear-gradient(120deg, var(--accent), var(--accent2));
+    box-shadow: 0 6px 22px rgba(140,110,255,.35), inset 0 1px 0 rgba(255,255,255,.25);
+    transition: transform .12s, filter .15s, opacity .15s, background .15s, border-color .15s;
+  }
+  button:hover { filter: brightness(1.12); }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .45; cursor: default; filter: none; transform: none; }
+  button.ghost { background: var(--glass-strong); box-shadow: none; border: 1px solid var(--edge-soft); font-weight: 500; }
+  .card { margin-top: 20px; padding: 20px; }
+  .hidden { display: none !important; }
+  .meta { display: flex; gap: 16px; }
+  .meta img { width: 210px; aspect-ratio: 16/9; object-fit: cover; border-radius: 14px; background: var(--glass); flex-shrink: 0;
+              border: 1px solid var(--edge-soft); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+  .meta h2 { font-size: 18px; margin: 2px 0 10px; line-height: 1.35; word-break: break-word; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { font-size: 12px; color: var(--text); background: var(--glass-strong); border: 1px solid var(--edge-soft); padding: 4px 10px; border-radius: 99px; }
+  .group { margin-top: 18px; padding: 14px 16px 16px; border-radius: 16px; background: rgba(255,255,255,.035); border: 1px solid var(--edge-soft); }
+  .group-title { font-size: 11px; text-transform: uppercase; letter-spacing: 1.4px; color: rgba(255,255,255,.5); font-weight: 700; margin-bottom: 2px; }
+  .label { font-size: 13px; color: var(--muted); }
+  .opt-row { display: grid; grid-template-columns: 112px 1fr; gap: 10px; align-items: start; margin-top: 10px; }
+  .opt-row .label { margin: 9px 0 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: var(--glass); border: 1px solid var(--edge-soft); color: var(--text); font-weight: 500; font-size: 14px;
+          padding: 8px 14px; border-radius: 99px; box-shadow: none; backdrop-filter: blur(6px); }
+  .chip:hover { background: var(--glass-hover); filter: none; }
+  .chip.on { background: linear-gradient(120deg, rgba(124,155,255,.45), rgba(176,108,255,.45)); border-color: rgba(190,175,255,.7);
+             font-weight: 600; box-shadow: 0 0 18px rgba(150,120,255,.35), inset 0 1px 0 rgba(255,255,255,.25); }
+  .chip small { color: rgba(255,255,255,.55); font-weight: 400; margin-left: 4px; }
+  .chip.on small { color: rgba(255,255,255,.8); }
+  #dl { width: 100%; margin-top: 18px; padding: 15px; font-size: 16px; border-radius: 14px;
+        background: linear-gradient(120deg, #6f8dff, #a660ff 60%, #e264c9); }
+  select, .time {
+    background: var(--glass-strong); color: var(--text); border: 1px solid var(--edge-soft); border-radius: 12px;
+    padding: 9px 12px; font-size: 14px; outline: 0;
+  }
+  select option { background: #1a1d2e; }
+  #o-lang { margin-top: 8px; width: 100%; max-width: 360px; }
+  .trim { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .time { width: 110px; flex: none; }
+  .time:focus, select:focus { border-color: rgba(190,175,255,.7); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  #conv-hint { color: #ffd479; }
+  @media (max-width: 560px) { .opt-row { grid-template-columns: 1fr; gap: 4px; } }
+  .bar { height: 10px; background: rgba(255,255,255,.08); border-radius: 99px; overflow: hidden; margin: 14px 0 8px; border: 1px solid var(--edge-soft); }
+  .bar div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent3), var(--accent), var(--accent2)); transition: width .3s;
+             box-shadow: 0 0 14px rgba(124,155,255,.7); }
+  .bar.indeterminate div { width: 35%; animation: slide 1.1s infinite ease-in-out; }
+  @keyframes slide { from { margin-left: -35%; } to { margin-left: 100%; } }
+  .row { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
+  .msg { margin-top: 14px; padding: 12px 14px; border-radius: 14px; font-size: 14px; backdrop-filter: var(--blur); }
+  .msg.err { background: rgba(255,90,110,.12); color: var(--err); border: 1px solid rgba(255,122,133,.35); }
+  .msg.ok { background: rgba(75,224,160,.12); color: var(--ok); border: 1px solid rgba(75,224,160,.35); }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 36px; line-height: 1.6; }
+  @media (max-width: 560px) { .meta { flex-direction: column; } .meta img { width: 100%; } h1 { font-size: 34px; } .group { padding: 12px; } }
+  @media (prefers-reduced-motion: reduce) { #scene * { animation: none !important; } }
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<canvas id="fx"></canvas>
+<a id="credit" class="hidden" target="_blank" rel="noopener"></a>
+<style>
+  /* Wallpaper "enhance" look: punchier colours, colour grade, moving light sweep, light leaks, vignette */
+  #scene .ph { position: absolute; inset: -3%; background-position: center; background-size: cover; background-repeat: no-repeat;
+               filter: saturate(1.35) contrast(1.12) brightness(.9); animation: kb 20s ease-out forwards; }
+  #scene canvas.live { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #scene .grade { position: absolute; inset: 0; mix-blend-mode: soft-light; }
+  #scene .shade { position: absolute; inset: 0; background: linear-gradient(rgba(4,6,14,.30), rgba(4,6,14,.12) 40%, rgba(4,6,14,.55)); }
+  #scene .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, transparent 40%, rgba(2,3,8,.78) 100%); }
+  #scene .sweep { position: absolute; top: -60%; bottom: -60%; width: 30%; left: -40%; transform: rotate(18deg); mix-blend-mode: screen;
+                  background: linear-gradient(90deg, transparent, rgba(255,255,255,.10), transparent); animation: sweep 6s ease-in-out infinite; }
+  @keyframes sweep { 0% { left: -40%; } 55%, 100% { left: 120%; } }
+  #scene .leak { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(70px); mix-blend-mode: screen; opacity: .30;
+                 animation: drift var(--d, 12s) ease-in-out infinite alternate; }
+</style>
+<script>
+// ======================= Live wallpapers =======================
+// Every 15 seconds a new wallpaper fades in, rotating NATURE -> FOOTBALL -> GAMING:
+//   nature   = real photos (Wikimedia Commons featured pictures), colour-enhanced
+//   football = real football photos (Commons quality images) or an animated night-stadium scene
+//   gaming   = animated neon scenes (synthwave arena, rainy neon city)
+// Animated scenes are generated fresh with random colours/layouts every time, and photos already shown
+// in this browser are skipped, so an old wallpaper never comes back.
+(() => {
+  const CHANGE_MS = 15000;
+  const scene = document.getElementById('scene');
+  const R = (a, b) => a + Math.random() * (b - a);
+  const pick = a => a[Math.random() * a.length | 0];
+  const hsl = (h, s, l, a = 1) => `hsla(${(((h % 360) + 360) % 360).toFixed(0)},${s}%,${l}%,${a})`;
+  const el = (cls, css = '') => { const d = document.createElement('div'); if (cls) d.className = cls; d.style.cssText = css; return d; };
+  const off = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
+  let n; try { n = Number(localStorage.getItem('ed-bg-n')) || 0; } catch { n = 0; }
+  const saveN = () => { try { localStorage.setItem('ed-bg-n', n); } catch {} };
+
+  // ---------- animation loop for live canvas scenes (capped at ~30 fps to stay light on phones) ----------
+  const live = new Set(); let lastFrame = 0;
+  (function loop(ts) {
+    requestAnimationFrame(loop);
+    if (ts - lastFrame < 33 || document.hidden) return;
+    lastFrame = ts;
+    for (const s of live) s.draw(ts / 1000);
+  })(0);
+
+  function canvasScene(build) {
+    const scale = Math.min(devicePixelRatio || 1, 1.5);
+    const W = Math.round(innerWidth * scale), H = Math.round(innerHeight * scale);
+    const c = document.createElement('canvas'); c.className = 'live'; c.width = W; c.height = H;
+    const s = { canvas: c, ...build(c.getContext('2d'), W, H) };
+    s.draw(performance.now() / 1000);
+    return s;
+  }
+
+  // ---------- FOOTBALL: night stadium with floodlights, sweeping beams, haze and camera flashes ----------
+  function stadium(ctx, W, H) {
+    const h = pick([210, 220, 235, 260, 190, 280]) + R(-10, 10);
+    const teamA = hsl(R(0, 360), 90, 58), teamB = hsl(R(0, 360), 90, 62);
+    const hy = H * R(.5, .57), top = hy - H * R(.22, .3), y0 = top - H * .05, yc = top + H * .05;
+    const roof = x => { const u = x / W; return y0 + 2 * (1 - u) * u * (yc - y0); };
+    const [bg, b] = off(W, H);
+    let g = b.createLinearGradient(0, 0, 0, hy); g.addColorStop(0, hsl(h, 60, 4)); g.addColorStop(1, hsl(h, 55, 14));
+    b.fillStyle = g; b.fillRect(0, 0, W, hy);
+    for (let i = 0; i < 120; i++) { b.fillStyle = `rgba(255,255,255,${R(.1, .5)})`; b.fillRect(R(0, W), R(0, top * .8), 1, 1); }
+    // stands + roof
+    b.fillStyle = hsl(h, 30, 6); b.beginPath(); b.moveTo(0, y0); b.quadraticCurveTo(W / 2, yc, W, y0); b.lineTo(W, hy); b.lineTo(0, hy); b.fill();
+    b.strokeStyle = hsl(h, 60, 45, .5); b.lineWidth = 2; b.beginPath(); b.moveTo(0, y0); b.quadraticCurveTo(W / 2, yc, W, y0); b.stroke();
+    for (let k = 1; k < 4; k++) { const y = top + (hy - top) * k / 4; b.fillStyle = 'rgba(255,255,255,.05)'; b.fillRect(0, y, W, 2); }
+    // crowd
+    const crowd = Math.min(14000, W * H / 90) | 0;
+    for (let i = 0; i < crowd; i++) {
+      const x = Math.random() * W, y = top + (hy - top) * Math.random();
+      if (y < roof(x) + 6) continue;
+      b.globalAlpha = R(.25, .75);
+      b.fillStyle = Math.random() < .4 ? teamA : Math.random() < .5 ? teamB : hsl(R(0, 360), 15, R(35, 75));
+      b.fillRect(x, y, R(1, 2.4), R(1, 2.4));
+    }
+    b.globalAlpha = 1;
+    // ad boards glow strip
+    g = b.createLinearGradient(0, 0, W, 0);
+    for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, i % 2 ? teamA : teamB);
+    b.globalAlpha = .55; b.fillStyle = g; b.fillRect(0, hy - 6, W, 6); b.globalAlpha = 1;
+    // pitch in perspective with mowing stripes
+    const farL = W * .16, farR = W * .84, nearL = -W * .45, nearR = W * 1.45;
+    const L = y => farL + (nearL - farL) * (y - hy) / (H - hy), Rr = y => farR + (nearR - farR) * (y - hy) / (H - hy);
+    g = b.createLinearGradient(0, hy, 0, H); g.addColorStop(0, hsl(h, 35, 8)); g.addColorStop(1, hsl(h, 35, 3));
+    b.fillStyle = g; b.fillRect(0, hy, W, H - hy);                      // ground around the pitch
+    const N = 14, gh = R(105, 135);
+    for (let i = 0; i < N; i++) {
+      const ya = hy + (H - hy) * (i / N) ** 2, yb = hy + (H - hy) * ((i + 1) / N) ** 2;
+      b.fillStyle = hsl(gh, 55, i % 2 ? 17 : 22);
+      b.beginPath(); b.moveTo(L(ya), ya); b.lineTo(Rr(ya), ya); b.lineTo(Rr(yb), yb); b.lineTo(L(yb), yb); b.fill();
+    }
+    b.strokeStyle = 'rgba(255,255,255,.55)'; b.lineWidth = Math.max(1.5, W / 700);
+    const inset = y => (Rr(y) - L(y)) * .04;
+    b.beginPath(); b.moveTo(L(hy) + inset(hy), hy + 1); b.lineTo(L(H) + inset(H), H); b.moveTo(Rr(hy) - inset(hy), hy + 1); b.lineTo(Rr(H) - inset(H), H);
+    b.moveTo(L(hy) + inset(hy), hy + 1); b.lineTo(Rr(hy) - inset(hy), hy + 1); b.stroke();
+    const yh = hy + (H - hy) * .2, wh = Rr(yh) - L(yh);
+    b.beginPath(); b.moveTo(L(yh) + inset(yh), yh); b.lineTo(Rr(yh) - inset(yh), yh); b.stroke();
+    b.beginPath(); b.ellipse(W / 2, yh, wh * .11, wh * .11 * .24, 0, 0, Math.PI * 2); b.stroke();
+    const yp = hy + (H - hy) * .62, wp = Rr(yp) - L(yp);
+    b.beginPath(); b.moveTo(W / 2 - wp * .2, H); b.lineTo(W / 2 - wp * .2, yp); b.lineTo(W / 2 + wp * .2, yp); b.lineTo(W / 2 + wp * .2, H); b.stroke();
+    // floodlight towers
+    const lights = [];
+    const count = pick([2, 4]);
+    const xs = count === 2 ? [R(.04, .14), R(.86, .96)] : [R(.03, .1), R(.3, .38), R(.62, .7), R(.9, .97)];
+    xs.forEach((fx, i) => {
+      const x = W * fx, y = Math.min(roof(x), top) - H * R(.1, .2);
+      b.strokeStyle = 'rgba(10,12,20,.9)'; b.lineWidth = Math.max(3, W / 400);
+      b.beginPath(); b.moveTo(x, y); b.lineTo(x, roof(x) + 10); b.stroke();
+      lights.push({ x, y, ph: R(0, 6.28), sp: R(.15, .35), tgt: W * (count === 2 ? (i ? R(.2, .45) : R(.55, .8)) : R(.15, .85)) });
+    });
+    const haze = Array.from({ length: 6 }, () => ({ x: R(0, W), y: R(top, H), r: R(.25, .5) * W, v: R(-.3, .3) * W / 1000 }));
+    let lastT = 0;
+    return {
+      hue: h,
+      draw(t) {
+        const dt = Math.min(.1, t - lastT || 0); lastT = t;
+        ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(bg, 0, 0);
+        ctx.globalCompositeOperation = 'lighter';
+        // light pool on the pitch
+        let gg = ctx.createRadialGradient(W / 2, hy + (H - hy) * .35, 0, W / 2, hy + (H - hy) * .35, W * .6);
+        gg.addColorStop(0, 'rgba(220,235,255,.10)'); gg.addColorStop(1, 'rgba(220,235,255,0)'); ctx.fillStyle = gg; ctx.fillRect(0, hy, W, H - hy);
+        for (const l of lights) {
+          const f = .88 + .12 * Math.sin(t * 3 + l.ph) * Math.sin(t * 1.7 + l.ph * 2);
+          const tx = l.tgt + Math.sin(t * l.sp + l.ph) * W * .12;
+          gg = ctx.createLinearGradient(l.x, l.y, tx, H);
+          gg.addColorStop(0, `rgba(230,240,255,${.20 * f})`); gg.addColorStop(1, 'rgba(230,240,255,0)');
+          ctx.fillStyle = gg; ctx.beginPath(); ctx.moveTo(l.x, l.y); ctx.lineTo(tx - W * .2, H); ctx.lineTo(tx + W * .2, H); ctx.fill();
+          const r = H * .22 * f;
+          gg = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, r);
+          gg.addColorStop(0, `rgba(255,255,255,${.9 * f})`); gg.addColorStop(.15, hsl(h + 20, 80, 75, .35 * f)); gg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = gg; ctx.fillRect(l.x - r, l.y - r, r * 2, r * 2);
+          ctx.fillStyle = '#fff';
+          for (let a = 0; a < 3; a++) for (let c = 0; c < 4; c++) ctx.fillRect(l.x - W * .012 + c * W * .007, l.y - H * .01 + a * H * .008, W * .004, H * .005);
+        }
+        for (const z of haze) {
+          z.x += z.v * dt * 60; if (z.x - z.r > W) z.x = -z.r; if (z.x + z.r < 0) z.x = W + z.r;
+          gg = ctx.createRadialGradient(z.x, z.y, 0, z.x, z.y, z.r);
+          gg.addColorStop(0, hsl(h, 40, 70, .05)); gg.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gg; ctx.fillRect(z.x - z.r, z.y - z.r, z.r * 2, z.r * 2);
+        }
+        for (let k = 0; k < 3; k++) if (Math.random() < .3) {           // camera flashes in the crowd
+          const x = R(0, W), y = R(top, hy - 8); if (y < roof(x) + 6) continue;
+          gg = ctx.createRadialGradient(x, y, 0, x, y, 9); gg.addColorStop(0, 'rgba(255,255,255,.95)'); gg.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = gg; ctx.fillRect(x - 9, y - 9, 18, 18);
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    };
+  }
+
+  // ---------- GAMING 1: synthwave arena (neon sun, mountains, grid racing toward you) ----------
+  function synthwave(ctx, W, H) {
+    const h = R(0, 360), neon = hsl(h + 180, 100, 62), hy = H * R(.56, .64);
+    const [bg, b] = off(W, H);
+    let g = b.createLinearGradient(0, 0, 0, hy); g.addColorStop(0, hsl(h + 240, 70, 6)); g.addColorStop(.7, hsl(h + 290, 70, 18)); g.addColorStop(1, hsl(h + 330, 85, 38));
+    b.fillStyle = g; b.fillRect(0, 0, W, hy);
+    for (let i = 0; i < 220; i++) { b.fillStyle = `rgba(255,255,255,${R(.15, .8)})`; b.fillRect(R(0, W), R(0, hy * .7), R(.6, 1.6), R(.6, 1.6)); }
+    const sx = W * R(.35, .65), sr = Math.min(W, H) * R(.16, .24), sy = hy - sr * R(.2, .6);
+    const [sc, s] = off(W, H);
+    g = s.createLinearGradient(0, sy - sr, 0, sy + sr); g.addColorStop(0, hsl(h + 50, 100, 65)); g.addColorStop(1, hsl(h + 330, 100, 55));
+    s.fillStyle = g; s.beginPath(); s.arc(sx, sy, sr, 0, Math.PI * 2); s.fill();
+    s.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 8; i++) { const y = sy + sr * (i / 8) ; s.fillRect(0, y, W, 2 + i * 1.3); }
+    b.save(); b.shadowColor = hsl(h + 20, 100, 60); b.shadowBlur = 60; b.drawImage(sc, 0, 0); b.restore();
+    for (const layer of [{ c: hsl(h + 250, 50, 10), hgt: .22, edge: neon }, { c: hsl(h + 250, 60, 5), hgt: .13, edge: hsl(h, 100, 60) }]) {
+      b.fillStyle = layer.c; b.strokeStyle = layer.edge; b.lineWidth = 1.5; b.beginPath(); b.moveTo(0, hy);
+      let x = 0; const pts = [[0, hy]];
+      while (x < W) { x += R(W * .03, W * .09); pts.push([x, hy - R(.2, 1) * H * layer.hgt]); }
+      pts.push([W, hy]); pts.forEach(p => b.lineTo(p[0], p[1])); b.closePath(); b.fill();
+      b.beginPath(); pts.slice(1, -1).forEach((p, i) => i ? b.lineTo(p[0], p[1]) : b.moveTo(p[0], p[1])); b.globalAlpha = .7; b.stroke(); b.globalAlpha = 1;
+    }
+    g = b.createLinearGradient(0, hy, 0, H); g.addColorStop(0, hsl(h + 300, 70, 10)); g.addColorStop(1, hsl(h + 250, 70, 3));
+    b.fillStyle = g; b.fillRect(0, hy, W, H - hy);
+    const speed = R(.25, .5);
+    return {
+      hue: h + 180,
+      draw(t) {
+        ctx.drawImage(bg, 0, 0);
+        ctx.globalCompositeOperation = 'lighter';
+        const glow = .6 + .4 * Math.sin(t * 1.5);
+        let gg = ctx.createRadialGradient(sx, sy, sr * .8, sx, sy, sr * 2.2);
+        gg.addColorStop(0, hsl(h + 20, 100, 60, .25 * glow)); gg.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gg; ctx.fillRect(0, 0, W, H);
+        for (const [w, a] of [[5, .15], [1.5, .8]]) {
+          ctx.strokeStyle = neon; ctx.globalAlpha = a; ctx.lineWidth = w; ctx.beginPath();
+          const off2 = (t * speed) % 1;
+          for (let i = 0; i < 18; i++) { const z = (i + off2) / 18, y = hy + (H - hy) * z ** 2.4; ctx.moveTo(0, y); ctx.lineTo(W, y); }
+          for (let k = -20; k <= 20; k++) { ctx.moveTo(W / 2 + k * W * .012, hy); ctx.lineTo(W / 2 + k * W * .2, H); }
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+        gg = ctx.createLinearGradient(0, hy, 0, hy + (H - hy) * .35); gg.addColorStop(0, hsl(h + 300, 70, 10, .9)); gg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = gg; ctx.fillRect(0, hy, W, (H - hy) * .35);
+      }
+    };
+  }
+
+  // ---------- GAMING 2: rainy neon city at night ----------
+  function neonCity(ctx, W, H) {
+    const h = R(0, 360), base = H * R(.72, .8);
+    const cols = [hsl(h, 100, 60), hsl(h + 120, 100, 60), hsl(h + 220, 100, 62), hsl(h + 300, 100, 65)];
+    const [bg, b] = off(W, H);
+    let g = b.createLinearGradient(0, 0, 0, base); g.addColorStop(0, hsl(h + 230, 60, 5)); g.addColorStop(1, hsl(h + 280, 60, 16));
+    b.fillStyle = g; b.fillRect(0, 0, W, base);
+    const signs = [];
+    for (const [shade, minH, maxH, win, far] of [[hsl(h + 240, 40, 11), .25, .55, .25, true], [hsl(h + 240, 45, 6), .3, .7, .45, false]]) {
+      let x = -R(0, 30);
+      while (x < W) {
+        const bw = R(W * .04, W * .11), bh = H * R(minH, maxH), y = base - bh;
+        b.fillStyle = shade; b.fillRect(x, y, bw, bh);
+        for (let wy = y + 8; wy < base - 6; wy += 9) for (let wx = x + 5; wx < x + bw - 5; wx += 8)
+          if (Math.random() < win * .5) { b.fillStyle = Math.random() < .7 ? `rgba(255,220,160,${far ? .25 : .55})` : hsl(pick([h, h + 180]), 90, 70, far ? .3 : .6); b.fillRect(wx, wy, 3, 4); }
+        if (!far && Math.random() < .55) signs.push({ x: x + bw * R(.1, .4), y: y + bh * R(.1, .5), w: bw * R(.3, .7), h: R(10, 24), c: pick(cols), ph: R(0, 6.28), fl: Math.random() < .3 });
+        x += bw + R(2, 14);
+      }
+    }
+    g = b.createLinearGradient(0, base, 0, H); g.addColorStop(0, hsl(h + 260, 50, 9)); g.addColorStop(1, hsl(h + 260, 50, 3));
+    b.fillStyle = g; b.fillRect(0, base, W, H - base);
+    b.save(); b.globalAlpha = .22; b.translate(0, base * 2); b.scale(1, -1); b.drawImage(bg, 0, 0, W, base, 0, 0, W, base); b.restore();  // wet-street reflection
+    const drops = Array.from({ length: Math.min(260, W * H / 5000 | 0) }, () => ({ x: R(0, W), y: R(0, H), l: R(10, 24), v: R(14, 24) }));
+    const cars = Array.from({ length: 3 }, () => ({ x: R(0, W), y: R(H * .15, base * .6), v: R(1.5, 4) * (Math.random() < .5 ? 1 : -1), c: pick(cols) }));
+    let lastT = 0;
+    return {
+      hue: h,
+      draw(t) {
+        const dt = Math.min(.1, t - lastT || 0) * 30; lastT = t;
+        ctx.drawImage(bg, 0, 0);
+        ctx.globalCompositeOperation = 'lighter';
+        for (const s of signs) {
+          let a = .75 + .25 * Math.sin(t * 2 + s.ph); if (s.fl && Math.sin(t * 13 + s.ph) > .85) a *= .2;
+          ctx.globalAlpha = a * .35; ctx.fillStyle = s.c; ctx.fillRect(s.x - 8, s.y - 8, s.w + 16, s.h + 16);
+          ctx.globalAlpha = a; ctx.strokeStyle = s.c; ctx.lineWidth = 2; ctx.strokeRect(s.x, s.y, s.w, s.h);
+          ctx.globalAlpha = a * .25; ctx.fillRect(s.x, base + (base - s.y) * .9, s.w, 4);             // reflection on the street
+        }
+        for (const c of cars) {
+          c.x += c.v * dt; if (c.x > W + 40) c.x = -40; if (c.x < -40) c.x = W + 40;
+          ctx.globalAlpha = .9; ctx.fillStyle = c.c; ctx.fillRect(c.x, c.y, 4, 2);
+          const gg = ctx.createLinearGradient(c.x, 0, c.x - c.v * 25, 0); gg.addColorStop(0, c.c); gg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = .35; ctx.fillStyle = gg; ctx.fillRect(Math.min(c.x, c.x - c.v * 25), c.y, Math.abs(c.v * 25), 2);
+        }
+        ctx.globalAlpha = .28; ctx.strokeStyle = '#cfe0ff'; ctx.lineWidth = 1; ctx.beginPath();
+        for (const d of drops) { d.y += d.v * dt; d.x -= d.v * .2 * dt; if (d.y > H) { d.y = -d.l; d.x = R(0, W * 1.2); } ctx.moveTo(d.x, d.y); ctx.lineTo(d.x + d.l * .2, d.y - d.l); }
+        ctx.stroke();
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+      }
+    };
+  }
+
+  // ---------- real photos from Wikimedia Commons ----------
+  const API = 'https://commons.wikimedia.org/w/api.php?format=json&origin=*&';
+  const PHOTO_CATS = {
+    nature: [['Featured_pictures_of_landscapes', 495], ['Featured_pictures_of_mountains', 176], ['Featured_pictures_of_sunsets', 130],
+             ['Featured_pictures_of_waterfalls', 74], ['Featured_pictures_of_lakes', 149], ['Featured_pictures_of_beaches', 84],
+             ['Featured_pictures_of_forests', 65]],
+    football: [['Quality_images_of_association_football', 774], ['Featured_pictures_of_association_football', 10]]
+  };
+  const MIN_W = { nature: 1200, football: 1600 };
+  const lists = {};
+  const THUMB = Math.max(screen.width, screen.height) * (devicePixelRatio || 1) > 1400 ? 1920 : 1280;
+  let seen; try { seen = new Set(JSON.parse(localStorage.getItem('ed-seen') || '[]')); } catch { seen = new Set(); }
+  const markSeen = id => { seen.add(id); try { localStorage.setItem('ed-seen', JSON.stringify([...seen].slice(-6000))); } catch {} };
+  const text = html => new DOMParser().parseFromString(html || '', 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
+  const getJSON = async url => { const r = await fetch(url); if (!r.ok) throw new Error(r.status); return r.json(); };
+  async function catList(c) {
+    if (lists[c]) return lists[c];
+    const ids = []; let cont = '';
+    do {
+      const j = await getJSON(API + 'action=query&list=categorymembers&cmtype=file&cmlimit=500&cmprop=ids&cmtitle=Category:' + c + cont);
+      ids.push(...j.query.categorymembers.map(m => m.pageid));
+      cont = j.continue ? '&cmcontinue=' + encodeURIComponent(j.continue.cmcontinue) : '';
+    } while (cont);
+    return (lists[c] = ids);
+  }
+  async function preparePhoto(kind) {
+    const cats = PHOTO_CATS[kind], total = cats.reduce((a, c) => a + c[1], 0);
+    for (let attempt = 0; attempt < 10; attempt++) {
+      let r = Math.random() * total, cat = cats[0][0];
+      for (const [c, w] of cats) if ((r -= w) < 0) { cat = c; break; }
+      const ids = (await catList(cat)).filter(id => !seen.has(id));
+      if (!ids.length) { if (attempt >= 8) cats.forEach(([c]) => (lists[c] || []).forEach(id => seen.delete(id))); continue; }
+      const id = pick(ids);
+      const j = await getJSON(API + `action=query&prop=imageinfo&iiprop=url|size|extmetadata&iiurlwidth=${THUMB}&pageids=${id}`);
+      const info = j.query.pages[id].imageinfo[0];
+      const wide = info.width >= info.height * 1.2;
+      if (info.width < MIN_W[kind] || (innerWidth > innerHeight && !wide)) { markSeen(id); continue; }
+      const img = new Image(); img.crossOrigin = 'anonymous'; img.src = info.thumburl;
+      await img.decode();
+      const md = info.extmetadata || {};
+      return { id, img, url: info.thumburl, page: info.descriptionurl,
+               artist: text(md.Artist && md.Artist.value).slice(0, 50), lic: text(md.LicenseShortName && md.LicenseShortName.value) };
+    }
+    throw new Error('no photo');
+  }
+  function photoHue(img) {
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 24;
+      const x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
+      const d = x.getImageData(0, 0, 24, 24).data; let r = 0, g = 0, b = 0, w = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const s = Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]);
+        r += d[i] * s; g += d[i + 1] * s; b += d[i + 2] * s; w += s;
+      }
+      if (w / (d.length / 4) < 12) return null;
+      r /= w; g /= w; b /= w;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn || 1;
+      const hh = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4;
+      return (hh * 60 + 360) % 360;
+    } catch { return null; }
+  }
+  // Keep one photo of each kind loaded ahead of time so changes are instant.
+  const ready = {};
+  function queue(kind) {
+    const o = { done: false, val: null };
+    o.p = preparePhoto(kind).then(v => { o.done = true; o.val = v; return v; }).catch(() => { o.done = true; return null; });
+    ready[kind] = o;
+  }
+  queue('nature'); queue('football');
+
+  // ---------- building and swapping wallpapers ----------
+  const creditEl = document.getElementById('credit');
+  function credit(p) {
+    creditEl.classList.toggle('hidden', !p);
+    if (!p) return;
+    creditEl.href = p.page;
+    creditEl.textContent = '📷 ' + [p.artist || 'Photographer', p.lic].filter(Boolean).join(' · ') + ' · Wikimedia Commons';
+  }
+  function addLook(layer, h, photo) {
+    if (photo) layer.append(el('shade'));
+    layer.append(el('grade', `background:linear-gradient(${R(0, 360) | 0}deg,${hsl(h, 90, 50, .55)},transparent 55%,${hsl(h + 180, 90, 50, .45)})`));
+    for (let i = 0; i < 2; i++)
+      layer.append(el('leak', `left:${R(-30, 80)}%;top:${R(-30, 80)}%;background:${hsl(h + R(-40, 40), 100, 60)};--d:${R(9, 16) | 0}s;--fx:${R(-80, 80) | 0}px;--fy:${R(-60, 60) | 0}px`));
+    layer.append(el('vignette'), el('sweep', `animation-delay:${-R(0, 6).toFixed(1)}s`));
+  }
+  function swapIn(layer, h, liveScene) {
+    layer.className = 'layer';
+    layer._live = liveScene || null;
+    if (liveScene) live.add(liveScene);
+    if (!scene.firstElementChild) layer.style.transition = 'none';   // first wallpaper on page load: show at once
+    scene.append(layer);
+    layer.getBoundingClientRect();
+    layer.classList.add('show');
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return; cleaned = true;
+      layer.style.transition = 'none'; layer.style.opacity = '1';   // never leave a half-faded wallpaper
+      while (scene.firstElementChild !== layer) { const old = scene.firstElementChild; if (old._live) live.delete(old._live); old.remove(); }
+    };
+    layer.addEventListener('transitionend', e => { if (e.target === layer) cleanup(); });
+    setTimeout(cleanup, 6000);
+    const root = document.documentElement.style;
+    root.setProperty('--accent', hsl(h, 90, 68)); root.setProperty('--accent2', hsl(h + 45, 90, 64));
+    window.fxHue = h;
+  }
+  function showPhoto(p) {
+    markSeen(p.id);
+    const layer = document.createElement('div');
+    const ph = el('ph', `--kx:${R(-2, 2).toFixed(1)}%;--ky:${R(-2, 2).toFixed(1)}%`);
+    ph.style.backgroundImage = `url("${p.url.replace(/"/g, '%22')}")`;
+    layer.append(ph);
+    const hp = photoHue(p.img), h = hp === null ? R(0, 360) : hp;
+    addLook(layer, h, true);
+    swapIn(layer, h);
+    credit(p);
+  }
+  function showLive(build) {
+    const s = canvasScene(build);
+    const layer = document.createElement('div');
+    layer.append(s.canvas);
+    addLook(layer, s.hue, false);
+    swapIn(layer, s.hue, s);
+    credit(null);
+  }
+
+  const THEMES = ['nature', 'football', 'gaming'];
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function next() {
+    const theme = THEMES[n % 3]; n++; saveN();
+    // Weather for this wallpaper: snow, rain or just the floating particles
+    const forced = new URLSearchParams(location.search).get('weather');   // e.g. ?weather=snow (for testing)
+    window.fxWeather = /^(snow|rain|none)$/.test(forced || '') ? forced : theme === 'gaming' ? pick(['none', 'rain', 'snow']) : pick(['snow', 'rain', 'none', 'snow', 'rain']);
+    if (theme === 'gaming') return showLive(pick([synthwave, neonCity]));
+    const o = ready[theme];
+    const wantPhoto = theme === 'nature' || Math.random() < .5;
+    if (wantPhoto) {
+      if (!o.done && theme === 'nature') await Promise.race([o.p, sleep(5000)]);
+      if (o.done && o.val) { showPhoto(o.val); queue(theme); return; }
+      if (o.done) queue(theme);                                 // failed: try again for next time
+    }
+    showLive(theme === 'football' ? stadium : pick([synthwave, neonCity, stadium]));
+  }
+  // Preview a given animated wallpaper from the browser console, e.g. edWallpaper('stadium')
+  window.edWallpaper = k => showLive({ stadium, synthwave, neonCity }[k] || stadium);
+  let timer;
+  async function tick() {
+    clearTimeout(timer);
+    if (!document.hidden) { try { await next(); } catch (e) { console.warn(e); } }
+    timer = setTimeout(tick, CHANGE_MS);
+  }
+  tick();
+})();
+
+// ======================= Particles floating freely in the air =======================
+// Three depth layers: tiny far specks, glowing mid motes and big soft out-of-focus "bokeh" up close.
+// They drift on a slowly changing wind field in every direction, and shift with the mouse/tilt for a 3D feel.
+(() => {
+  const cv = document.getElementById('fx'), ctx = cv.getContext('2d');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const R = (a, b) => a + Math.random() * (b - a);
+  let W, H, ps = [], mx = 0, my = 0, tx = 0, ty = 0, spriteHue = -1, sprites = [];
+  function makeSprite(color) {
+    const s = document.createElement('canvas'); s.width = s.height = 64; const c = s.getContext('2d');
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.18, color); g.addColorStop(.5, color.replace(/[\d.]+\)$/, '0.25)')); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(0, 0, 64, 64); return s;
+  }
+  function refreshSprites(h) {
+    spriteHue = h;
+    sprites = [h, h + 35, h - 35, h + 180, 45].map(x => makeSprite(`hsla(${((x % 360) + 360) % 360},100%,72%,1)`));
+  }
+  function spawn(p, anywhere) {
+    p.z = Math.random() ** 1.6;                       // most particles far away, a few up close
+    p.x = R(-20, W + 20); p.y = anywhere ? R(-20, H + 20) : (Math.random() < .5 ? -20 : H + 20);
+    p.vx = R(-.4, .4); p.vy = R(-.4, .4); p.s = R(0, 1000); p.sp = R(0, sprites.length) | 0; p.tw = R(0, 6.28);
+    return p;
+  }
+  function size() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+    cv.style.width = W + 'px'; cv.style.height = H + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!sprites.length) refreshSprites(window.fxHue || 250);
+    ps = Array.from({ length: Math.min(90, Math.round(W * H / 14000) + 20) }, () => spawn({}, true));
+    flakes = Array.from({ length: Math.min(170, Math.round(W * H / 8000) + 30) }, () => newFlake({}, true));
+    drops = Array.from({ length: Math.min(240, Math.round(W * H / 5500) + 40) }, () => newDrop({}, true));
+  }
+  // ---- weather: snow and rain (fade in/out smoothly when the wallpaper changes) ----
+  let flakes = [], drops = [], splashes = [], snowAmt = 0, rainAmt = 0;
+  const white = makeSprite('hsla(210,60%,96%,1)');
+  function newFlake(f, anywhere) {
+    f.z = Math.random(); f.x = R(-20, W + 20); f.y = anywhere ? R(-20, H) : R(-60, -10);
+    f.r = 2.4 + f.z * 6; f.v = .35 + f.z * 1.3; f.sw = R(0, 6.28); f.sws = R(.008, .025); return f;
+  }
+  function newDrop(d, anywhere) {
+    d.z = Math.random(); d.x = R(-W * .1, W * 1.15); d.y = anywhere ? R(-H, H) : R(-H * .4, -20);
+    d.l = 10 + d.z * 26; d.v = 9 + d.z * 13; return d;
+  }
+  addEventListener('resize', size);
+  addEventListener('pointermove', e => { tx = (e.clientX / W - .5) * 2; ty = (e.clientY / H - .5) * 2; });
+  addEventListener('deviceorientation', e => { if (e.gamma != null) { tx = Math.max(-1, Math.min(1, e.gamma / 30)); ty = Math.max(-1, Math.min(1, (e.beta - 40) / 30)); } });
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(3, (now - last) / 16.7); last = now;
+    const t = now / 1000;
+    if (window.fxHue !== undefined && Math.abs(window.fxHue - spriteHue) > 1) refreshSprites(window.fxHue);
+    mx += (tx - mx) * .05; my += (ty - my) * .05;
+    ctx.clearRect(0, 0, W, H);
+    for (const p of ps) {
+      // smooth, ever-changing wind field: particles swirl and wander in every direction
+      const a = Math.sin(p.x * .0025 + t * .35 + p.s) * 2.2 + Math.cos(p.y * .003 - t * .28) * 2.2 + Math.sin(t * .1 + p.s * .01) * 3;
+      const sp = .5 + p.z * 1.4;
+      p.vx += Math.cos(a) * .035 * dt; p.vy += Math.sin(a) * .035 * dt - .002 * dt;
+      p.vx *= .985; p.vy *= .985;
+      p.x += p.vx * sp * dt; p.y += p.vy * sp * dt; p.tw += .04 * dt;
+      if (p.x < -40) p.x = W + 40; else if (p.x > W + 40) p.x = -40;
+      if (p.y < -40) p.y = H + 40; else if (p.y > H + 40) p.y = -40;
+      const px = p.x - mx * p.z * 40, py = p.y - my * p.z * 30;      // parallax: near ones move more
+      const twinkle = .7 + .3 * Math.sin(p.tw);
+      let size, alpha;
+      if (p.z > .82) { size = 26 + p.z * 34; alpha = .10 * twinkle; }   // big soft bokeh
+      else if (p.z > .35) { size = 6 + p.z * 12; alpha = .75 * twinkle; } // glowing motes
+      else { size = 2.5 + p.z * 6; alpha = .55 * twinkle; }               // far specks
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sprites[p.sp], px - size / 2, py - size / 2, size, size);
+    }
+    // snow: flakes drift down, swaying in the wind, near ones bigger and faster
+    const wx = window.fxWeather;
+    snowAmt += ((wx === 'snow' ? 1 : 0) - snowAmt) * .02 * dt;
+    rainAmt += ((wx === 'rain' ? 1 : 0) - rainAmt) * .02 * dt;
+    if (snowAmt > .01) {
+      const wind = Math.sin(t * .2) * .6;
+      for (const f of flakes) {
+        f.sw += f.sws * dt;
+        f.y += f.v * dt; f.x += (Math.sin(f.sw) * .6 + wind) * (.4 + f.z) * dt;
+        if (f.y > H + 10) newFlake(f, false);
+        if (f.x < -30) f.x = W + 30; else if (f.x > W + 30) f.x = -30;
+        const s = f.r * 3.2;
+        ctx.globalAlpha = Math.min(1, .5 + f.z * .6) * snowAmt;
+        ctx.drawImage(white, f.x - mx * f.z * 25 - s / 2, f.y - my * f.z * 15 - s / 2, s, s);
+      }
+    }
+    // rain: slanted streaks with little splashes at the bottom of the screen
+    if (rainAmt > .01) {
+      ctx.lineCap = 'round';
+      for (const layer of [0, 1]) {
+        ctx.beginPath();
+        ctx.strokeStyle = layer ? 'rgba(220,232,255,1)' : 'rgba(180,200,240,1)';
+        ctx.lineWidth = layer ? 1.4 : .8;
+        ctx.globalAlpha = (layer ? .45 : .25) * rainAmt;
+        for (const d of drops) {
+          if ((d.z > .55) !== !!layer) continue;
+          if (layer === 0) { d.y += d.v * dt; d.x -= d.v * .18 * dt; }
+          else { d.y += d.v * dt; d.x -= d.v * .18 * dt; }
+          if (d.y > H) {
+            if (d.z > .55 && splashes.length < 60) splashes.push({ x: d.x, y: H - R(2, 30), r: 0, a: 1 });
+            newDrop(d, false);
+          }
+          ctx.moveTo(d.x, d.y); ctx.lineTo(d.x + d.l * .18, d.y - d.l);
+        }
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(220,232,255,1)'; ctx.lineWidth = 1;
+      for (let i = splashes.length - 1; i >= 0; i--) {
+        const s = splashes[i]; s.r += .6 * dt; s.a -= .06 * dt;
+        if (s.a <= 0) { splashes.splice(i, 1); continue; }
+        ctx.globalAlpha = s.a * .5 * rainAmt; ctx.beginPath(); ctx.ellipse(s.x, s.y, s.r * 2, s.r * .5, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    if (!still) requestAnimationFrame(frame);
+  }
+  size(); requestAnimationFrame(frame);
+})();
+</script>
+<main>
+  <h1><span>errordownloads</span></h1>
+  <p class="sub">Paste a link from YouTube, Instagram, TikTok, X, Vimeo, Reddit, Facebook and 1000+ other sites.</p>
+
+  <form id="form" class="glass">
+    <input id="url" type="url" placeholder="https://..." autocomplete="off" required autofocus>
+    <button type="button" class="ghost" id="paste" title="Paste from clipboard">Paste</button>
+    <button type="submit" id="go">Fetch</button>
+  </form>
+
+  <div id="error" class="msg err hidden"></div>
+
+  <section id="info" class="card glass hidden">
+    <div class="meta">
+      <img id="thumb" alt="">
+      <div>
+        <h2 id="title"></h2>
+        <div class="tags" id="tags"></div>
+      </div>
+    </div>
+    <div class="group">
+      <div class="opt-row" style="margin-top:0"><div class="label">Type</div><div class="chips" id="o-type"></div></div>
+      <div class="opt-row"><div class="label">Format</div><div class="chips" id="o-fmt"></div></div>
+    </div>
+
+    <div class="group" id="grp-video">
+      <div class="group-title">Video</div>
+      <div class="opt-row" id="row-res"><div class="label">Resolution</div><div class="chips" id="o-res"></div></div>
+      <div class="opt-row" id="row-fps"><div class="label">Frame rate</div><div class="chips" id="o-fps"></div></div>
+      <div class="opt-row" id="row-vc"><div class="label">Video codec</div><div class="chips" id="o-vc"></div></div>
+      <div class="opt-row" id="row-hdr"><div class="label">Colour</div><div class="chips" id="o-hdr"></div></div>
+    </div>
+
+    <div class="group" id="grp-audio">
+      <div class="group-title">Audio</div>
+      <div class="opt-row"><div class="label">Audio quality</div><div class="chips" id="o-aq"></div></div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">Extras</div>
+      <div class="opt-row" id="row-subs"><div class="label">Captions</div>
+        <div>
+          <div class="chips" id="o-subs"></div>
+          <select id="o-lang" class="hidden"></select>
+          <div class="hint" id="subs-hint"></div>
+        </div>
+      </div>
+      <div class="opt-row"><div class="label">Trim</div>
+        <div>
+          <div class="chips" id="o-trim"></div>
+          <div class="trim hidden" id="trim-box">
+            <span class="label">From</span><input class="time" id="t-start" placeholder="0:00" inputmode="numeric">
+            <span class="label">to</span><input class="time" id="t-end" placeholder="end" inputmode="numeric">
+          </div>
+          <div class="hint" id="trim-hint"></div>
+        </div>
+      </div>
+      <div class="opt-row"><div class="label">Cover &amp; info</div><div class="chips" id="o-meta"></div></div>
+      <div class="opt-row" id="row-sponsor"><div class="label">Sponsors</div><div class="chips" id="o-sponsor"></div></div>
+    </div>
+    <button id="dl">⬇ Download</button>
+    <div class="hint" id="conv-hint"></div>
+
+    <div id="progress" class="hidden">
+      <div class="bar" id="bar"><div></div></div>
+      <div class="row"><span id="pstatus">Starting…</span><span id="pdetail"></span></div>
+    </div>
+    <div id="done" class="msg ok hidden"></div>
+  </section>
+
+  <footer>Downloads in the highest quality available.<br>Only download videos you own or have permission to save.</footer>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let busy = false, currentUrl = '';
+
+function show(el, on = true) { el.classList.toggle('hidden', !on); }
+function showError(text) { $('error').textContent = text; show($('error'), !!text); }
+function fmtSize(b) {
+  if (!b) return '';
+  const u = ['B','KB','MB','GB']; let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return b.toFixed(i ? 1 : 0) + ' ' + u[i];
+}
+
+$('paste').onclick = async () => {
+  try { $('url').value = (await navigator.clipboard.readText()).trim(); $('url').focus(); }
+  catch { $('url').focus(); }
+};
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  if (busy) return;
+  const url = $('url').value.trim();
+  if (!url) return;
+  showError(''); show($('info'), false);
+  $('go').disabled = true; $('go').innerHTML = '<span class="spinner"></span>';
+  try {
+    const r = await fetch('/api/info?url=' + encodeURIComponent(url));
+    const start = await r.json();
+    if (!r.ok || start.error) throw new Error(start.error || 'Could not read that link.');
+    let data;
+    for (let i = 0; i < 200; i++) {
+      await new Promise(res => setTimeout(res, 700));
+      const pr = await fetch('/api/info?id=' + start.id);
+      data = await pr.json();
+      if (!data.pending) { if (!pr.ok || data.error) throw new Error(data.error || 'Could not read that link.'); break; }
+    }
+    if (!data || data.pending) throw new Error('Timed out reading that link.');
+    currentUrl = url;
+    renderInfo(data);
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    $('go').disabled = false; $('go').textContent = 'Fetch';
+  }
+};
+
+// ---- format options ----
+let videoFormats = [];   // [{h, fps, webm, vc, hdr}]
+let captionList = [];    // [{code, name, auto}]
+let maxAbr = 0;          // best audio bitrate the source has (kbps)
+const AUDIO_RATES = [320, 256, 192, 128, 96, 64];
+const STD_FPS = [120, 60, 50, 30, 25, 24];
+const CODECS = [
+  { v: 'auto', label: 'Auto', note: 'best available' },
+  { v: 'h264', label: 'H.264', note: 'AVC · plays everywhere' },
+  { v: 'h265', label: 'H.265', note: 'HEVC · smaller files' },
+  { v: 'vp9',  label: 'VP9' },
+  { v: 'av1',  label: 'AV1', note: 'smallest files' }
+];
+const CODEC_NAME = { h264: 'H.264', h265: 'H.265', vp9: 'VP9', av1: 'AV1' };
+const codecFamily = v => !v ? null : /^(avc|h264)/i.test(v) ? 'h264' : /^(hev|hvc|h265)/i.test(v) ? 'h265'
+  : /^vp0?9/i.test(v) ? 'vp9' : /^av01/i.test(v) ? 'av1' : null;
+const freshSel = () => ({ type: 'video', q: 'best', fps: 'best', fmt: 'mp4', aq: 'best', subs: false, lang: '', vc: 'auto', hdr: 'best',
+                          trim: false, start: '', end: '', meta: false, sponsor: false });
+let sel = freshSel();
+let isYoutube = false;
+const TIME_RE = /^\d{1,2}(:\d{1,2}){0,2}(\.\d+)?$/;
+const toSec = t => t.split(':').reduce((a, p) => a * 60 + Number(p), 0);
+function trimValid() {
+  if (!sel.trim) return true;
+  const s = sel.start.trim(), e = sel.end.trim();
+  if (!s && !e) return false;
+  if ((s && !TIME_RE.test(s)) || (e && !TIME_RE.test(e))) return false;
+  return !(s && e && toSec(e) <= toSec(s));
+}
+const resLabel = h => h >= 4320 ? '8K' : h >= 2160 ? '4K' : h >= 1440 ? '2K' : h + 'p';
+
+function renderInfo({ meta, formats, captions }) {
+  meta = meta || {};
+  $('title').textContent = meta.title || 'Untitled';
+  $('thumb').src = meta.thumbnail || '';
+  $('thumb').style.display = meta.thumbnail ? '' : 'none';
+  const tags = [meta.extractor_key, meta.uploader, meta.duration_string].filter(Boolean);
+  $('tags').innerHTML = '';
+  tags.forEach(t => { const s = document.createElement('span'); s.className = 'tag'; s.textContent = t; $('tags').append(s); });
+
+  videoFormats = (formats || [])
+    .filter(f => f && typeof f.height === 'number' && f.height >= 100 && f.vcodec !== 'none')
+    .map(f => ({ h: f.height, fps: typeof f.fps === 'number' ? Math.round(f.fps) : null, webm: f.ext === 'webm',
+                 vc: codecFamily(f.vcodec), hdr: !!f.dynamic_range && f.dynamic_range !== 'SDR' }));
+  maxAbr = Math.round(Math.max(0, ...(formats || [])
+    .filter(f => f && f.acodec && f.acodec !== 'none' && typeof f.abr === 'number').map(f => f.abr)));
+  captionList = Array.isArray(captions) ? captions : [];
+  isYoutube = /youtube/i.test(meta.extractor_key || '');
+  sel = freshSel();
+  $('t-start').value = ''; $('t-end').value = '';
+  if (captionList.length) {
+    // Default: uploader captions in the video's language, then English, then any; auto-generated as a last resort.
+    const vl = (meta.language || '').toLowerCase();
+    const base = c => c.code.toLowerCase().replace(/-orig$/, '');
+    const pick = captionList.find(c => !c.auto && vl && base(c) === vl)
+      || captionList.find(c => !c.auto && base(c).startsWith('en'))
+      || captionList.find(c => !c.auto)
+      || captionList.find(c => c.auto && vl && base(c) === vl)
+      || captionList[0];
+    sel.lang = pick.code;
+  }
+  renderOptions();
+  show($('progress'), false); show($('done'), false);
+  show($('info'));
+}
+
+function heights() { return [...new Set(videoFormats.map(f => f.h))].sort((a, b) => b - a); }
+function targetHeight() { return sel.q === 'best' ? heights()[0] : Number(sel.q); }
+function fpsAt(h) {
+  return [...new Set(videoFormats.filter(f => f.h === h && f.fps).map(f => f.fps))].sort((a, b) => b - a);
+}
+function at(h) { return videoFormats.filter(f => f.h === h); }
+// Does the site offer exactly this combination at the chosen resolution? If not, we convert after downloading.
+function matches(f, o) {
+  return (o.vc === 'auto' || f.vc === o.vc) && (o.fps === 'best' || f.fps === Number(o.fps)) && (o.fmt !== 'webm' || f.webm);
+}
+function directlyAvailable(o) { return at(targetHeight()).some(f => matches(f, o)); }
+function needsConv() { return sel.type !== 'audio' &&videoFormats.length > 0 && !directlyAvailable(sel); }
+function hdrAt(h) { return at(h).some(f => f.hdr); }
+
+function chips(id, items, current, onPick) {
+  const box = $(id); box.innerHTML = '';
+  items.forEach(it => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (String(it.v) === String(current) ? ' on' : '');
+    b.innerHTML = it.label + (it.note ? ` <small>${it.note}</small>` : '');
+    if (it.disabled) { b.disabled = true; b.title = it.title || ''; }
+    b.onclick = () => { onPick(it.v); renderOptions(); };
+    box.append(b);
+  });
+}
+
+function renderOptions() {
+  const isVideo = sel.type !== 'audio';
+  chips('o-type', [
+    { v: 'video', label: '🎬 Video' },
+    { v: 'mute', label: '🔇 Video only', note: 'no sound' },
+    { v: 'audio', label: '🎵 Audio only' }
+  ], sel.type, v => {
+    const wasAudio = sel.type === 'audio';
+    sel.type = v;
+    if (v === 'audio') sel.fmt = 'mp3'; else if (wasAudio) sel.fmt = 'mp4';
+  });
+
+  const hs = heights();
+  show($('grp-video'), isVideo);
+  show($('grp-audio'), sel.type !== 'mute');
+  if (isVideo) {
+    chips('o-res', [{ v: 'best', label: 'Best', note: hs.length ? resLabel(hs[0]) : '' }]
+      .concat(hs.map(h => ({ v: h, label: resLabel(h), note: h >= 1440 ? h + 'p' : '' }))), sel.q, v => {
+      sel.q = String(v);
+      const top = fpsAt(targetHeight())[0];
+      if (sel.fps !== 'best' && top && Number(sel.fps) > top) sel.fps = 'best';
+    });
+
+    // Frame rate: what the site has at this resolution, plus common lower rates made by converting.
+    const h = targetHeight();
+    const fpsList = fpsAt(h);
+    const top = fpsList[0];
+    const lower = top ? STD_FPS.filter(f => f < top && !fpsList.includes(f)) : [];
+    const fpsItems = fpsList.map(f => ({ v: f, label: f + ' fps' }))
+      .concat(lower.map(f => ({ v: f, label: f + ' fps', note: 'convert' })))
+      .sort((a, b) => b.v - a.v);
+    chips('o-fps', [{ v: 'best', label: 'Best', note: top ? top + ' fps' : '' }].concat(fpsItems), sel.fps,
+      v => { sel.fps = String(v); });
+
+    // Video codec: offered directly when the site has it at this resolution, otherwise by converting.
+    const isWebm = sel.fmt === 'webm';
+    chips('o-vc', CODECS.map(c => {
+      if (c.v === 'auto') return c;
+      if (isWebm && (c.v === 'h264' || c.v === 'h265')) return { ...c, note: 'not in WEBM', disabled: true, title: 'WEBM can only hold VP9 or AV1' };
+      const has = at(h).some(f => f.vc === c.v);
+      return has ? c : { ...c, note: 'convert' };
+    }), sel.vc, v => { sel.vc = v; });
+
+    // Colour / dynamic range: only shown when the video has an HDR version.
+    const conv = needsConv();
+    show($('row-hdr'), hdrAt(h));
+    if (hdrAt(h)) {
+      chips('o-hdr', [
+        { v: 'best', label: 'HDR', note: conv ? 'not when converting' : 'for HDR screens', disabled: conv },
+        { v: 'sdr', label: 'SDR', note: 'normal screens' }
+      ], conv ? 'sdr' : sel.hdr, v => { sel.hdr = v; });
+    }
+
+    chips('o-fmt', [
+      { v: 'mp4', label: 'MP4', note: 'plays everywhere' },
+      { v: 'mkv', label: 'MKV' },
+      { v: 'webm', label: 'WEBM' }
+    ], sel.fmt, v => { sel.fmt = v; if (v === 'webm' && (sel.vc === 'h264' || sel.vc === 'h265')) sel.vc = 'auto'; });
+  } else {
+    chips('o-fmt', [{ v: 'mp3', label: 'MP3' }, { v: 'm4a', label: 'M4A' }], sel.fmt, v => { sel.fmt = v; });
+  }
+
+  // Audio quality. For video it picks the audio track (never above what the source has);
+  // for MP3/M4A it sets the encoding bitrate.
+  chips('o-aq', [{ v: 'best', label: 'Best', note: maxAbr ? maxAbr + ' kbps' : '' }]
+    .concat(AUDIO_RATES.map(r => ({ v: r, label: r + ' kbps' }))), sel.aq, v => { sel.aq = String(v); });
+
+  // Captions (video only): embedded as a track the viewer can turn on/off.
+  show($('row-subs'), isVideo);
+  const lang = $('o-lang');
+  if (isVideo) {
+    if (!captionList.length) {
+      chips('o-subs', [{ v: 'no', label: 'No captions' }, { v: 'yes', label: 'Add captions', disabled: true }], 'no', () => {});
+      $('subs-hint').textContent = 'This video has no captions.';
+      show(lang, false);
+    } else {
+      chips('o-subs', [{ v: 'no', label: 'No captions' }, { v: 'yes', label: 'Add captions' }], sel.subs ? 'yes' : 'no',
+        v => { sel.subs = v === 'yes'; });
+      show(lang, sel.subs);
+      if (sel.subs) {
+        lang.innerHTML = '';
+        captionList.forEach(c => {
+          const o = document.createElement('option');
+          o.value = c.code; o.textContent = c.name; o.selected = c.code === sel.lang;
+          lang.append(o);
+        });
+        lang.onchange = () => { sel.lang = lang.value; renderOptions(); };
+      }
+      $('subs-hint').textContent = sel.subs ? 'Captions are added inside the video — turn them on or off in your video player.' : '';
+    }
+  }
+
+  // Trim: download only part of the video.
+  chips('o-trim', [{ v: 'no', label: 'Whole video' }, { v: 'yes', label: '✂ Cut a part' }], sel.trim ? 'yes' : 'no',
+    v => { sel.trim = v === 'yes'; });
+  show($('trim-box'), sel.trim);
+  $('trim-hint').textContent = !sel.trim ? ''
+    : trimValid() ? 'Times like 1:30 or 0:01:30. Leave "to" empty to go to the end.'
+    : '⚠ Enter a start and/or end time like 1:30 (end must be after start).';
+  $('trim-hint').style.color = sel.trim && !trimValid() ? 'var(--err)' : '';
+
+  // Cover art, title/artist tags and chapters inside the file.
+  chips('o-meta', [{ v: 'no', label: 'Off' }, { v: 'yes', label: '🖼 Add cover & title', note: 'chapters too' }],
+    sel.meta ? 'yes' : 'no', v => { sel.meta = v === 'yes'; });
+
+  // SponsorBlock: YouTube only.
+  show($('row-sponsor'), isYoutube);
+  if (isYoutube) {
+    chips('o-sponsor', [{ v: 'no', label: 'Keep all' }, { v: 'yes', label: '⏭ Skip sponsors', note: 'ads, intros, subscribe reminders' }],
+      sel.sponsor ? 'yes' : 'no', v => { sel.sponsor = v === 'yes'; });
+  }
+
+  let summary;
+  const aqText = sel.aq === 'best' ? '' : sel.aq + 'kbps';
+  const conv = needsConv();
+  if (isVideo) {
+    const h = targetHeight();
+    const fpsList = fpsAt(h);
+    const fps = sel.fps === 'best' ? (fpsList[0] ? fpsList[0] + 'fps' : '') : sel.fps + 'fps';
+    const hdr = !conv && sel.hdr === 'best' && hdrAt(h) && at(h).some(f => f.hdr && matches(f, sel)) ? 'HDR' : '';
+    summary = [h ? resLabel(h) : 'Best quality', fps, CODEC_NAME[sel.vc] || '', hdr, sel.fmt.toUpperCase(),
+               sel.type === 'mute' ? 'no sound' : (aqText ? 'audio ' + aqText : ''), sel.subs && sel.lang ? 'CC' : ''].filter(Boolean).join(' · ');
+  } else {
+    summary = ['Audio', sel.fmt.toUpperCase(), aqText].filter(Boolean).join(' · ');
+  }
+  const extras = [sel.trim && trimValid() ? '✂ ' + (sel.start.trim() || '0:00') + '–' + (sel.end.trim() || 'end') : '',
+                  sel.meta ? 'cover' : '', isYoutube && sel.sponsor ? 'no sponsors' : ''].filter(Boolean);
+  $('dl').textContent = '⬇ Download ' + summary + (extras.length ? ' · ' + extras.join(' · ') : '') + (conv ? ' (converted)' : '');
+  if (!busy) $('dl').disabled = !trimValid();
+  $('conv-hint').textContent = conv
+    ? '⚠ The site doesn\'t offer this exact combination, so the video is converted after downloading. ' +
+      'This keeps good quality but takes much longer — often longer than the video itself.'
+    : '';
+}
+
+$('dl').onclick = () => startDownload();
+$('t-start').oninput = e => { sel.start = e.target.value; renderOptions(); };
+$('t-end').oninput = e => { sel.end = e.target.value; renderOptions(); };
+
+function setOptionsDisabled(on) {
+  document.querySelectorAll('#info .chip, #dl, #o-lang, #info .time').forEach(b => {
+    if (on) { b.dataset.wasDisabled = b.disabled; b.disabled = true; }
+    else { b.disabled = b.dataset.wasDisabled === 'true'; }
+  });
+}
+
+async function startDownload() {
+  if (busy) return;
+  busy = true; showError(''); show($('done'), false);
+  setOptionsDisabled(true);
+  show($('progress')); setProgress(0, 'Starting…', '', true);
+  const q = sel.type === 'audio' ? 'audio' : sel.q;
+  try {
+    const isVideo = sel.type !== 'audio';
+    const cap = isVideo && sel.subs ? captionList.find(c => c.code === sel.lang) : null;
+    const params = new URLSearchParams({
+      url: currentUrl, q, fmt: sel.fmt, fps: isVideo ? sel.fps : 'best', aq: sel.aq,
+      vc: isVideo ? sel.vc : 'auto', hdr: isVideo ? sel.hdr : 'best', conv: needsConv() ? '1' : '0',
+      subs: cap ? cap.code : '', subsAuto: cap && cap.auto ? '1' : '0',
+      mute: sel.type === 'mute' ? '1' : '0',
+      start: sel.trim ? sel.start.trim() : '', end: sel.trim ? sel.end.trim() : '',
+      meta: sel.meta ? '1' : '0', sponsor: isYoutube && sel.sponsor ? '1' : '0'
+    });
+    const r = await fetch('/api/start?' + params);
+    const data = await r.json();
+    if (!r.ok || data.error) throw new Error(data.error);
+    await poll(data.id);
+  } catch (err) {
+    show($('progress'), false);
+    showError(err.message || 'Download failed.');
+  } finally {
+    busy = false;
+    setOptionsDisabled(false);
+  }
+}
+
+function setProgress(pct, status, detail, indeterminate) {
+  $('bar').classList.toggle('indeterminate', !!indeterminate);
+  $('bar').firstElementChild.style.width = indeterminate ? '' : pct + '%';
+  $('pstatus').textContent = status;
+  $('pdetail').textContent = detail || '';
+}
+
+async function poll(id) {
+  while (true) {
+    await new Promise(r => setTimeout(r, 700));
+    const s = await (await fetch('/api/status?id=' + id)).json();
+    if (s.state === 'error' || s.error) throw new Error(s.error);
+    if (s.state === 'done') {
+      setProgress(100, 'Ready!', fmtSize(s.size));
+      const a = document.createElement('a');
+      a.href = '/api/file?id=' + id; a.download = s.name;
+      document.body.append(a); a.click(); a.remove();
+      $('done').textContent = '✓ Saved: ' + s.name;
+      show($('done'));
+      return;
+    }
+    if (s.state === 'processing') { setProgress(100, 'Processing (merging / converting)…', '', true); continue; }
+    if (s.state === 'converting') {
+      setProgress(s.percent, `Converting… ${(s.percent || 0).toFixed(1)}%`, s.speed ? 'speed ' + s.speed : '', !s.percent);
+      continue;
+    }
+    const label = s.stage > 1 ? `Downloading part ${s.stage}… ${s.percent.toFixed(1)}%` : `Downloading… ${s.percent.toFixed(1)}%`;
+    const detail = [s.speed, s.eta && s.eta !== 'NA' ? 'ETA ' + s.eta : ''].filter(x => x && x !== 'NA' && !/Unknown/i.test(x)).join(' · ');
+    setProgress(s.percent, label, detail, s.percent === 0);
+  }
+}
+</script>
+</body>
+</html>

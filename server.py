@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+"""errordownloads - cloud version for Hugging Face Spaces (or any Linux host).
+
+Same web API and behaviour as server.ps1 (the Windows version), using only the Python standard library
+plus the yt-dlp and ffmpeg programs installed by the Dockerfile.
+
+  GET /                      the website (index.html)
+  GET /api/info?url=...      start a link lookup      -> {"id"}
+  GET /api/info?id=...       lookup result            -> {"pending":true} | {"meta","formats","captions"} | {"error"}
+  GET /api/start?url=&q=...  start a download         -> {"id"}
+  GET /api/status?id=...     download progress        -> {"state","percent",...}
+  GET /api/file?id=...       the finished file
+"""
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(os.environ.get("PORT", "7860"))
+ROOT = os.path.dirname(os.path.abspath(__file__))
+WORK = os.environ.get("WORK_DIR", "/tmp/errordownloads")
+KEEP_FINISHED_MIN = 60          # finished files stay downloadable this long, then are deleted
+YTDLP = [sys.executable, "-m", "yt_dlp"]   # run as a module so a self-updated copy (pip --user) is used
+FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
+FFPROBE = shutil.which("ffprobe") or "ffprobe"
+COMMON = ["--no-playlist", "--no-warnings", "--encoding", "utf-8", "--socket-timeout", "20"]
+
+shutil.rmtree(WORK, ignore_errors=True)
+os.makedirs(WORK, exist_ok=True)
+
+with open(os.path.join(ROOT, "index.html"), "rb") as f:
+    INDEX = f.read()
+
+jobs = {}        # download jobs
+info_jobs = {}   # link lookups
+lock = threading.Lock()
+
+
+def log(*a):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, flush=True)
+
+
+# ---------- helpers ----------
+def run_tool(cmd, out_path, err_path):
+    with open(out_path, "wb") as out, open(err_path, "wb") as err:
+        return subprocess.Popen(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, start_new_session=True)
+
+
+def kill_tree(proc):
+    if proc and proc.poll() is None:
+        try:
+            os.killpg(proc.pid, 9)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def last_error(text):
+    lines = [l for l in text.splitlines() if l.strip()]
+    errs = [l for l in lines if l.startswith("ERROR")]
+    line = errs[-1] if errs else (lines[-1] if lines else "Could not process this link.")
+    if "Requested format is not available" in line:
+        return "This format isn't available for this video. Try MP4 or MKV, or a different resolution."
+    if "Sign in to confirm" in line or "not a bot" in line:
+        return "YouTube is blocking downloads from this server right now. Links from other sites still work."
+    line = re.sub(r"^ERROR:\s*", "", line)
+    line = re.sub(r"^\[[^\]]+\]\s*", "", line)
+    return line[:300] + ("..." if len(line) > 300 else "")
+
+
+CGNAT = ipaddress.ip_network("100.64.0.0/10")
+
+
+def is_private(addr):
+    ip = ipaddress.ip_address(addr)
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved
+            or ip.is_unspecified or (ip.version == 4 and ip in CGNAT))
+
+
+def valid_url(u):
+    """Only public http(s) links: blocks localhost, private networks and odd schemes."""
+    if not u or len(u) > 2000:
+        return False
+    try:
+        p = urllib.parse.urlsplit(u)
+    except ValueError:
+        return False
+    if p.scheme not in ("http", "https") or p.username or p.password or not p.hostname:
+        return False
+    host = p.hostname.lower().strip("[]")
+    if host == "localhost" or re.search(r"\.(localhost|local|internal|lan|home|corp)$", host):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        addrs = [host]
+    except ValueError:
+        if "." not in host:
+            return False
+        try:
+            addrs = list({ai[4][0] for ai in socket.getaddrinfo(host, None)})
+        except OSError:
+            return False
+    try:
+        return not any(is_private(a.split("%")[0]) for a in addrs)
+    except ValueError:
+        return False
+
+
+# ---------- download options (same meaning as in server.ps1) ----------
+CODEC_FILTERS = {
+    "h264": "[vcodec^=avc1]",
+    "h265": "[vcodec~='^(hev1|hvc1|h265|hevc)']",
+    "vp9": "[vcodec~='^vp0?9']",
+    "av1": "[vcodec^=av01]",
+}
+
+
+def quality_args(o):
+    has_aq = bool(re.fullmatch(r"\d{2,3}", o["aq"]))
+    if o["q"] == "audio" or o["fmt"] in ("mp3", "m4a"):
+        if o["fmt"] == "m4a":
+            if has_aq:
+                return ["-f", "ba[acodec^=opus]/ba/b", "-x", "--audio-format", "m4a", "--audio-quality", o["aq"] + "K"]
+            return ["-f", "ba[ext=m4a]/ba/b", "-x", "--audio-format", "m4a", "--audio-quality", "0"]
+        return ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", (o["aq"] + "K") if has_aq else "0"]
+
+    sort = []
+    if re.fullmatch(r"\d{3,4}", o["q"]):
+        sort.append("res:" + o["q"])
+    if o["conv"]:
+        sort.append("hdr:sdr")
+        if has_aq:
+            sort.append("abr:" + o["aq"])
+        return ["-f", "bv*/b" if o["mute"] else "bv*+ba/b", "--merge-output-format", "mkv", "-S", ",".join(sort)]
+    if re.fullmatch(r"\d{1,3}", o["fps"]):
+        sort.append("fps:" + o["fps"])
+    if o["hdr"] == "sdr":
+        sort.append("hdr:sdr")
+    if has_aq:
+        sort.append("abr:" + o["aq"])
+
+    vf = af = ""
+    if o["fmt"] == "webm":
+        vf += "[ext=webm]"
+        af = "[ext=webm]"
+    vf += CODEC_FILTERS.get(o["vc"], "")
+    with_audio = "" if o["mute"] else "+ba" + af
+    choices = []
+    if o["hdr"] == "hdr":
+        choices.append("bv*" + vf + "[dynamic_range!=SDR]" + with_audio)
+    choices.append("bv*" + vf + with_audio)
+    if not o["mute"]:
+        choices.append("b" + vf)
+        if o["fmt"] != "webm" and o["vc"] not in CODEC_FILTERS:
+            choices.append("b")
+    a = ["-f", "/".join(choices)]
+    if o["fmt"] == "webm":
+        a += ["--merge-output-format", "webm"]
+    elif o["fmt"] == "mkv":
+        a += ["--merge-output-format", "mkv", "--remux-video", "mkv"]
+    else:
+        a += ["--merge-output-format", "mp4", "--remux-video", "mp4"]
+    if sort:
+        a += ["-S", ",".join(sort)]
+    return a
+
+
+def convert_args(src, dst, codec, fps, ext, progress):
+    if not codec or codec == "auto":
+        codec = "vp9" if ext == "webm" else "h264"
+    if codec == "h265":
+        v = ["-c:v", "libx265", "-preset", "superfast", "-crf", "24", "-pix_fmt", "yuv420p"] + (["-tag:v", "hvc1"] if ext == "mp4" else [])
+    elif codec == "vp9":
+        v = ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf", "32", "-pix_fmt", "yuv420p"]
+    elif codec == "av1":
+        v = ["-c:v", "libsvtav1", "-preset", "10", "-crf", "35", "-pix_fmt", "yuv420p"]
+    else:
+        v = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+    audio = ["-c:a", "libopus", "-b:a", "160k"] if ext == "webm" else ["-c:a", "copy"]
+    subs = {"mp4": ["-c:s", "mov_text"], "webm": ["-c:s", "webvtt"]}.get(ext, ["-c:s", "copy"])
+    a = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", progress, "-i", src,
+         "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?"] + v
+    if re.fullmatch(r"\d{1,3}", fps or ""):
+        a += ["-vf", "fps=" + fps]
+    a += audio + subs
+    if ext == "mp4":
+        a += ["-movflags", "+faststart"]
+    return a + [dst]
+
+
+TIME_RE = re.compile(r"\d{1,2}(:\d{1,2}){0,2}(\.\d+)?")
+
+
+def extra_args(qs, fmt):
+    a = []
+    start, end = qs.get("start", ""), qs.get("end", "")
+    if TIME_RE.fullmatch(start) or TIME_RE.fullmatch(end):
+        a += ["--download-sections", "*%s-%s" % (start if TIME_RE.fullmatch(start) else "0",
+                                                 end if TIME_RE.fullmatch(end) else "inf")]
+    if qs.get("meta") == "1":
+        a += ["--embed-metadata", "--embed-chapters"]
+        if fmt != "webm":
+            a += ["--embed-thumbnail", "--convert-thumbnails", "jpg"]
+    if qs.get("sponsor") == "1":
+        a += ["--sponsorblock-remove", "sponsor,selfpromo,interaction"]
+    return a
+
+
+def sub_args(lang, auto):
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,30}", lang or ""):
+        return []
+    return ["--write-auto-subs" if auto == "1" else "--write-subs", "--sub-langs", lang, "--embed-subs"]
+
+
+def caption_list(subs_json, auto_json, video_lang):
+    out = []
+    for raw, auto in ((subs_json, False), (auto_json, True)):
+        try:
+            obj = json.loads(raw) if raw else None
+        except ValueError:
+            obj = None
+        if not isinstance(obj, dict):
+            continue
+        codes = set(obj.keys())
+        for code, tracks in obj.items():
+            if code == "live_chat":
+                continue
+            if auto:
+                is_orig = code.endswith("-orig")
+                if not (is_orig or code == video_lang or code == "en"):
+                    continue
+                if not is_orig and (code + "-orig") in codes:
+                    continue
+            name = None
+            try:
+                name = tracks[0].get("name")
+            except Exception:
+                pass
+            name = re.sub(r"\s*\(Original\)$", "", name or code)
+            if auto:
+                name += " (auto-generated)"
+            out.append({"code": code, "name": name, "auto": auto})
+    return out
+
+
+# ---------- link lookup ----------
+def start_info(url):
+    if not valid_url(url):
+        return 400, {"error": "Please enter a valid public http(s) link."}
+    jid = uuid.uuid4().hex
+    out, err = os.path.join(WORK, jid + ".info.out"), os.path.join(WORK, jid + ".info.err")
+    cmd = YTDLP + COMMON + ["--playlist-items", "1",
+                            "--print", "%(.{title,thumbnail,duration_string,uploader,extractor_key,webpage_url,language})j",
+                            "--print", "%(formats.:.{height,fps,vcodec,acodec,abr,ext,dynamic_range})j",
+                            "--print", "%(subtitles)j",
+                            "--print", "%(automatic_captions)j", "--", url]
+    with lock:
+        info_jobs[jid] = {"proc": run_tool(cmd, out, err), "out": out, "err": err, "finished": None}
+    return 200, {"id": jid}
+
+
+def info_result(jid):
+    with lock:
+        job = info_jobs.get(jid)
+    if not job:
+        return 404, {"error": "Lookup expired. Please try again."}
+    if job["proc"].poll() is None:
+        return 200, {"pending": True}
+    lines = [l for l in read_text(job["out"]).splitlines() if l.strip()]
+    err_text = read_text(job["err"])
+    with lock:
+        info_jobs.pop(jid, None)
+    for p in (job["out"], job["err"]):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    code = job["proc"].returncode
+    if code != 0 or not lines:
+        return 422, {"error": "No video was found at this link." if code == 0 else last_error(err_text)}
+
+    def parse(i):
+        try:
+            return json.loads(lines[i]) if len(lines) > i else None
+        except ValueError:
+            return None
+    meta = parse(0)
+    video_lang = meta.get("language") if isinstance(meta, dict) else None
+    return 200, {"meta": meta, "formats": parse(1),
+                 "captions": caption_list(lines[2] if len(lines) > 2 else "", lines[3] if len(lines) > 3 else "", video_lang)}
+
+
+# ---------- downloads ----------
+def pick(qs, key, pattern, default):
+    v = qs.get(key, "")
+    return v if re.fullmatch(pattern, v) else default
+
+
+def start_download(qs):
+    url = qs.get("url", "")
+    if not valid_url(url):
+        return 400, {"error": "Please enter a valid public http(s) link."}
+    o = {
+        "q": pick(qs, "q", r"best|audio|\d{3,4}", "best"),
+        "fmt": pick(qs, "fmt", r"mp4|mkv|webm|mp3|m4a", "mp4"),
+        "fps": pick(qs, "fps", r"best|\d{1,3}", "best"),
+        "aq": pick(qs, "aq", r"best|\d{2,3}", "best"),
+        "vc": pick(qs, "vc", r"h264|h265|vp9|av1", "auto"),
+        "hdr": pick(qs, "hdr", r"sdr|hdr", "best"),
+        "conv": qs.get("conv") == "1",
+        "mute": qs.get("mute") == "1",
+    }
+    is_video = o["q"] != "audio" and o["fmt"] not in ("mp3", "m4a")
+    if not is_video:
+        o["conv"] = False
+    if o["fmt"] == "webm" and o["vc"] in ("h264", "h265"):
+        o["vc"] = "vp9"
+    jid = uuid.uuid4().hex
+    d = os.path.join(WORK, jid)
+    os.makedirs(d)
+    out, err = os.path.join(WORK, jid + ".out"), os.path.join(WORK, jid + ".err")
+    cmd = YTDLP + COMMON + ["--newline", "--no-mtime", "--trim-filenames", "120",
+                            "-P", d, "-o", "%(title)s [%(id)s].%(ext)s",
+                            "--progress-template", "download:[P]%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+                            "--ffmpeg-location", os.path.dirname(FFMPEG) if os.path.isabs(FFMPEG) else FFMPEG]
+    cmd += quality_args(o)
+    if is_video:
+        cmd += sub_args(qs.get("subs", ""), qs.get("subsAuto", ""))
+    cmd += extra_args(qs, o["fmt"])
+    cmd += ["--", url]
+    job = {"proc": run_tool(cmd, out, err), "dir": d, "out": out, "err": err, "finished": None,
+           "source": None, "file": None, "lock": threading.Lock(),
+           "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None} if o["conv"] else None}
+    with lock:
+        jobs[jid] = job
+    return 200, {"id": jid}
+
+
+def done_payload(path):
+    return {"state": "done", "percent": 100, "name": os.path.basename(path), "size": os.path.getsize(path)}
+
+
+def convert_status(job):
+    c = job["conv"]
+    if c["proc"] is None:
+        src = job["source"]
+        base = os.path.splitext(src)[0]
+        c["final"] = base + "." + c["ext"]
+        c["temp"] = base + ".converting." + c["ext"]
+        c["progress"] = job["out"] + ".progress"
+        c["err"] = job["out"] + ".ffmpeg.err"
+        c["duration"] = 0.0
+        try:
+            r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src],
+                               capture_output=True, text=True, timeout=30)
+            c["duration"] = float(r.stdout.strip() or 0)
+        except Exception:
+            pass
+        c["proc"] = run_tool(convert_args(src, c["temp"], c["codec"], c["fps"], c["ext"], c["progress"]),
+                             job["out"] + ".ffmpeg.out", c["err"])
+        return {"state": "converting", "percent": 0}
+    if c["proc"].poll() is None:
+        p = read_text(c["progress"])
+        pct, speed = 0.0, ""
+        times = re.findall(r"out_time_us=(\d+)", p)
+        if times and c["duration"] > 0:
+            pct = min(99.9, int(times[-1]) / 1e6 / c["duration"] * 100)
+        speeds = re.findall(r"speed=\s*([\d.]+x)", p)
+        if speeds:
+            speed = speeds[-1]
+        return {"state": "converting", "percent": round(pct, 1), "speed": speed}
+    if c["proc"].returncode != 0:
+        return {"state": "error", "error": "Conversion failed: " + last_error(read_text(c["err"]))}
+    if not job["file"]:
+        try:
+            os.remove(job["source"])
+        except OSError:
+            pass
+        os.replace(c["temp"], c["final"])
+        job["file"] = c["final"]
+    return done_payload(job["file"])
+
+
+def get_status(jid):
+    with lock:
+        job = jobs.get(jid)
+    if not job:
+        return 404, {"state": "error", "error": "This download has expired. Please start again."}
+    with job["lock"]:
+        text = read_text(job["out"])
+        lines = text.splitlines()
+        stage = sum(1 for l in lines if l.startswith("[download] Destination:"))
+        state, percent, speed, eta = "downloading", 0.0, "", ""
+        prog = [l for l in lines if l.startswith("[P]")]
+        if prog:
+            parts = prog[-1][3:].split("|")
+            try:
+                percent = float(re.sub(r"[^\d.]", "", parts[0]) or 0)
+            except ValueError:
+                percent = 0.0
+            speed = parts[1].strip() if len(parts) > 1 else ""
+            eta = parts[2].strip() if len(parts) > 2 else ""
+        if re.search(r"\[(Merger|ExtractAudio|FixupM3u8|VideoConvertor|VideoRemuxer|EmbedSubtitle|EmbedThumbnail|Metadata|ModifyChapters|SponsorBlock)\]", text):
+            state = "processing"
+
+        if job["proc"].poll() is not None:
+            if job["proc"].returncode != 0:
+                return 200, {"state": "error", "error": last_error(read_text(job["err"]))}
+            if job["file"] and not job["conv"]:
+                return 200, done_payload(job["file"])
+            if not job["source"]:
+                files = [os.path.join(job["dir"], f) for f in os.listdir(job["dir"])]
+                files = [f for f in files if os.path.isfile(f) and not f.endswith((".part", ".ytdl", ".temp"))]
+                if not files:
+                    return 200, {"state": "error", "error": "Download finished but no file was produced."}
+                job["source"] = max(files, key=os.path.getsize)
+                if not job["conv"]:
+                    job["file"] = job["source"]
+                    return 200, done_payload(job["file"])
+            return 200, convert_status(job)
+        return 200, {"state": state, "percent": percent, "speed": speed, "eta": eta, "stage": max(stage, 1)}
+
+
+# ---------- housekeeping ----------
+def housekeeping():
+    last_update = 0.0
+    while True:
+        time.sleep(5)
+        now = time.time()
+        # Keep yt-dlp current (sites change often): update once a day.
+        if now - last_update > 86400:
+            last_update = now
+            threading.Thread(target=update_ytdlp, daemon=True).start()
+        with lock:
+            items = list(jobs.items())
+            infos = list(info_jobs.items())
+        for jid, j in items:
+            conv_busy = j["conv"] and j["conv"]["proc"] and j["conv"]["proc"].poll() is None
+            if conv_busy:
+                j["finished"] = None
+            elif j["proc"].poll() is not None and not j["finished"]:
+                j["finished"] = now
+            if j["finished"] and now - j["finished"] > KEEP_FINISHED_MIN * 60:
+                shutil.rmtree(j["dir"], ignore_errors=True)
+                for f in os.listdir(WORK):
+                    if f.startswith(jid):
+                        try:
+                            os.remove(os.path.join(WORK, f))
+                        except OSError:
+                            pass
+                with lock:
+                    jobs.pop(jid, None)
+        for jid, j in infos:
+            if j["proc"].poll() is not None and not j["finished"]:
+                j["finished"] = now
+            if j["finished"] and now - j["finished"] > 600:
+                for p in (j["out"], j["err"]):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+                with lock:
+                    info_jobs.pop(jid, None)
+
+
+def update_ytdlp():
+    try:
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--no-cache-dir", "-U", "yt-dlp[default]"],
+                           capture_output=True, text=True, timeout=600)
+        log("yt-dlp update:", (r.stdout.strip().splitlines() or ["done"])[-1])
+    except Exception as e:
+        log("yt-dlp update failed:", e)
+
+
+# ---------- web server ----------
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "errordownloads"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def client_ip(self):
+        for h in ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP"):
+            v = self.headers.get(h)
+            if v:
+                return v.split(",")[0].strip()
+        return self.client_address[0]
+
+    def send_body(self, body, ctype, status=200, extra=None):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def send_json(self, status, obj):
+        self.send_body(json.dumps(obj, separators=(",", ":")).encode("utf-8"), "application/json; charset=utf-8", status)
+
+    def send_file(self, jid):
+        with lock:
+            job = jobs.get(jid)
+        path = job and job["file"]
+        if not path or not os.path.isfile(path):
+            return self.send_json(404, {"error": "File not ready or expired."})
+        name = os.path.basename(path)
+        ascii_name = re.sub(r"[^\x20-\x7E]", "_", name).replace('"', "")
+        size = os.path.getsize(path)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition",
+                         "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (ascii_name, urllib.parse.quote(name)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with open(path, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path)
+        qs = {k: v[0] for k, v in urllib.parse.parse_qs(u.query, keep_blank_values=True).items()}
+        path, ip = u.path, self.client_ip()
+        try:
+            if path == "/":
+                log(ip, "page", self.headers.get("User-Agent", "")[:120])
+                return self.send_body(INDEX, "text/html; charset=utf-8")
+            if path == "/api/info":
+                if qs.get("id"):
+                    return self.send_json(*info_result(qs["id"]))
+                log(ip, "lookup", qs.get("url", "")[:200])
+                return self.send_json(*start_info(qs.get("url", "")))
+            if path == "/api/start":
+                log(ip, "download", qs.get("url", "")[:200], "q=%s fmt=%s" % (qs.get("q"), qs.get("fmt")))
+                return self.send_json(*start_download(qs))
+            if path == "/api/status":
+                return self.send_json(*get_status(qs.get("id", "")))
+            if path == "/api/file":
+                return self.send_file(qs.get("id", ""))
+            if path == "/health":
+                return self.send_body(b"ok", "text/plain")
+            return self.send_json(404, {"error": "Not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:
+            traceback.print_exc()
+            try:
+                self.send_json(500, {"error": "Internal server error"})
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    threading.Thread(target=housekeeping, daemon=True).start()
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    srv.daemon_threads = True
+    log("errordownloads running on port", PORT)
+    try:
+        srv.serve_forever()
+    finally:
+        with lock:
+            for j in jobs.values():
+                kill_tree(j["proc"])
+                if j["conv"]:
+                    kill_tree(j["conv"]["proc"])
+            for j in info_jobs.values():
+                kill_tree(j["proc"])
