@@ -43,15 +43,52 @@
   footer { margin-bottom: 30px; }   /* room for the photo credit */
   /* Small particles flying over the whole page */
   #fx { position: fixed; inset: 0; z-index: 50; pointer-events: none; }
+  /* Accent colours glide smoothly to match each new wallpaper */
+  @property --accent  { syntax: '<color>'; inherits: true; initial-value: #7c9bff; }
+  @property --accent2 { syntax: '<color>'; inherits: true; initial-value: #b06cff; }
+  :root { transition: --accent 2s ease, --accent2 2s ease; }
+  /* Premium glass: frosted + colour-boosted blur, light that follows the pointer, gradient rim, fine grain, deep soft shadow */
   .glass {
-    background: linear-gradient(145deg, rgba(255,255,255,.12), rgba(255,255,255,.04)), rgba(12,14,28,.38);
-    backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
-    border: 1px solid var(--edge); border-radius: 22px;
-    box-shadow: 0 10px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.18);
+    position: relative; isolation: isolate;
+    background:
+      radial-gradient(130% 150% at var(--gx, 18%) var(--gy, 0%), rgba(255,255,255,.17), transparent 55%),
+      linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.025) 45%, rgba(255,255,255,.06)),
+      rgba(14,16,34,.34);
+    backdrop-filter: blur(26px) saturate(190%) brightness(1.06); -webkit-backdrop-filter: blur(26px) saturate(190%) brightness(1.06);
+    border: 1px solid rgba(255,255,255,.08); border-radius: 24px;
+    box-shadow: 0 26px 60px -14px rgba(0,0,0,.6), 0 2px 10px rgba(0,0,0,.22),
+                inset 0 1px 0 rgba(255,255,255,.30), inset 0 -1px 0 rgba(255,255,255,.05);
+    transition: box-shadow .5s ease, transform .5s cubic-bezier(.2,.8,.2,1);
   }
+  .glass::before {
+    content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: linear-gradient(135deg, rgba(255,255,255,.6), rgba(255,255,255,.10) 28%, transparent 50%,
+                color-mix(in srgb, var(--accent) 70%, transparent) 78%, rgba(255,255,255,.3));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+  .glass::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1; opacity: .07;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .glass:hover, .glass:focus-within {
+    box-shadow: 0 30px 70px -14px rgba(0,0,0,.65), 0 0 46px -14px var(--accent),
+                inset 0 1px 0 rgba(255,255,255,.34), inset 0 -1px 0 rgba(255,255,255,.06);
+  }
+  /* Smooth entrance animations */
+  @keyframes rise { from { opacity: 0; transform: translateY(22px) scale(.985); } to { opacity: 1; transform: none; } }
+  h1, .sub, #form, footer { animation: rise .9s cubic-bezier(.2,.8,.2,1) both; }
+  .sub { animation-delay: .08s; } #form { animation-delay: .16s; } footer { animation-delay: .3s; }
+  #info:not(.hidden) { animation: rise .7s cubic-bezier(.2,.8,.2,1) both; }
+  #info:not(.hidden) .group { animation: rise .6s cubic-bezier(.2,.8,.2,1) both; }
+  #info:not(.hidden) .group:nth-of-type(2) { animation-delay: .06s; } #info:not(.hidden) .group:nth-of-type(3) { animation-delay: .12s; }
+  #info:not(.hidden) .group:nth-of-type(4) { animation-delay: .18s; } #info:not(.hidden) .group:nth-of-type(5) { animation-delay: .24s; }
+  .msg:not(.hidden), #progress:not(.hidden) { animation: rise .45s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes shimmer { to { background-position: 200% 0; } }
   main { width: 100%; max-width: 760px; }
   h1 { font-size: 46px; margin: 0 0 6px; letter-spacing: -1px; text-align: center; font-weight: 800; }
-  h1 span { background: linear-gradient(90deg, #a9bcff, #d7a8ff 50%, #8ff3e5); -webkit-background-clip: text; background-clip: text; color: transparent;
+  h1 span { background: linear-gradient(90deg, #a9bcff, #d7a8ff 25%, #8ff3e5 50%, #d7a8ff 75%, #a9bcff); background-size: 200% 100%; animation: shimmer 9s linear infinite;
+            -webkit-background-clip: text; background-clip: text; color: transparent;
             filter: drop-shadow(0 4px 24px rgba(140,120,255,.45)); }
   .sub { color: var(--muted); text-align: center; margin: 0 0 30px; }
   form { display: flex; gap: 8px; padding: 8px; border-radius: 18px; }
@@ -64,10 +101,10 @@
     border: 0; border-radius: 12px; padding: 12px 18px; font-size: 15px; font-weight: 600; cursor: pointer; color: #fff;
     background: linear-gradient(120deg, var(--accent), var(--accent2));
     box-shadow: 0 6px 22px rgba(140,110,255,.35), inset 0 1px 0 rgba(255,255,255,.25);
-    transition: transform .12s, filter .15s, opacity .15s, background .15s, border-color .15s;
+    transition: transform .3s cubic-bezier(.2,.8,.2,1), box-shadow .3s ease, filter .2s, opacity .2s, background .3s, border-color .3s;
   }
-  button:hover { filter: brightness(1.12); }
-  button:active { transform: translateY(1px); }
+  button:hover { filter: brightness(1.12); transform: translateY(-1px); box-shadow: 0 10px 30px -6px color-mix(in srgb, var(--accent) 70%, transparent), inset 0 1px 0 rgba(255,255,255,.3); }
+  button:active { transform: translateY(1px) scale(.97); transition-duration: .08s; }
   button:disabled { opacity: .45; cursor: default; filter: none; transform: none; }
   button.ghost { background: var(--glass-strong); box-shadow: none; border: 1px solid var(--edge-soft); font-weight: 500; }
   .card { margin-top: 20px; padding: 20px; }
@@ -118,7 +155,15 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 36px; line-height: 1.6; }
   @media (max-width: 560px) { .meta { flex-direction: column; } .meta img { width: 100%; } h1 { font-size: 34px; } .group { padding: 12px; } }
-  @media (prefers-reduced-motion: reduce) { #scene * { animation: none !important; } }
+  .chip.on { background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 50%, transparent), color-mix(in srgb, var(--accent2) 50%, transparent));
+             border-color: color-mix(in srgb, var(--accent) 75%, white 10%); box-shadow: 0 0 18px -2px color-mix(in srgb, var(--accent) 55%, transparent), inset 0 1px 0 rgba(255,255,255,.25); }
+  .chip:hover { transform: translateY(-1px); box-shadow: none; }
+  .chip.on:hover { box-shadow: 0 0 22px -2px color-mix(in srgb, var(--accent) 65%, transparent), inset 0 1px 0 rgba(255,255,255,.25); }
+  .group { transition: background .4s ease, border-color .4s ease; }
+  .group:hover { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.13); }
+  .bar div { transition: width .6s cubic-bezier(.2,.8,.2,1); }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { #scene * { animation: none !important; } h1, .sub, #form, footer, #info, .group, .msg, #progress { animation: none !important; } }
 </style>
 </head>
 <body>
@@ -126,49 +171,39 @@
 <canvas id="fx"></canvas>
 <a id="credit" class="hidden" target="_blank" rel="noopener"></a>
 <style>
-  /* Wallpaper "enhance" look: punchier colours, colour grade, moving light sweep, light leaks, vignette */
-  #scene .ph { position: absolute; inset: -3%; background-position: center; background-size: cover; background-repeat: no-repeat;
-               filter: saturate(1.35) contrast(1.12) brightness(.9); animation: kb 20s ease-out forwards; }
+  /* Retro city wallpapers: animated canvas scenes, a slow zoom-settle when a new one fades in, soft vignette and faint scanlines */
+  #scene .layer { transform: scale(1.06); transition: opacity 2s ease, transform 4s cubic-bezier(.2,.7,.2,1); will-change: opacity, transform; }
+  #scene .layer.show { transform: scale(1); }
   #scene canvas.live { position: absolute; inset: 0; width: 100%; height: 100%; }
-  #scene .grade { position: absolute; inset: 0; mix-blend-mode: soft-light; }
-  #scene .shade { position: absolute; inset: 0; background: linear-gradient(rgba(4,6,14,.30), rgba(4,6,14,.12) 40%, rgba(4,6,14,.55)); }
-  #scene .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, transparent 40%, rgba(2,3,8,.78) 100%); }
-  #scene .sweep { position: absolute; top: -60%; bottom: -60%; width: 30%; left: -40%; transform: rotate(18deg); mix-blend-mode: screen;
-                  background: linear-gradient(90deg, transparent, rgba(255,255,255,.10), transparent); animation: sweep 6s ease-in-out infinite; }
-  @keyframes sweep { 0% { left: -40%; } 55%, 100% { left: 120%; } }
-  #scene .leak { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(70px); mix-blend-mode: screen; opacity: .30;
-                 animation: drift var(--d, 12s) ease-in-out infinite alternate; }
+  #scene .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 42%, rgba(2,3,10,.72) 100%); }
+  #scene .scan { position: absolute; inset: 0; opacity: .28; background: repeating-linear-gradient(0deg, rgba(0,0,0,.35) 0 1px, transparent 1px 3px); }
 </style>
 <script>
-// ======================= Live wallpapers =======================
-// Every 15 seconds a new wallpaper fades in, rotating NATURE -> FOOTBALL -> GAMING:
-//   nature   = real photos (Wikimedia Commons featured pictures), colour-enhanced
-//   football = real football photos (Commons quality images) or an animated night-stadium scene
-//   gaming   = animated neon scenes (synthwave arena, rainy neon city)
-// Animated scenes are generated fresh with random colours/layouts every time, and photos already shown
-// in this browser are skipped, so an old wallpaper never comes back.
+// ======================= Live retro-city wallpapers =======================
+// Every 15 seconds a new animated retro city fades in. Four kinds of scene (synthwave sunset city, rainy neon
+// streets, outrun highway, night harbour), each generated fresh with random colours and a random skyline,
+// so the same wallpaper never comes back.
 (() => {
   const CHANGE_MS = 15000;
   const scene = document.getElementById('scene');
+  const TAU = Math.PI * 2;
   const R = (a, b) => a + Math.random() * (b - a);
   const pick = a => a[Math.random() * a.length | 0];
   const hsl = (h, s, l, a = 1) => `hsla(${(((h % 360) + 360) % 360).toFixed(0)},${s}%,${l}%,${a})`;
   const el = (cls, css = '') => { const d = document.createElement('div'); if (cls) d.className = cls; d.style.cssText = css; return d; };
   const off = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
-  let n; try { n = Number(localStorage.getItem('ed-bg-n')) || 0; } catch { n = 0; }
-  const saveN = () => { try { localStorage.setItem('ed-bg-n', n); } catch {} };
 
-  // ---------- animation loop for live canvas scenes (capped at ~30 fps to stay light on phones) ----------
-  const live = new Set(); let lastFrame = 0;
+  // ---------- one animation loop, every display frame, for buttery motion ----------
+  const live = new Set();
   (function loop(ts) {
     requestAnimationFrame(loop);
-    if (ts - lastFrame < 33 || document.hidden) return;
-    lastFrame = ts;
-    for (const s of live) s.draw(ts / 1000);
-  })(0);
+    if (document.hidden) return;
+    const t = ts / 1000;
+    for (const s of live) s.draw(t);
+  })(performance.now());
 
   function canvasScene(build) {
-    const scale = Math.min(devicePixelRatio || 1, 1.5);
+    const scale = Math.min(devicePixelRatio || 1, 1.25);
     const W = Math.round(innerWidth * scale), H = Math.round(innerHeight * scale);
     const c = document.createElement('canvas'); c.className = 'live'; c.width = W; c.height = H;
     const s = { canvas: c, ...build(c.getContext('2d'), W, H) };
@@ -176,127 +211,78 @@
     return s;
   }
 
-  // ---------- FOOTBALL: night stadium with floodlights, sweeping beams, haze and camera flashes ----------
-  function stadium(ctx, W, H) {
-    const h = pick([210, 220, 235, 260, 190, 280]) + R(-10, 10);
-    const teamA = hsl(R(0, 360), 90, 58), teamB = hsl(R(0, 360), 90, 62);
-    const hy = H * R(.5, .57), top = hy - H * R(.22, .3), y0 = top - H * .05, yc = top + H * .05;
-    const roof = x => { const u = x / W; return y0 + 2 * (1 - u) * u * (yc - y0); };
-    const [bg, b] = off(W, H);
-    let g = b.createLinearGradient(0, 0, 0, hy); g.addColorStop(0, hsl(h, 60, 4)); g.addColorStop(1, hsl(h, 55, 14));
-    b.fillStyle = g; b.fillRect(0, 0, W, hy);
-    for (let i = 0; i < 120; i++) { b.fillStyle = `rgba(255,255,255,${R(.1, .5)})`; b.fillRect(R(0, W), R(0, top * .8), 1, 1); }
-    // stands + roof
-    b.fillStyle = hsl(h, 30, 6); b.beginPath(); b.moveTo(0, y0); b.quadraticCurveTo(W / 2, yc, W, y0); b.lineTo(W, hy); b.lineTo(0, hy); b.fill();
-    b.strokeStyle = hsl(h, 60, 45, .5); b.lineWidth = 2; b.beginPath(); b.moveTo(0, y0); b.quadraticCurveTo(W / 2, yc, W, y0); b.stroke();
-    for (let k = 1; k < 4; k++) { const y = top + (hy - top) * k / 4; b.fillStyle = 'rgba(255,255,255,.05)'; b.fillRect(0, y, W, 2); }
-    // crowd
-    const crowd = Math.min(14000, W * H / 90) | 0;
-    for (let i = 0; i < crowd; i++) {
-      const x = Math.random() * W, y = top + (hy - top) * Math.random();
-      if (y < roof(x) + 6) continue;
-      b.globalAlpha = R(.25, .75);
-      b.fillStyle = Math.random() < .4 ? teamA : Math.random() < .5 ? teamB : hsl(R(0, 360), 15, R(35, 75));
-      b.fillRect(x, y, R(1, 2.4), R(1, 2.4));
-    }
-    b.globalAlpha = 1;
-    // ad boards glow strip
-    g = b.createLinearGradient(0, 0, W, 0);
-    for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, i % 2 ? teamA : teamB);
-    b.globalAlpha = .55; b.fillStyle = g; b.fillRect(0, hy - 6, W, 6); b.globalAlpha = 1;
-    // pitch in perspective with mowing stripes
-    const farL = W * .16, farR = W * .84, nearL = -W * .45, nearR = W * 1.45;
-    const L = y => farL + (nearL - farL) * (y - hy) / (H - hy), Rr = y => farR + (nearR - farR) * (y - hy) / (H - hy);
-    g = b.createLinearGradient(0, hy, 0, H); g.addColorStop(0, hsl(h, 35, 8)); g.addColorStop(1, hsl(h, 35, 3));
-    b.fillStyle = g; b.fillRect(0, hy, W, H - hy);                      // ground around the pitch
-    const N = 14, gh = R(105, 135);
-    for (let i = 0; i < N; i++) {
-      const ya = hy + (H - hy) * (i / N) ** 2, yb = hy + (H - hy) * ((i + 1) / N) ** 2;
-      b.fillStyle = hsl(gh, 55, i % 2 ? 17 : 22);
-      b.beginPath(); b.moveTo(L(ya), ya); b.lineTo(Rr(ya), ya); b.lineTo(Rr(yb), yb); b.lineTo(L(yb), yb); b.fill();
-    }
-    b.strokeStyle = 'rgba(255,255,255,.55)'; b.lineWidth = Math.max(1.5, W / 700);
-    const inset = y => (Rr(y) - L(y)) * .04;
-    b.beginPath(); b.moveTo(L(hy) + inset(hy), hy + 1); b.lineTo(L(H) + inset(H), H); b.moveTo(Rr(hy) - inset(hy), hy + 1); b.lineTo(Rr(H) - inset(H), H);
-    b.moveTo(L(hy) + inset(hy), hy + 1); b.lineTo(Rr(hy) - inset(hy), hy + 1); b.stroke();
-    const yh = hy + (H - hy) * .2, wh = Rr(yh) - L(yh);
-    b.beginPath(); b.moveTo(L(yh) + inset(yh), yh); b.lineTo(Rr(yh) - inset(yh), yh); b.stroke();
-    b.beginPath(); b.ellipse(W / 2, yh, wh * .11, wh * .11 * .24, 0, 0, Math.PI * 2); b.stroke();
-    const yp = hy + (H - hy) * .62, wp = Rr(yp) - L(yp);
-    b.beginPath(); b.moveTo(W / 2 - wp * .2, H); b.lineTo(W / 2 - wp * .2, yp); b.lineTo(W / 2 + wp * .2, yp); b.lineTo(W / 2 + wp * .2, H); b.stroke();
-    // floodlight towers
-    const lights = [];
-    const count = pick([2, 4]);
-    const xs = count === 2 ? [R(.04, .14), R(.86, .96)] : [R(.03, .1), R(.3, .38), R(.62, .7), R(.9, .97)];
-    xs.forEach((fx, i) => {
-      const x = W * fx, y = Math.min(roof(x), top) - H * R(.1, .2);
-      b.strokeStyle = 'rgba(10,12,20,.9)'; b.lineWidth = Math.max(3, W / 400);
-      b.beginPath(); b.moveTo(x, y); b.lineTo(x, roof(x) + 10); b.stroke();
-      lights.push({ x, y, ph: R(0, 6.28), sp: R(.15, .35), tgt: W * (count === 2 ? (i ? R(.2, .45) : R(.55, .8)) : R(.15, .85)) });
-    });
-    const haze = Array.from({ length: 6 }, () => ({ x: R(0, W), y: R(top, H), r: R(.25, .5) * W, v: R(-.3, .3) * W / 1000 }));
-    let lastT = 0;
-    return {
-      hue: h,
-      draw(t) {
-        const dt = Math.min(.1, t - lastT || 0); lastT = t;
-        ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(bg, 0, 0);
-        ctx.globalCompositeOperation = 'lighter';
-        // light pool on the pitch
-        let gg = ctx.createRadialGradient(W / 2, hy + (H - hy) * .35, 0, W / 2, hy + (H - hy) * .35, W * .6);
-        gg.addColorStop(0, 'rgba(220,235,255,.10)'); gg.addColorStop(1, 'rgba(220,235,255,0)'); ctx.fillStyle = gg; ctx.fillRect(0, hy, W, H - hy);
-        for (const l of lights) {
-          const f = .88 + .12 * Math.sin(t * 3 + l.ph) * Math.sin(t * 1.7 + l.ph * 2);
-          const tx = l.tgt + Math.sin(t * l.sp + l.ph) * W * .12;
-          gg = ctx.createLinearGradient(l.x, l.y, tx, H);
-          gg.addColorStop(0, `rgba(230,240,255,${.20 * f})`); gg.addColorStop(1, 'rgba(230,240,255,0)');
-          ctx.fillStyle = gg; ctx.beginPath(); ctx.moveTo(l.x, l.y); ctx.lineTo(tx - W * .2, H); ctx.lineTo(tx + W * .2, H); ctx.fill();
-          const r = H * .22 * f;
-          gg = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, r);
-          gg.addColorStop(0, `rgba(255,255,255,${.9 * f})`); gg.addColorStop(.15, hsl(h + 20, 80, 75, .35 * f)); gg.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = gg; ctx.fillRect(l.x - r, l.y - r, r * 2, r * 2);
-          ctx.fillStyle = '#fff';
-          for (let a = 0; a < 3; a++) for (let c = 0; c < 4; c++) ctx.fillRect(l.x - W * .012 + c * W * .007, l.y - H * .01 + a * H * .008, W * .004, H * .005);
-        }
-        for (const z of haze) {
-          z.x += z.v * dt * 60; if (z.x - z.r > W) z.x = -z.r; if (z.x + z.r < 0) z.x = W + z.r;
-          gg = ctx.createRadialGradient(z.x, z.y, 0, z.x, z.y, z.r);
-          gg.addColorStop(0, hsl(h, 40, 70, .05)); gg.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gg; ctx.fillRect(z.x - z.r, z.y - z.r, z.r * 2, z.r * 2);
-        }
-        for (let k = 0; k < 3; k++) if (Math.random() < .3) {           // camera flashes in the crowd
-          const x = R(0, W), y = R(top, hy - 8); if (y < roof(x) + 6) continue;
-          gg = ctx.createRadialGradient(x, y, 0, x, y, 9); gg.addColorStop(0, 'rgba(255,255,255,.95)'); gg.addColorStop(1, 'rgba(255,255,255,0)');
-          ctx.fillStyle = gg; ctx.fillRect(x - 9, y - 9, 18, 18);
-        }
-        ctx.globalCompositeOperation = 'source-over';
-      }
-    };
+  // ---------- shared painting helpers ----------
+  function stars(b, W, top, count) {
+    for (let i = 0; i < count; i++) { const s = R(.6, 1.8); b.fillStyle = `rgba(255,255,255,${R(.15, .85)})`; b.fillRect(R(0, W), R(0, top), s, s); }
   }
+  function retroSun(b, W, H, sx, sy, sr, h) {
+    const [sc, s] = off(W, H);
+    const g = s.createLinearGradient(0, sy - sr, 0, sy + sr); g.addColorStop(0, hsl(h + 50, 100, 66)); g.addColorStop(1, hsl(h + 330, 100, 56));
+    s.fillStyle = g; s.beginPath(); s.arc(sx, sy, sr, 0, TAU); s.fill();
+    s.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 9; i++) s.fillRect(0, sy + sr * (i / 9) - sr * .05, W, 2 + i * 1.4);
+    b.save(); b.shadowColor = hsl(h + 20, 100, 60); b.shadowBlur = 70; b.drawImage(sc, 0, 0); b.restore();
+  }
+  // City skyline (two depth layers) with lit windows, antennas and rooftop boxes. Returns neon signs to animate.
+  function skyline(b, W, H, base, h, cols, layers) {
+    const signs = [];
+    for (const [shade, minH, maxH, win, far] of layers) {
+      let x = -R(0, 30);
+      while (x < W) {
+        const bw = R(W * .035, W * .1), bh = H * R(minH, maxH), y = base - bh;
+        b.fillStyle = shade; b.fillRect(x, y, bw, bh);
+        if (Math.random() < .25) b.fillRect(x + bw * .15, y - 7, bw * .7, 7);
+        if (Math.random() < .3) {
+          const ah = bh * R(.08, .16); b.fillRect(x + bw * .45, y - ah, 2, ah);
+          if (!far) signs.push({ x: x + bw * .45 - 2, y: y - ah - 4, w: 6, h: 6, c: '#ff4060', ph: R(0, TAU), blink: true });
+        }
+        for (let wy = y + 8; wy < base - 6; wy += 9) for (let wx = x + 5; wx < x + bw - 5; wx += 8)
+          if (Math.random() < win * .5) {
+            b.fillStyle = Math.random() < .7 ? `rgba(255,220,160,${far ? .22 : .5})` : hsl(pick([h, h + 180]), 90, 70, far ? .28 : .6);
+            b.fillRect(wx, wy, 3, 4);
+          }
+        if (!far && Math.random() < .5)
+          signs.push({ x: x + bw * R(.1, .4), y: y + bh * R(.08, .45), w: bw * R(.3, .7), h: R(8, 22), c: pick(cols), ph: R(0, TAU), fl: Math.random() < .3 });
+        x += bw + R(2, 12);
+      }
+    }
+    return signs;
+  }
+  function drawSigns(ctx, signs, t, mirror) {
+    for (const s of signs) {
+      if (s.blink) { ctx.globalAlpha = Math.sin(t * 3 + s.ph) > .2 ? 1 : .15; ctx.fillStyle = s.c; ctx.fillRect(s.x, s.y, s.w, s.h); continue; }
+      let a = .75 + .25 * Math.sin(t * 2 + s.ph); if (s.fl && Math.sin(t * 13 + s.ph) > .85) a *= .2;
+      ctx.globalAlpha = a * .3; ctx.fillStyle = s.c; ctx.fillRect(s.x - 8, s.y - 8, s.w + 16, s.h + 16);
+      ctx.globalAlpha = a; ctx.strokeStyle = s.c; ctx.lineWidth = 2; ctx.strokeRect(s.x, s.y, s.w, s.h);
+      if (mirror) { ctx.globalAlpha = a * .22; ctx.fillRect(s.x, mirror + (mirror - s.y) * .9, s.w, 4); }
+    }
+  }
+  function palm(b, x, y, s, side, c) {
+    b.save(); b.translate(x, y); b.strokeStyle = c; b.lineCap = 'round';
+    b.lineWidth = Math.max(1.5, s * .045); b.beginPath(); b.moveTo(0, 0); b.quadraticCurveTo(side * s * .14, -s * .5, side * s * .05, -s); b.stroke();
+    b.translate(side * s * .05, -s);
+    for (let i = 0; i < 8; i++) {
+      const a = -Math.PI / 2 + (i - 3.5) * .42 + R(-.1, .1), L = s * R(.38, .52);
+      b.lineWidth = Math.max(1, s * .03); b.beginPath(); b.moveTo(0, 0);
+      b.quadraticCurveTo(Math.cos(a) * L * .55, Math.sin(a) * L * .55 - s * .06, Math.cos(a) * L, Math.sin(a) * L * .6 + L * .35); b.stroke();
+    }
+    b.restore();
+  }
+  const neonSet = h => [hsl(h, 100, 60), hsl(h + 120, 100, 60), hsl(h + 220, 100, 62), hsl(h + 300, 100, 65)];
 
-  // ---------- GAMING 1: synthwave arena (neon sun, mountains, grid racing toward you) ----------
+  // ---------- 1: synthwave sunset city (striped sun, skyline, neon grid racing toward you) ----------
   function synthwave(ctx, W, H) {
-    const h = R(0, 360), neon = hsl(h + 180, 100, 62), hy = H * R(.56, .64);
+    const h = R(0, 360), neon = hsl(h + 180, 100, 62), hy = H * R(.56, .64), cols = neonSet(h);
     const [bg, b] = off(W, H);
     let g = b.createLinearGradient(0, 0, 0, hy); g.addColorStop(0, hsl(h + 240, 70, 6)); g.addColorStop(.7, hsl(h + 290, 70, 18)); g.addColorStop(1, hsl(h + 330, 85, 38));
     b.fillStyle = g; b.fillRect(0, 0, W, hy);
-    for (let i = 0; i < 220; i++) { b.fillStyle = `rgba(255,255,255,${R(.15, .8)})`; b.fillRect(R(0, W), R(0, hy * .7), R(.6, 1.6), R(.6, 1.6)); }
-    const sx = W * R(.35, .65), sr = Math.min(W, H) * R(.16, .24), sy = hy - sr * R(.2, .6);
-    const [sc, s] = off(W, H);
-    g = s.createLinearGradient(0, sy - sr, 0, sy + sr); g.addColorStop(0, hsl(h + 50, 100, 65)); g.addColorStop(1, hsl(h + 330, 100, 55));
-    s.fillStyle = g; s.beginPath(); s.arc(sx, sy, sr, 0, Math.PI * 2); s.fill();
-    s.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 8; i++) { const y = sy + sr * (i / 8) ; s.fillRect(0, y, W, 2 + i * 1.3); }
-    b.save(); b.shadowColor = hsl(h + 20, 100, 60); b.shadowBlur = 60; b.drawImage(sc, 0, 0); b.restore();
-    for (const layer of [{ c: hsl(h + 250, 50, 10), hgt: .22, edge: neon }, { c: hsl(h + 250, 60, 5), hgt: .13, edge: hsl(h, 100, 60) }]) {
-      b.fillStyle = layer.c; b.strokeStyle = layer.edge; b.lineWidth = 1.5; b.beginPath(); b.moveTo(0, hy);
-      let x = 0; const pts = [[0, hy]];
-      while (x < W) { x += R(W * .03, W * .09); pts.push([x, hy - R(.2, 1) * H * layer.hgt]); }
-      pts.push([W, hy]); pts.forEach(p => b.lineTo(p[0], p[1])); b.closePath(); b.fill();
-      b.beginPath(); pts.slice(1, -1).forEach((p, i) => i ? b.lineTo(p[0], p[1]) : b.moveTo(p[0], p[1])); b.globalAlpha = .7; b.stroke(); b.globalAlpha = 1;
-    }
+    stars(b, W, hy * .7, 220);
+    const sx = W * R(.35, .65), sr = Math.min(W, H) * R(.16, .24), sy = hy - sr * R(.3, .6);
+    retroSun(b, W, H, sx, sy, sr, h);
+    const signs = skyline(b, W, H, hy, h, cols, [[hsl(h + 250, 45, 10), .06, .18, .18, true], [hsl(h + 250, 50, 4), .08, .25, .32, false]]);
     g = b.createLinearGradient(0, hy, 0, H); g.addColorStop(0, hsl(h + 300, 70, 10)); g.addColorStop(1, hsl(h + 250, 70, 3));
     b.fillStyle = g; b.fillRect(0, hy, W, H - hy);
-    const speed = R(.25, .5);
+    const speed = R(.25, .45);
     return {
       hue: h + 180,
       draw(t) {
@@ -305,10 +291,11 @@
         const glow = .6 + .4 * Math.sin(t * 1.5);
         let gg = ctx.createRadialGradient(sx, sy, sr * .8, sx, sy, sr * 2.2);
         gg.addColorStop(0, hsl(h + 20, 100, 60, .25 * glow)); gg.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gg; ctx.fillRect(0, 0, W, H);
+        drawSigns(ctx, signs, t);
+        const o = (t * speed) % 1;
         for (const [w, a] of [[5, .15], [1.5, .8]]) {
           ctx.strokeStyle = neon; ctx.globalAlpha = a; ctx.lineWidth = w; ctx.beginPath();
-          const off2 = (t * speed) % 1;
-          for (let i = 0; i < 18; i++) { const z = (i + off2) / 18, y = hy + (H - hy) * z ** 2.4; ctx.moveTo(0, y); ctx.lineTo(W, y); }
+          for (let i = 0; i < 18; i++) { const y = hy + (H - hy) * ((i + o) / 18) ** 2.4; ctx.moveTo(0, y); ctx.lineTo(W, y); }
           for (let k = -20; k <= 20; k++) { ctx.moveTo(W / 2 + k * W * .012, hy); ctx.lineTo(W / 2 + k * W * .2, H); }
           ctx.stroke();
         }
@@ -319,142 +306,135 @@
     };
   }
 
-  // ---------- GAMING 2: rainy neon city at night ----------
+  // ---------- 2: rainy neon streets (flickering signs, wet reflections, flying cars) ----------
   function neonCity(ctx, W, H) {
-    const h = R(0, 360), base = H * R(.72, .8);
-    const cols = [hsl(h, 100, 60), hsl(h + 120, 100, 60), hsl(h + 220, 100, 62), hsl(h + 300, 100, 65)];
+    const h = R(0, 360), base = H * R(.72, .8), cols = neonSet(h);
     const [bg, b] = off(W, H);
-    let g = b.createLinearGradient(0, 0, 0, base); g.addColorStop(0, hsl(h + 230, 60, 5)); g.addColorStop(1, hsl(h + 280, 60, 16));
+    let g = b.createLinearGradient(0, 0, 0, base); g.addColorStop(0, hsl(h + 230, 65, 8)); g.addColorStop(1, hsl(h + 290, 70, 26));
     b.fillStyle = g; b.fillRect(0, 0, W, base);
-    const signs = [];
-    for (const [shade, minH, maxH, win, far] of [[hsl(h + 240, 40, 11), .25, .55, .25, true], [hsl(h + 240, 45, 6), .3, .7, .45, false]]) {
-      let x = -R(0, 30);
-      while (x < W) {
-        const bw = R(W * .04, W * .11), bh = H * R(minH, maxH), y = base - bh;
-        b.fillStyle = shade; b.fillRect(x, y, bw, bh);
-        for (let wy = y + 8; wy < base - 6; wy += 9) for (let wx = x + 5; wx < x + bw - 5; wx += 8)
-          if (Math.random() < win * .5) { b.fillStyle = Math.random() < .7 ? `rgba(255,220,160,${far ? .25 : .55})` : hsl(pick([h, h + 180]), 90, 70, far ? .3 : .6); b.fillRect(wx, wy, 3, 4); }
-        if (!far && Math.random() < .55) signs.push({ x: x + bw * R(.1, .4), y: y + bh * R(.1, .5), w: bw * R(.3, .7), h: R(10, 24), c: pick(cols), ph: R(0, 6.28), fl: Math.random() < .3 });
-        x += bw + R(2, 14);
-      }
-    }
+    stars(b, W, base * .5, 140);
+    const signs = skyline(b, W, H, base, h, cols, [[hsl(h + 240, 40, 11), .25, .55, .25, true], [hsl(h + 240, 45, 6), .3, .7, .45, false]]);
     g = b.createLinearGradient(0, base, 0, H); g.addColorStop(0, hsl(h + 260, 50, 9)); g.addColorStop(1, hsl(h + 260, 50, 3));
     b.fillStyle = g; b.fillRect(0, base, W, H - base);
-    b.save(); b.globalAlpha = .22; b.translate(0, base * 2); b.scale(1, -1); b.drawImage(bg, 0, 0, W, base, 0, 0, W, base); b.restore();  // wet-street reflection
-    const drops = Array.from({ length: Math.min(260, W * H / 5000 | 0) }, () => ({ x: R(0, W), y: R(0, H), l: R(10, 24), v: R(14, 24) }));
-    const cars = Array.from({ length: 3 }, () => ({ x: R(0, W), y: R(H * .15, base * .6), v: R(1.5, 4) * (Math.random() < .5 ? 1 : -1), c: pick(cols) }));
+    b.save(); b.globalAlpha = .22; b.translate(0, base * 2); b.scale(1, -1); b.drawImage(bg, 0, 0, W, base, 0, 0, W, base); b.restore();
+    const cars = Array.from({ length: 4 }, () => ({ x: R(0, W), y: R(H * .12, base * .6), v: R(40, 120) * (Math.random() < .5 ? 1 : -1), c: pick(cols) }));
     let lastT = 0;
     return {
       hue: h,
       draw(t) {
-        const dt = Math.min(.1, t - lastT || 0) * 30; lastT = t;
+        const dt = Math.min(.05, lastT ? t - lastT : 0); lastT = t;
         ctx.drawImage(bg, 0, 0);
         ctx.globalCompositeOperation = 'lighter';
-        for (const s of signs) {
-          let a = .75 + .25 * Math.sin(t * 2 + s.ph); if (s.fl && Math.sin(t * 13 + s.ph) > .85) a *= .2;
-          ctx.globalAlpha = a * .35; ctx.fillStyle = s.c; ctx.fillRect(s.x - 8, s.y - 8, s.w + 16, s.h + 16);
-          ctx.globalAlpha = a; ctx.strokeStyle = s.c; ctx.lineWidth = 2; ctx.strokeRect(s.x, s.y, s.w, s.h);
-          ctx.globalAlpha = a * .25; ctx.fillRect(s.x, base + (base - s.y) * .9, s.w, 4);             // reflection on the street
-        }
+        drawSigns(ctx, signs, t, base);
         for (const c of cars) {
-          c.x += c.v * dt; if (c.x > W + 40) c.x = -40; if (c.x < -40) c.x = W + 40;
-          ctx.globalAlpha = .9; ctx.fillStyle = c.c; ctx.fillRect(c.x, c.y, 4, 2);
-          const gg = ctx.createLinearGradient(c.x, 0, c.x - c.v * 25, 0); gg.addColorStop(0, c.c); gg.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.globalAlpha = .35; ctx.fillStyle = gg; ctx.fillRect(Math.min(c.x, c.x - c.v * 25), c.y, Math.abs(c.v * 25), 2);
+          c.x += c.v * dt; if (c.x > W + 60) c.x = -60; if (c.x < -60) c.x = W + 60;
+          ctx.globalAlpha = .95; ctx.fillStyle = c.c; ctx.fillRect(c.x, c.y, 5, 2);
+          const tail = -Math.sign(c.v) * 70, gg = ctx.createLinearGradient(c.x, 0, c.x + tail, 0); gg.addColorStop(0, c.c); gg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = .4; ctx.fillStyle = gg; ctx.fillRect(Math.min(c.x, c.x + tail), c.y, Math.abs(tail), 2);
         }
-        ctx.globalAlpha = .28; ctx.strokeStyle = '#cfe0ff'; ctx.lineWidth = 1; ctx.beginPath();
-        for (const d of drops) { d.y += d.v * dt; d.x -= d.v * .2 * dt; if (d.y > H) { d.y = -d.l; d.x = R(0, W * 1.2); } ctx.moveTo(d.x, d.y); ctx.lineTo(d.x + d.l * .2, d.y - d.l); }
-        ctx.stroke();
         ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
       }
     };
   }
 
-  // ---------- real photos from Wikimedia Commons ----------
-  const API = 'https://commons.wikimedia.org/w/api.php?format=json&origin=*&';
-  const PHOTO_CATS = {
-    nature: [['Featured_pictures_of_landscapes', 495], ['Featured_pictures_of_mountains', 176], ['Featured_pictures_of_sunsets', 130],
-             ['Featured_pictures_of_waterfalls', 74], ['Featured_pictures_of_lakes', 149], ['Featured_pictures_of_beaches', 84],
-             ['Featured_pictures_of_forests', 65]],
-    football: [['Quality_images_of_association_football', 774], ['Featured_pictures_of_association_football', 10]]
-  };
-  const MIN_W = { nature: 1200, football: 1600 };
-  const lists = {};
-  const THUMB = Math.max(screen.width, screen.height) * (devicePixelRatio || 1) > 1400 ? 1920 : 1280;
-  let seen; try { seen = new Set(JSON.parse(localStorage.getItem('ed-seen') || '[]')); } catch { seen = new Set(); }
-  const markSeen = id => { seen.add(id); try { localStorage.setItem('ed-seen', JSON.stringify([...seen].slice(-6000))); } catch {} };
-  const text = html => new DOMParser().parseFromString(html || '', 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
-  const getJSON = async url => { const r = await fetch(url); if (!r.ok) throw new Error(r.status); return r.json(); };
-  async function catList(c) {
-    if (lists[c]) return lists[c];
-    const ids = []; let cont = '';
-    do {
-      const j = await getJSON(API + 'action=query&list=categorymembers&cmtype=file&cmlimit=500&cmprop=ids&cmtitle=Category:' + c + cont);
-      ids.push(...j.query.categorymembers.map(m => m.pageid));
-      cont = j.continue ? '&cmcontinue=' + encodeURIComponent(j.continue.cmcontinue) : '';
-    } while (cont);
-    return (lists[c] = ids);
-  }
-  async function preparePhoto(kind) {
-    const cats = PHOTO_CATS[kind], total = cats.reduce((a, c) => a + c[1], 0);
-    for (let attempt = 0; attempt < 10; attempt++) {
-      let r = Math.random() * total, cat = cats[0][0];
-      for (const [c, w] of cats) if ((r -= w) < 0) { cat = c; break; }
-      const ids = (await catList(cat)).filter(id => !seen.has(id));
-      if (!ids.length) { if (attempt >= 8) cats.forEach(([c]) => (lists[c] || []).forEach(id => seen.delete(id))); continue; }
-      const id = pick(ids);
-      const j = await getJSON(API + `action=query&prop=imageinfo&iiprop=url|size|extmetadata&iiurlwidth=${THUMB}&pageids=${id}`);
-      const info = j.query.pages[id].imageinfo[0];
-      const wide = info.width >= info.height * 1.2;
-      if (info.width < MIN_W[kind] || (innerWidth > innerHeight && !wide)) { markSeen(id); continue; }
-      const img = new Image(); img.crossOrigin = 'anonymous'; img.src = info.thumburl;
-      await img.decode();
-      const md = info.extmetadata || {};
-      return { id, img, url: info.thumburl, page: info.descriptionurl,
-               artist: text(md.Artist && md.Artist.value).slice(0, 50), lic: text(md.LicenseShortName && md.LicenseShortName.value) };
+  // ---------- 3: outrun highway (sun, skyline, palm trees, road rushing toward you) ----------
+  function highway(ctx, W, H) {
+    const h = R(0, 360), hy = H * R(.5, .58), cx = W * R(.42, .58), cols = neonSet(h), neon = hsl(h + 180, 100, 62);
+    const [bg, b] = off(W, H);
+    let g = b.createLinearGradient(0, 0, 0, hy); g.addColorStop(0, hsl(h + 250, 70, 7)); g.addColorStop(.6, hsl(h + 300, 75, 22)); g.addColorStop(1, hsl(h + 20, 95, 48));
+    b.fillStyle = g; b.fillRect(0, 0, W, hy);
+    stars(b, W, hy * .5, 160);
+    const sr = Math.min(W, H) * R(.14, .2), sy = hy - sr * .35;
+    retroSun(b, W, H, cx, sy, sr, h);
+    const signs = skyline(b, W, H, hy, h, cols, [[hsl(h + 260, 45, 14), .04, .11, .2, true], [hsl(h + 260, 50, 7), .05, .15, .38, false]]);
+    g = b.createLinearGradient(0, hy, 0, H); g.addColorStop(0, hsl(h + 280, 60, 9)); g.addColorStop(1, hsl(h + 250, 60, 2));
+    b.fillStyle = g; b.fillRect(0, hy, W, H - hy);
+    const rw = W * .85;
+    b.fillStyle = 'rgba(6,5,14,.96)'; b.beginPath(); b.moveTo(cx - 1, hy); b.lineTo(cx + 1, hy); b.lineTo(cx + rw, H); b.lineTo(cx - rw, H); b.closePath(); b.fill();
+    const palmC = hsl(h + 260, 50, 3);
+    for (const side of [-1, 1]) for (let i = 0; i < 4; i++) {
+      const z = ((i + .6) / 4) ** 1.7, y = hy + (H - hy) * z;
+      palm(b, cx + side * (rw * z + W * .03 * (1 + z * 3)), y, H * (.05 + z * .34), side, palmC);
     }
-    throw new Error('no photo');
-  }
-  function photoHue(img) {
-    try {
-      const c = document.createElement('canvas'); c.width = c.height = 24;
-      const x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
-      const d = x.getImageData(0, 0, 24, 24).data; let r = 0, g = 0, b = 0, w = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        const s = Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]);
-        r += d[i] * s; g += d[i + 1] * s; b += d[i + 2] * s; w += s;
+    const speed = R(.5, .8);
+    return {
+      hue: h + 180,
+      draw(t) {
+        ctx.drawImage(bg, 0, 0);
+        ctx.globalCompositeOperation = 'lighter';
+        const glow = .6 + .4 * Math.sin(t * 1.3);
+        let gg = ctx.createRadialGradient(cx, sy, sr * .8, cx, sy, sr * 2.4);
+        gg.addColorStop(0, hsl(h + 20, 100, 60, .22 * glow)); gg.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gg; ctx.fillRect(0, 0, W, hy * 1.2);
+        drawSigns(ctx, signs, t);
+        const o = (t * speed) % 1;
+        ctx.strokeStyle = neon; ctx.lineWidth = 1; ctx.globalAlpha = .45; ctx.beginPath();
+        for (let i = 0; i < 16; i++) { const z = ((i + o) / 16) ** 2.2, y = hy + (H - hy) * z; ctx.moveTo(0, y); ctx.lineTo(cx - rw * z, y); ctx.moveTo(cx + rw * z, y); ctx.lineTo(W, y); }
+        ctx.stroke();
+        for (const [w, a] of [[8, .16], [2, .95]]) {
+          ctx.lineWidth = w; ctx.globalAlpha = a; ctx.beginPath();
+          ctx.moveTo(cx, hy); ctx.lineTo(cx - rw, H); ctx.moveTo(cx, hy); ctx.lineTo(cx + rw, H); ctx.stroke();
+        }
+        ctx.fillStyle = '#fff3c4'; ctx.globalAlpha = .9;
+        const N = 9, o2 = (t * speed * 1.6) % 1;
+        for (let i = 0; i < N; i++) {
+          const z0 = ((i + o2) / N) ** 2, z1 = ((i + o2 + .45) / N) ** 2;
+          const y0 = hy + (H - hy) * z0, y1 = Math.min(H, hy + (H - hy) * z1), wd = 1 + z1 * W * .012;
+          ctx.fillRect(cx - wd / 2, y0, wd, y1 - y0);
+        }
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
       }
-      if (w / (d.length / 4) < 12) return null;
-      r /= w; g /= w; b /= w;
-      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn || 1;
-      const hh = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4;
-      return (hh * 60 + 360) % 360;
-    } catch { return null; }
+    };
   }
-  // Keep one photo of each kind loaded ahead of time so changes are instant.
-  const ready = {};
-  function queue(kind) {
-    const o = { done: false, val: null };
-    o.p = preparePhoto(kind).then(v => { o.done = true; o.val = v; return v; }).catch(() => { o.done = true; return null; });
-    ready[kind] = o;
-  }
-  queue('nature'); queue('football');
 
-  // ---------- building and swapping wallpapers ----------
-  const creditEl = document.getElementById('credit');
-  function credit(p) {
-    creditEl.classList.toggle('hidden', !p);
-    if (!p) return;
-    creditEl.href = p.page;
-    creditEl.textContent = '📷 ' + [p.artist || 'Photographer', p.lic].filter(Boolean).join(' · ') + ' · Wikimedia Commons';
+  // ---------- 4: night harbour (moon, skyline mirrored in rippling water, searchlights, blimps) ----------
+  function harbor(ctx, W, H) {
+    const h = R(0, 360), wl = H * R(.6, .68), cols = neonSet(h);
+    const [bg, b] = off(W, H);
+    let g = b.createLinearGradient(0, 0, 0, wl); g.addColorStop(0, hsl(h + 230, 60, 5)); g.addColorStop(1, hsl(h + 290, 65, 20));
+    b.fillStyle = g; b.fillRect(0, 0, W, wl);
+    stars(b, W, wl * .6, 220);
+    const mx = W * R(.15, .85), my = wl * R(.22, .38), mr = Math.min(W, H) * R(.06, .1);
+    b.save(); b.shadowColor = hsl(h + 40, 90, 80); b.shadowBlur = 80; b.fillStyle = hsl(h + 40, 70, 88); b.beginPath(); b.arc(mx, my, mr, 0, TAU); b.fill(); b.restore();
+    const signs = skyline(b, W, H, wl, h, cols, [[hsl(h + 240, 40, 12), .12, .34, .25, true], [hsl(h + 240, 45, 6), .14, .48, .45, false]]);
+    g = b.createLinearGradient(0, wl, 0, H); g.addColorStop(0, hsl(h + 260, 55, 10)); g.addColorStop(1, hsl(h + 250, 60, 3));
+    b.fillStyle = g; b.fillRect(0, wl, W, H - wl);
+    const [rf, r] = off(W, Math.ceil(wl)); r.drawImage(bg, 0, 0);
+    const beams = Array.from({ length: 3 }, () => ({ x: R(W * .1, W * .9), a: R(-.5, .5), sp: R(.2, .45), ph: R(0, TAU), c: pick(cols) }));
+    const blimps = Array.from({ length: 2 }, () => ({ x: R(0, W), y: R(wl * .1, wl * .45), v: R(8, 20) * (Math.random() < .5 ? 1 : -1) }));
+    const rows = 40, rh = (H - wl) / rows, k = Math.min(1, wl / (H - wl));
+    let lastT = 0;
+    return {
+      hue: h,
+      draw(t) {
+        const dt = Math.min(.05, lastT ? t - lastT : 0); lastT = t;
+        ctx.drawImage(bg, 0, 0);
+        for (let i = 0; i < rows; i++) {           // mirrored, rippling reflection of the city in the water
+          const sh = rh * k, sy = wl - (i + 1) * sh;
+          if (sy < 0) break;
+          ctx.globalAlpha = .55 * (1 - i / rows * .6);
+          ctx.save(); ctx.translate(Math.sin(t * 1.6 + i * .8) * (1 + i * .12), wl + i * rh + rh); ctx.scale(1, -1);
+          ctx.drawImage(rf, 0, sy, W, sh, 0, 0, W, rh + .5); ctx.restore();
+        }
+        ctx.globalCompositeOperation = 'lighter';
+        for (const s of beams) {
+          const a = s.a + Math.sin(t * s.sp + s.ph) * .45, L = wl * 1.2, sp = .06;
+          const gg = ctx.createLinearGradient(s.x, wl, s.x + Math.sin(a) * L, wl - Math.cos(a) * L); gg.addColorStop(0, hsl(h + 40, 80, 80, .16)); gg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = 1; ctx.fillStyle = gg; ctx.beginPath(); ctx.moveTo(s.x, wl * .9);
+          ctx.lineTo(s.x + Math.sin(a - sp) * L, wl - Math.cos(a - sp) * L); ctx.lineTo(s.x + Math.sin(a + sp) * L, wl - Math.cos(a + sp) * L); ctx.closePath(); ctx.fill();
+        }
+        drawSigns(ctx, signs, t, wl);
+        for (const p of blimps) {
+          p.x += p.v * dt; if (p.x > W + 80) p.x = -80; if (p.x < -80) p.x = W + 80;
+          ctx.globalAlpha = .5; ctx.fillStyle = 'rgba(30,30,50,1)'; ctx.beginPath(); ctx.ellipse(p.x, p.y, 34, 10, 0, 0, TAU); ctx.fill();
+          ctx.globalAlpha = Math.sin(t * 4 + p.x) > 0 ? 1 : .2; ctx.fillStyle = '#ff4060'; ctx.fillRect(p.x + 30, p.y - 1, 3, 3);
+          ctx.globalAlpha = .8; ctx.fillStyle = hsl(h + 180, 100, 65); ctx.fillRect(p.x - 18, p.y - 2, 36 * (.5 + .5 * Math.sin(t * 2 + p.y)), 3);
+        }
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+      }
+    };
   }
-  function addLook(layer, h, photo) {
-    if (photo) layer.append(el('shade'));
-    layer.append(el('grade', `background:linear-gradient(${R(0, 360) | 0}deg,${hsl(h, 90, 50, .55)},transparent 55%,${hsl(h + 180, 90, 50, .45)})`));
-    for (let i = 0; i < 2; i++)
-      layer.append(el('leak', `left:${R(-30, 80)}%;top:${R(-30, 80)}%;background:${hsl(h + R(-40, 40), 100, 60)};--d:${R(9, 16) | 0}s;--fx:${R(-80, 80) | 0}px;--fy:${R(-60, 60) | 0}px`));
-    layer.append(el('vignette'), el('sweep', `animation-delay:${-R(0, 6).toFixed(1)}s`));
-  }
+
+  // ---------- swapping wallpapers ----------
   function swapIn(layer, h, liveScene) {
     layer.className = 'layer';
     layer._live = liveScene || null;
@@ -466,58 +446,39 @@
     let cleaned = false;
     const cleanup = () => {
       if (cleaned) return; cleaned = true;
-      layer.style.transition = 'none'; layer.style.opacity = '1';   // never leave a half-faded wallpaper
+      layer.style.opacity = '1';
       while (scene.firstElementChild !== layer) { const old = scene.firstElementChild; if (old._live) live.delete(old._live); old.remove(); }
     };
-    layer.addEventListener('transitionend', e => { if (e.target === layer) cleanup(); });
-    setTimeout(cleanup, 6000);
+    layer.addEventListener('transitionend', e => { if (e.target === layer && e.propertyName === 'opacity') cleanup(); });
+    setTimeout(cleanup, 5000);
     const root = document.documentElement.style;
     root.setProperty('--accent', hsl(h, 90, 68)); root.setProperty('--accent2', hsl(h + 45, 90, 64));
     window.fxHue = h;
   }
-  function showPhoto(p) {
-    markSeen(p.id);
+  const SCENES = { synthwave, neonCity, highway, harbor };
+  let current = '';
+  function showLive(kind) {
+    current = kind;
+    const s = canvasScene(SCENES[kind]);
     const layer = document.createElement('div');
-    const ph = el('ph', `--kx:${R(-2, 2).toFixed(1)}%;--ky:${R(-2, 2).toFixed(1)}%`);
-    ph.style.backgroundImage = `url("${p.url.replace(/"/g, '%22')}")`;
-    layer.append(ph);
-    const hp = photoHue(p.img), h = hp === null ? R(0, 360) : hp;
-    addLook(layer, h, true);
-    swapIn(layer, h);
-    credit(p);
-  }
-  function showLive(build) {
-    const s = canvasScene(build);
-    const layer = document.createElement('div');
-    layer.append(s.canvas);
-    addLook(layer, s.hue, false);
+    layer.append(s.canvas, el('scan'), el('vignette'));
     swapIn(layer, s.hue, s);
-    credit(null);
   }
-
-  const THEMES = ['nature', 'football', 'gaming'];
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function next() {
-    const theme = THEMES[n % 3]; n++; saveN();
-    // Weather for this wallpaper: snow, rain or just the floating particles
+  function next() {
     const forced = new URLSearchParams(location.search).get('weather');   // e.g. ?weather=snow (for testing)
-    window.fxWeather = /^(snow|rain|none)$/.test(forced || '') ? forced : theme === 'gaming' ? pick(['none', 'rain', 'snow']) : pick(['snow', 'rain', 'none', 'snow', 'rain']);
-    if (theme === 'gaming') return showLive(pick([synthwave, neonCity]));
-    const o = ready[theme];
-    const wantPhoto = theme === 'nature' || Math.random() < .5;
-    if (wantPhoto) {
-      if (!o.done && theme === 'nature') await Promise.race([o.p, sleep(5000)]);
-      if (o.done && o.val) { showPhoto(o.val); queue(theme); return; }
-      if (o.done) queue(theme);                                 // failed: try again for next time
-    }
-    showLive(theme === 'football' ? stadium : pick([synthwave, neonCity, stadium]));
+    window.fxWeather = /^(snow|rain|none)$/.test(forced || '') ? forced : pick(['none', 'rain', 'snow', 'none', 'rain', 'snow']);
+    let k; do { k = pick(Object.keys(SCENES)); } while (k === current);
+    showLive(k);
   }
-  // Preview a given animated wallpaper from the browser console, e.g. edWallpaper('stadium')
-  window.edWallpaper = k => showLive({ stadium, synthwave, neonCity }[k] || stadium);
+  // Preview a given wallpaper from the browser console, e.g. edWallpaper('harbor')
+  window.edWallpaper = k => showLive(SCENES[k] ? k : 'synthwave');
+  // Rebuild at the new size when the window width changes (phone rotation, resizing)
+  let lastW = innerWidth, rz;
+  addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (Math.abs(innerWidth - lastW) > 40) { lastW = innerWidth; showLive(current); } }, 400); });
   let timer;
-  async function tick() {
+  function tick() {
     clearTimeout(timer);
-    if (!document.hidden) { try { await next(); } catch (e) { console.warn(e); } }
+    if (!document.hidden) { try { next(); } catch (e) { console.warn(e); } }
     timer = setTimeout(tick, CHANGE_MS);
   }
   tick();
@@ -548,7 +509,7 @@
     return p;
   }
   function size() {
-    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
     W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
     cv.style.width = W + 'px'; cv.style.height = H + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (!sprites.length) refreshSprites(window.fxHue || 250);
@@ -568,7 +529,12 @@
     d.l = 10 + d.z * 26; d.v = 9 + d.z * 13; return d;
   }
   addEventListener('resize', size);
-  addEventListener('pointermove', e => { tx = (e.clientX / W - .5) * 2; ty = (e.clientY / H - .5) * 2; });
+  addEventListener('pointermove', e => {
+    tx = (e.clientX / W - .5) * 2; ty = (e.clientY / H - .5) * 2;
+    // glass panels: the soft highlight follows the pointer
+    const g = e.target.closest && e.target.closest('.glass');
+    if (g) { const r = g.getBoundingClientRect(); g.style.setProperty('--gx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%'); g.style.setProperty('--gy', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%'); }
+  });
   addEventListener('deviceorientation', e => { if (e.gamma != null) { tx = Math.max(-1, Math.min(1, e.gamma / 30)); ty = Math.max(-1, Math.min(1, (e.beta - 40) / 30)); } });
   let last = performance.now();
   function frame(now) {
