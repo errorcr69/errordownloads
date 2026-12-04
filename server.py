@@ -139,6 +139,17 @@ def warp_up():
         return False
 
 
+# Login cookies of a spare account (YouTube / Instagram), added in Render as a Secret File named cookies.txt.
+COOKIES_SRC = os.environ.get("COOKIES_FILE", "/etc/secrets/cookies.txt")
+
+
+def cookies_on():
+    try:
+        return os.path.getsize(COOKIES_SRC) > 50
+    except OSError:
+        return False
+
+
 class RetryRun:
     """Runs a yt-dlp command. For YouTube links, if YouTube blocks the request, it retries automatically
     with other YouTube player clients, so the visitor usually never sees the block."""
@@ -146,21 +157,33 @@ class RetryRun:
     def __init__(self, cmd, out_path, err_path, url):
         self.cmd, self.out, self.err = cmd, out_path, err_path
         self.returncode, self.cur, self.killed = None, None, False
+        # kept outside every download folder so it can never be served to a visitor
+        os.makedirs("/tmp/ck", mode=0o700, exist_ok=True)
+        self.cookie_copy = "/tmp/ck/" + uuid.uuid4().hex + ".txt"
+        ck, warp = cookies_on(), warp_up()
         if not YT_RE.match(url or ""):
-            self.attempts = [(None, None)]
-        elif warp_up():
-            # YouTube: go through Cloudflare WARP first (YouTube blocks the server's own address), then direct.
-            self.attempts = ([(WARP, None)] + [(WARP, c) for c in YT_FALLBACK_CLIENTS[:3]]
-                             + [(None, None)] + [(None, c) for c in YT_FALLBACK_CLIENTS[:2]])
+            self.attempts = [(None, None, ck)]
         else:
-            self.attempts = [(None, None)] + [(None, c) for c in YT_FALLBACK_CLIENTS]
+            # YouTube: signed-in cookies first (most reliable), then Cloudflare WARP, then direct.
+            self.attempts = []
+            if ck:
+                self.attempts += [(None, None, True), (None, "web_safari", True)] + ([(WARP, None, True)] if warp else [])
+            if warp:
+                self.attempts += [(WARP, None, False)] + [(WARP, c, False) for c in YT_FALLBACK_CLIENTS[:2]]
+            self.attempts += [(None, None, False)] + [(None, c, False) for c in YT_FALLBACK_CLIENTS[:2]]
         self.cur = self._start(self.attempts[0])
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _start(self, attempt):
-        proxy, client = attempt
+        proxy, client, use_cookies = attempt
         cmd = list(self.cmd)
         extra = (["--proxy", proxy] if proxy else []) + (["--extractor-args", "youtube:player_client=" + client] if client else [])
+        if use_cookies:
+            try:   # private copy per run: yt-dlp rewrites the file and the secret file is read-only
+                shutil.copyfile(COOKIES_SRC, self.cookie_copy)
+                extra += ["--cookies", self.cookie_copy]
+            except OSError as e:
+                log("cookies: could not copy", e)
         if extra:
             i = cmd.index("--")
             cmd[i:i] = extra
@@ -171,11 +194,15 @@ class RetryRun:
         while True:
             rc = self.cur.wait()
             if rc == 0 or self.killed or i + 1 >= len(self.attempts) or not YT_BLOCK_RE.search(read_text(self.err)):
+                try:
+                    os.remove(self.cookie_copy)
+                except OSError:
+                    pass
                 self.returncode = rc
                 return
             i += 1
             log("YouTube blocked the request, retrying with", "WARP" if self.attempts[i][0] else "direct",
-                self.attempts[i][1] or "default client")
+                self.attempts[i][1] or "default client", "+ cookies" if self.attempts[i][2] else "")
             time.sleep(0.5)
             if self.killed:
                 self.returncode = rc
@@ -731,7 +758,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/file":
                 return self.send_file(qs.get("id", ""))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off"), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off"), "text/plain")
             return self.send_json(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError):
             pass
