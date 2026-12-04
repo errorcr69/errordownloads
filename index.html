@@ -1087,14 +1087,17 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   function setVal(k, v, bar) { $('sp-' + k).textContent = v; $('sp-b-' + k).style.width = bar + '%'; }
   function live(k, on) { $('sp-c-' + k).classList.toggle('live', on); }
   // smooth number animation
-  const shown = { down: 0, up: 0 };
+  const shown = { down: 0, up: 0 }, tok = { down: 0, up: 0 };
   function tween(k, target) {
-    const from = shown[k], t0 = performance.now();
+    const from = shown[k], t0 = performance.now(), my = ++tok[k];
     (function step(now) {
+      if (my !== tok[k]) return;
       const p = Math.min(1, (now - t0) / 350), v = from + (target - from) * (1 - (1 - p) ** 3);
       shown[k] = v; setVal(k, fmt(v), barMbps(v));
       if (p < 1) requestAnimationFrame(step);
     })(t0);
+    // if animation frames are paused (tab in background), still land on the right number
+    setTimeout(() => { if (my === tok[k]) { shown[k] = target; setVal(k, fmt(target), barMbps(target)); } }, 400);
   }
 
   async function ping() {
