@@ -122,7 +122,58 @@ def run_tool(cmd, out_path, err_path):
         return subprocess.Popen(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, start_new_session=True)
 
 
+YT_RE = re.compile(r"^https?://([a-z0-9-]+\.)*(youtube\.com|youtu\.be|youtube-nocookie\.com)/", re.I)
+# Errors that mean "YouTube blocked this server for this request" - worth retrying another way.
+YT_BLOCK_RE = re.compile(r"Sign in to confirm|not a bot|HTTP Error 403|HTTP Error 429|PO Token|po_token|"
+                         r"content isn't available|Precondition check failed|Unable to download API page", re.I)
+# YouTube "player clients" to try one after another when the default one is blocked.
+YT_FALLBACK_CLIENTS = ["tv_simply", "web_safari", "mweb", "android_vr", "tv", "web_embedded"]
+
+
+class RetryRun:
+    """Runs a yt-dlp command. For YouTube links, if YouTube blocks the request, it retries automatically
+    with other YouTube player clients, so the visitor usually never sees the block."""
+
+    def __init__(self, cmd, out_path, err_path, url):
+        self.cmd, self.out, self.err = cmd, out_path, err_path
+        self.returncode, self.cur, self.killed = None, None, False
+        self.attempts = [None] + (YT_FALLBACK_CLIENTS if YT_RE.match(url or "") else [])
+        self.cur = self._start(self.attempts[0])
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _start(self, client):
+        cmd = list(self.cmd)
+        if client:
+            i = cmd.index("--")
+            cmd[i:i] = ["--extractor-args", "youtube:player_client=" + client]
+        return run_tool(cmd, self.out, self.err)
+
+    def _watch(self):
+        i = 0
+        while True:
+            rc = self.cur.wait()
+            if rc == 0 or self.killed or i + 1 >= len(self.attempts) or not YT_BLOCK_RE.search(read_text(self.err)):
+                self.returncode = rc
+                return
+            i += 1
+            log("YouTube blocked the request, retrying with player client", self.attempts[i])
+            time.sleep(0.5)
+            if self.killed:
+                self.returncode = rc
+                return
+            self.cur = self._start(self.attempts[i])
+
+    def poll(self):
+        return self.returncode
+
+    def kill_all(self):
+        self.killed = True
+        kill_tree(self.cur)
+
+
 def kill_tree(proc):
+    if isinstance(proc, RetryRun):
+        return proc.kill_all()
     if proc and proc.poll() is None:
         try:
             os.killpg(proc.pid, 9)
@@ -148,7 +199,7 @@ def last_error(text):
     if "Requested format is not available" in line:
         return "This format isn't available for this video. Try MP4 or MKV, or a different resolution."
     if "Sign in to confirm" in line or "not a bot" in line:
-        return "YouTube is blocking downloads from this server right now. Links from other sites still work."
+        return "YouTube is busy blocking our server for this video right now. Please try again in a minute or two."
     line = re.sub(r"^ERROR:\s*", "", line)
     line = re.sub(r"^\[[^\]]+\]\s*", "", line)
     return line[:300] + ("..." if len(line) > 300 else "")
@@ -343,7 +394,7 @@ def start_info(url):
                             "--print", "%(subtitles)j",
                             "--print", "%(automatic_captions)j", "--", url]
     with lock:
-        info_jobs[jid] = {"proc": run_tool(cmd, out, err), "out": out, "err": err, "finished": None}
+        info_jobs[jid] = {"proc": RetryRun(cmd, out, err, url), "out": out, "err": err, "finished": None}
     return 200, {"id": jid}
 
 
@@ -416,7 +467,7 @@ def start_download(qs):
         cmd += sub_args(qs.get("subs", ""), qs.get("subsAuto", ""))
     cmd += extra_args(qs, o["fmt"])
     cmd += ["--", url]
-    job = {"proc": run_tool(cmd, out, err), "dir": d, "out": out, "err": err, "finished": None,
+    job = {"proc": RetryRun(cmd, out, err, url), "dir": d, "out": out, "err": err, "finished": None,
            "source": None, "file": None, "lock": threading.Lock(),
            "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None} if o["conv"] else None}
     with lock:
