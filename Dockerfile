@@ -6,7 +6,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
-RUN pip install --no-cache-dir -U "yt-dlp[default]"
+RUN pip install --no-cache-dir -U "yt-dlp[default,curl-cffi]"
 
 # run as a normal user, not root
 RUN useradd -m -u 1000 user

@@ -444,6 +444,21 @@ def get_status(jid):
 
 
 # ---------- housekeeping ----------
+def stay_awake():
+    # Render's free plan sleeps after 15 minutes without visitors. Visiting our own public
+    # address every 10 minutes counts as a visitor, so the site never falls asleep.
+    url = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+    if not url:
+        return
+    import urllib.request
+    while True:
+        time.sleep(600)
+        try:
+            urllib.request.urlopen(url + "/health", timeout=30).read()
+        except Exception as e:
+            log("stay-awake ping failed:", e)
+
+
 def housekeeping():
     last_update = 0.0
     while True:
@@ -581,7 +596,8 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=housekeeping, daemon=True).start()
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    threading.Thread(target=stay_awake, daemon=True).start()
+    srv =ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     log("errordownloads running on port", PORT)
     try:
