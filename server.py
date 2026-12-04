@@ -128,6 +128,15 @@ YT_BLOCK_RE = re.compile(r"Sign in to confirm|not a bot|HTTP Error 403|HTTP Erro
                          r"content isn't available|Precondition check failed|Unable to download API page", re.I)
 # YouTube "player clients" to try one after another when the default one is blocked.
 YT_FALLBACK_CLIENTS = ["tv_simply", "web_safari", "mweb", "android_vr", "tv", "web_embedded"]
+WARP = "socks5://127.0.0.1:40000"     # Cloudflare WARP proxy started by start.sh
+
+
+def warp_up():
+    try:
+        socket.create_connection(("127.0.0.1", 40000), timeout=1).close()
+        return True
+    except OSError:
+        return False
 
 
 class RetryRun:
@@ -137,15 +146,24 @@ class RetryRun:
     def __init__(self, cmd, out_path, err_path, url):
         self.cmd, self.out, self.err = cmd, out_path, err_path
         self.returncode, self.cur, self.killed = None, None, False
-        self.attempts = [None] + (YT_FALLBACK_CLIENTS if YT_RE.match(url or "") else [])
+        if not YT_RE.match(url or ""):
+            self.attempts = [(None, None)]
+        elif warp_up():
+            # YouTube: go through Cloudflare WARP first (YouTube blocks the server's own address), then direct.
+            self.attempts = ([(WARP, None)] + [(WARP, c) for c in YT_FALLBACK_CLIENTS[:3]]
+                             + [(None, None)] + [(None, c) for c in YT_FALLBACK_CLIENTS[:2]])
+        else:
+            self.attempts = [(None, None)] + [(None, c) for c in YT_FALLBACK_CLIENTS]
         self.cur = self._start(self.attempts[0])
         threading.Thread(target=self._watch, daemon=True).start()
 
-    def _start(self, client):
+    def _start(self, attempt):
+        proxy, client = attempt
         cmd = list(self.cmd)
-        if client:
+        extra = (["--proxy", proxy] if proxy else []) + (["--extractor-args", "youtube:player_client=" + client] if client else [])
+        if extra:
             i = cmd.index("--")
-            cmd[i:i] = ["--extractor-args", "youtube:player_client=" + client]
+            cmd[i:i] = extra
         return run_tool(cmd, self.out, self.err)
 
     def _watch(self):
@@ -156,7 +174,8 @@ class RetryRun:
                 self.returncode = rc
                 return
             i += 1
-            log("YouTube blocked the request, retrying with player client", self.attempts[i])
+            log("YouTube blocked the request, retrying with", "WARP" if self.attempts[i][0] else "direct",
+                self.attempts[i][1] or "default client")
             time.sleep(0.5)
             if self.killed:
                 self.returncode = rc
@@ -712,7 +731,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/file":
                 return self.send_file(qs.get("id", ""))
             if path == "/health":
-                return self.send_body(b"ok", "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off"), "text/plain")
             return self.send_json(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError):
             pass
