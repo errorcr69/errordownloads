@@ -52,7 +52,6 @@
   /* Accent colours glide smoothly to match each new wallpaper */
   @property --accent  { syntax: '<color>'; inherits: true; initial-value: #7c9bff; }
   @property --accent2 { syntax: '<color>'; inherits: true; initial-value: #b06cff; }
-  :root { transition: --accent 2s ease, --accent2 2s ease; }
   /* Premium glass: frosted + colour-boosted blur, light that follows the pointer, gradient rim, fine grain, deep soft shadow */
   .glass {
     position: relative; isolation: isolate;
@@ -191,6 +190,81 @@
   #sp-verdict strong { color: var(--text); }
   @media (max-width: 560px) { .sp-grid { gap: 6px; } .sp-cell { padding: 10px; } .sp-val b { font-size: 21px; } .sp-lbl { font-size: 10px; letter-spacing: .6px; } }
   @media (prefers-reduced-motion: reduce) { #scene * { animation: none !important; } h1, .sub, #form, footer, #info, .group, .msg, #progress { animation: none !important; } }
+
+  /* =================== Liquid Glass (Apple iOS style) ===================
+     Clear glass instead of frosted: light blur with boosted colour, bright specular rims that catch the
+     light on the top-left and bottom-right edges, a soft inner glow, capsule-shaped controls and springy
+     press animations. */
+  :root { --spring: cubic-bezier(.34,1.56,.64,1); --lg-rim: rgba(255,255,255,.62); }
+  body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, Roboto, sans-serif;
+         -webkit-font-smoothing: antialiased; letter-spacing: -.01em; }
+  .glass {
+    background:
+      radial-gradient(120% 120% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.14), transparent 50%),
+      linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.03) 40%, rgba(255,255,255,.05));
+    backdrop-filter: blur(14px) saturate(185%) brightness(1.08); -webkit-backdrop-filter: blur(14px) saturate(185%) brightness(1.08);
+    border: 0; border-radius: 30px;
+    box-shadow: 0 24px 60px -22px rgba(0,0,0,.55), 0 4px 14px -6px rgba(0,0,0,.25),
+                inset 0 0 0 .5px rgba(255,255,255,.22),
+                inset 1.5px 1.5px 1px -1px var(--lg-rim), inset -1.5px -1.5px 1px -1px rgba(255,255,255,.34),
+                inset 0 0 28px -8px rgba(255,255,255,.18);
+    transition: box-shadow .5s ease, transform .6s var(--spring);
+  }
+  .glass::before {   /* specular rim: bright where light hits, clear elsewhere */
+    background: linear-gradient(135deg, rgba(255,255,255,.75), rgba(255,255,255,.12) 22%, transparent 45%,
+                transparent 62%, rgba(255,255,255,.18) 85%, rgba(255,255,255,.5));
+  }
+  .glass::after {    /* glossy top sheen instead of grain */
+    background-image: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,0) 34%); opacity: 1;
+  }
+  .glass:hover, .glass:focus-within {
+    box-shadow: 0 28px 70px -22px rgba(0,0,0,.6), 0 0 50px -18px var(--accent),
+                inset 0 0 0 .5px rgba(255,255,255,.28),
+                inset 1.5px 1.5px 1px -1px rgba(255,255,255,.75), inset -1.5px -1.5px 1px -1px rgba(255,255,255,.4),
+                inset 0 0 30px -8px rgba(255,255,255,.22);
+  }
+  form { border-radius: 999px; padding: 6px; }
+  input { padding: 12px 16px; }
+  /* buttons: tinted liquid-glass capsules */
+  button {
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,0) 55%),
+                linear-gradient(120deg, color-mix(in srgb, var(--accent) 78%, transparent), color-mix(in srgb, var(--accent2) 78%, transparent));
+    box-shadow: 0 8px 24px -8px color-mix(in srgb, var(--accent) 70%, transparent),
+                inset 0 0 0 .5px rgba(255,255,255,.3), inset 1.5px 1.5px 1px -1px rgba(255,255,255,.75), inset -1px -1px 1px -1px rgba(255,255,255,.4);
+    transition: transform .45s var(--spring), box-shadow .3s ease, filter .2s, opacity .2s, background .3s;
+  }
+  button:hover { filter: brightness(1.1) saturate(1.1); transform: scale(1.03); }
+  button:active { transform: scale(.94); transition-duration: .12s; }
+  button.ghost, .chip, select, .time {
+    background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.04));
+    border: 0; backdrop-filter: none; -webkit-backdrop-filter: none;
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2), inset 1px 1px 1px -.5px rgba(255,255,255,.5), inset -1px -1px 1px -.5px rgba(255,255,255,.18);
+  }
+  .chip { border-radius: 999px; }
+  .chip:hover { background: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.07)); transform: scale(1.04); }
+  .chip.on, .chip.on:hover {
+    background: linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,0) 60%),
+                linear-gradient(120deg, color-mix(in srgb, var(--accent) 60%, transparent), color-mix(in srgb, var(--accent2) 60%, transparent));
+    box-shadow: 0 6px 20px -8px color-mix(in srgb, var(--accent) 80%, transparent),
+                inset 0 0 0 .5px rgba(255,255,255,.35), inset 1.5px 1.5px 1px -1px rgba(255,255,255,.8), inset -1px -1px 1px -1px rgba(255,255,255,.4);
+  }
+  select, .time { border-radius: 14px; }
+  .time:focus, select:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, white 20%); }
+  #dl { border-radius: 999px; padding: 16px;
+        background: linear-gradient(180deg, rgba(255,255,255,.25), rgba(255,255,255,0) 55%),
+                    linear-gradient(120deg, color-mix(in srgb, var(--accent) 85%, transparent), color-mix(in srgb, var(--accent2) 85%, transparent) 60%, rgba(226,100,201,.85)); }
+  .group, .sp-cell {
+    border: 0; border-radius: 22px; background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.025));
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.14), inset 1px 1px 1px -.5px rgba(255,255,255,.35), inset -1px -1px 1px -.5px rgba(255,255,255,.1);
+  }
+  .group:hover { background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.035)); }
+  .sp-cell.live { box-shadow: 0 0 24px -8px var(--accent), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+  .tag { border: 0; background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2), inset 1px 1px 1px -.5px rgba(255,255,255,.45); }
+  .meta img { border: 0; border-radius: 18px; box-shadow: 0 10px 28px -8px rgba(0,0,0,.5), inset 0 0 0 .5px rgba(255,255,255,.2); }
+  .bar, .sp-bar { border: 0; background: rgba(255,255,255,.1); box-shadow: inset 0 1px 2px rgba(0,0,0,.25); }
+  .msg { border-radius: 20px; }
+  #credit { border: 0; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2), inset 1px 1px 1px -.5px rgba(255,255,255,.45); }
 </style>
 </head>
 <body>
@@ -199,8 +273,10 @@
 <a id="credit" class="hidden" target="_blank" rel="noopener"></a>
 <style>
   /* Retro city wallpapers: animated canvas scenes, a slow zoom-settle when a new one fades in, soft vignette and faint scanlines */
-  #scene .layer { transform: scale(1.06); transition: opacity 2s ease, transform 4s cubic-bezier(.2,.7,.2,1); will-change: opacity, transform; }
-  #scene .layer.show { transform: scale(1); }
+  /* Each wallpaper fades in softly, then drifts very slowly closer for its whole 15 seconds (runs on the GPU, no lag) */
+  #scene .layer { transition: opacity 2.8s cubic-bezier(.45,0,.25,1); will-change: opacity, transform; contain: strict;
+                  animation: wpdrift 18s linear both; }
+  @keyframes wpdrift { from { transform: scale(1.05); } to { transform: scale(1); } }
   #scene canvas.live { position: absolute; inset: 0; width: 100%; height: 100%; }
   #scene .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 42%, rgba(2,3,10,.72) 100%); }
   #scene .scan { position: absolute; inset: 0; opacity: .28; background: repeating-linear-gradient(0deg, rgba(0,0,0,.35) 0 1px, transparent 1px 3px); }
@@ -242,18 +318,28 @@
   function stars(b, W, top, count) {
     for (let i = 0; i < count; i++) { const s = R(.6, 1.8); b.fillStyle = `rgba(255,255,255,${R(.15, .85)})`; b.fillRect(R(0, W), R(0, top), s, s); }
   }
+  // soft glow done with a radial gradient (a real blur on a full-screen canvas is very slow on phones)
+  function glow(b, x, y, r0, r1, c) {
+    const g = b.createRadialGradient(x, y, r0, x, y, r1); g.addColorStop(0, c); g.addColorStop(1, 'rgba(0,0,0,0)');
+    b.fillStyle = g; b.fillRect(x - r1, y - r1, r1 * 2, r1 * 2);
+  }
   function retroSun(b, W, H, sx, sy, sr, h) {
-    const [sc, s] = off(W, H);
-    const g = s.createLinearGradient(0, sy - sr, 0, sy + sr); g.addColorStop(0, hsl(h + 50, 100, 66)); g.addColorStop(1, hsl(h + 330, 100, 56));
-    s.fillStyle = g; s.beginPath(); s.arc(sx, sy, sr, 0, TAU); s.fill();
+    const d = Math.ceil(sr * 2) + 4, c = d / 2;
+    const [sc, s] = off(d, d);
+    const g = s.createLinearGradient(0, c - sr, 0, c + sr); g.addColorStop(0, hsl(h + 50, 100, 66)); g.addColorStop(1, hsl(h + 330, 100, 56));
+    s.fillStyle = g; s.beginPath(); s.arc(c, c, sr, 0, TAU); s.fill();
     s.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 9; i++) s.fillRect(0, sy + sr * (i / 9) - sr * .05, W, 2 + i * 1.4);
-    b.save(); b.shadowColor = hsl(h + 20, 100, 60); b.shadowBlur = 70; b.drawImage(sc, 0, 0); b.restore();
+    for (let i = 0; i < 9; i++) s.fillRect(0, c + sr * (i / 9) - sr * .05, d, 2 + i * 1.4);
+    glow(b, sx, sy, sr * .85, sr * 1.9, hsl(h + 20, 100, 60, .55));
+    b.drawImage(sc, sx - c, sy - c);
   }
   // City skyline (two depth layers) with lit windows, antennas and rooftop boxes. Returns neon signs to animate.
   function skyline(b, W, H, base, h, cols, layers) {
     const signs = [];
     for (const [shade, minH, maxH, win, far] of layers) {
+      // windows are collected per colour and painted in one go per layer (thousands of tiny rectangles)
+      const winCols = ['rgba(255,220,160,' + (far ? .22 : .5) + ')', hsl(h, 90, 70, far ? .28 : .6), hsl(h + 180, 90, 70, far ? .28 : .6)];
+      const winPaths = winCols.map(() => new Path2D());
       let x = -R(0, 30);
       while (x < W) {
         const bw = R(W * .035, W * .1), bh = H * R(minH, maxH), y = base - bh;
@@ -265,13 +351,14 @@
         }
         for (let wy = y + 8; wy < base - 6; wy += 9) for (let wx = x + 5; wx < x + bw - 5; wx += 8)
           if (Math.random() < win * .5) {
-            b.fillStyle = Math.random() < .7 ? `rgba(255,220,160,${far ? .22 : .5})` : hsl(pick([h, h + 180]), 90, 70, far ? .28 : .6);
-            b.fillRect(wx, wy, 3, 4);
+            const r = Math.random();
+            winPaths[r < .7 ? 0 : r < .85 ? 1 : 2].rect(wx, wy, 3, 4);
           }
         if (!far && Math.random() < .5)
           signs.push({ x: x + bw * R(.1, .4), y: y + bh * R(.08, .45), w: bw * R(.3, .7), h: R(8, 22), c: pick(cols), ph: R(0, TAU), fl: Math.random() < .3 });
         x += bw + R(2, 12);
       }
+      winPaths.forEach((p, i) => { b.fillStyle = winCols[i]; b.fill(p); });
     }
     return signs;
   }
@@ -421,7 +508,8 @@
     b.fillStyle = g; b.fillRect(0, 0, W, wl);
     stars(b, W, wl * .6, 220);
     const mx = W * R(.15, .85), my = wl * R(.22, .38), mr = Math.min(W, H) * R(.06, .1);
-    b.save(); b.shadowColor = hsl(h + 40, 90, 80); b.shadowBlur = 80; b.fillStyle = hsl(h + 40, 70, 88); b.beginPath(); b.arc(mx, my, mr, 0, TAU); b.fill(); b.restore();
+    glow(b, mx, my, mr * .9, mr * 3, hsl(h + 40, 90, 80, .35));
+    b.fillStyle = hsl(h + 40, 70, 88); b.beginPath(); b.arc(mx, my, mr, 0, TAU); b.fill();
     const signs = skyline(b, W, H, wl, h, cols, [[hsl(h + 240, 40, 12), .12, .34, .25, true], [hsl(h + 240, 45, 6), .14, .48, .45, false]]);
     g = b.createLinearGradient(0, wl, 0, H); g.addColorStop(0, hsl(h + 260, 55, 10)); g.addColorStop(1, hsl(h + 250, 60, 3));
     b.fillStyle = g; b.fillRect(0, wl, W, H - wl);
@@ -462,51 +550,77 @@
   }
 
   // ---------- swapping wallpapers ----------
+  // Accent colour follows the wallpaper. It changes in a few small steps instead of a smooth CSS
+  // transition: a smooth one restyles the whole page on every frame for two seconds (that was the lag).
+  let accentHue = null, accentTimer;
+  function setAccent(h) {
+    const root = document.documentElement.style;
+    const put = x => { root.setProperty('--accent', hsl(x, 90, 68)); root.setProperty('--accent2', hsl(x + 45, 90, 64)); };
+    clearInterval(accentTimer);
+    if (accentHue === null) { accentHue = h; put(h); return; }
+    const from = accentHue, diff = ((h - from) % 360 + 540) % 360 - 180, STEPS = 5;
+    let i = 0;
+    accentTimer = setInterval(() => {
+      i++; accentHue = from + diff * i / STEPS; put(accentHue);
+      if (i >= STEPS) clearInterval(accentTimer);
+    }, 320);
+  }
   function swapIn(layer, h, liveScene) {
     layer.className = 'layer';
     layer._live = liveScene || null;
+    // the old wallpaper stops animating while it fades out, so only one scene is drawn per frame
+    for (const old of scene.children) if (old._live) live.delete(old._live);
     if (liveScene) live.add(liveScene);
     if (!scene.firstElementChild) layer.style.transition = 'none';   // first wallpaper on page load: show at once
     scene.append(layer);
-    layer.getBoundingClientRect();
-    layer.classList.add('show');
+    requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.add('show')));
     let cleaned = false;
     const cleanup = () => {
       if (cleaned) return; cleaned = true;
       layer.style.opacity = '1';
-      while (scene.firstElementChild !== layer) { const old = scene.firstElementChild; if (old._live) live.delete(old._live); old.remove(); }
+      while (scene.firstElementChild !== layer) scene.firstElementChild.remove();
     };
     layer.addEventListener('transitionend', e => { if (e.target === layer && e.propertyName === 'opacity') cleanup(); });
-    setTimeout(cleanup, 5000);
-    const root = document.documentElement.style;
-    root.setProperty('--accent', hsl(h, 90, 68)); root.setProperty('--accent2', hsl(h + 45, 90, 64));
+    setTimeout(cleanup, 4500);
+    setAccent(h);
     window.fxHue = h;
   }
   const SCENES = { synthwave, neonCity, highway, harbor };
-  let current = '';
-  function showLive(kind) {
-    current = kind;
+  let current = '', prepared = null;
+  function build(kind) {
     const s = canvasScene(SCENES[kind]);
     const layer = document.createElement('div');
     layer.append(s.canvas, el('scan'), el('vignette'));
-    swapIn(layer, s.hue, s);
+    return { kind, s, layer, w: innerWidth, h: innerHeight };
   }
+  function show(p) { current = p.kind; swapIn(p.layer, p.s.hue, p.s); }
+  function showLive(kind) { prepared = null; show(build(kind)); }
+  function pickKind() { let k; do { k = pick(Object.keys(SCENES)); } while (k === current); return k; }
+  // The next wallpaper is drawn a few seconds early, while the browser is idle, so the moment of the
+  // change only has to fade it in.
+  function prepare() {
+    if (document.hidden) return;
+    try { prepared = build(pickKind()); } catch (e) { prepared = null; }
+  }
+  const idle = window.requestIdleCallback ? f => requestIdleCallback(f, { timeout: 2500 }) : f => setTimeout(f, 50);
   function next() {
     const forced = new URLSearchParams(location.search).get('weather');   // e.g. ?weather=snow (for testing)
     window.fxWeather = /^(snow|rain|none)$/.test(forced || '') ? forced : pick(['none', 'rain', 'snow', 'none', 'rain', 'snow']);
-    let k; do { k = pick(Object.keys(SCENES)); } while (k === current);
-    showLive(k);
+    const p = prepared && prepared.w === innerWidth && prepared.h === innerHeight && prepared.kind !== current ? prepared : build(pickKind());
+    prepared = null;
+    show(p);
   }
   // Preview a given wallpaper from the browser console, e.g. edWallpaper('harbor')
   window.edWallpaper = k => showLive(SCENES[k] ? k : 'synthwave');
   // Rebuild at the new size when the window width changes (phone rotation, resizing)
   let lastW = innerWidth, rz;
   addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (Math.abs(innerWidth - lastW) > 40) { lastW = innerWidth; showLive(current); } }, 400); });
-  let timer;
+  let timer, prepTimer;
   function tick() {
-    clearTimeout(timer);
+    clearTimeout(timer); clearTimeout(prepTimer);
     if (!document.hidden) { try { next(); } catch (e) { console.warn(e); } }
     timer = setTimeout(tick, CHANGE_MS);
+    prepTimer = setTimeout(() => idle(prepare), CHANGE_MS - 4000);
   }
   tick();
 })();

@@ -154,29 +154,39 @@ class RetryRun:
     """Runs a yt-dlp command. For YouTube links, if YouTube blocks the request, it retries automatically
     with other YouTube player clients, so the visitor usually never sees the block."""
 
-    def __init__(self, cmd, out_path, err_path, url):
+    def __init__(self, cmd, out_path, err_path, url, fast=None):
         self.cmd, self.out, self.err = cmd, out_path, err_path
-        self.returncode, self.cur, self.killed = None, None, False
+        self.returncode, self.cur, self.killed, self.used = None, None, False, None
         # kept outside every download folder so it can never be served to a visitor
         os.makedirs("/tmp/ck", mode=0o700, exist_ok=True)
         self.cookie_copy = "/tmp/ck/" + uuid.uuid4().hex + ".txt"
         ck, warp = cookies_on(), warp_up()
+        # each attempt: (proxy, player client, use cookies, saved info file or None)
         if not YT_RE.match(url or ""):
-            self.attempts = [(None, None, ck)]
+            self.attempts = [(None, None, ck, None)]
         else:
             # YouTube: signed-in cookies first (most reliable), then Cloudflare WARP, then direct.
             self.attempts = []
             if ck:
-                self.attempts += [(None, None, True), (None, "web_safari", True)] + ([(WARP, None, True)] if warp else [])
+                self.attempts += [(None, None, True, None), (None, "web_safari", True, None)]
+                self.attempts += [(WARP, None, True, None)] if warp else []
             if warp:
-                self.attempts += [(WARP, None, False)] + [(WARP, c, False) for c in YT_FALLBACK_CLIENTS[:2]]
-            self.attempts += [(None, None, False)] + [(None, c, False) for c in YT_FALLBACK_CLIENTS[:2]]
+                self.attempts += [(WARP, None, False, None)] + [(WARP, c, False, None) for c in YT_FALLBACK_CLIENTS[:2]]
+            self.attempts += [(None, None, False, None)] + [(None, c, False, None) for c in YT_FALLBACK_CLIENTS[:2]]
+        if fast:
+            # Fast path: reuse what the lookup already found (skips asking the site again), using the
+            # same connection the lookup used. If anything goes wrong, fall back to the normal attempts.
+            info_path, (proxy, client, use_ck, _) = fast
+            self.attempts.insert(0, (proxy, client, use_ck, info_path))
         self.cur = self._start(self.attempts[0])
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _start(self, attempt):
-        proxy, client, use_cookies = attempt
+        self.used = attempt
+        proxy, client, use_cookies, info_path = attempt
         cmd = list(self.cmd)
+        if info_path:
+            cmd = cmd[:cmd.index("--")] + ["--load-info-json", info_path, "--"]
         extra = (["--proxy", proxy] if proxy else []) + (["--extractor-args", "youtube:player_client=" + client] if client else [])
         if use_cookies:
             try:   # private copy per run: yt-dlp rewrites the file and the secret file is read-only
@@ -193,7 +203,8 @@ class RetryRun:
         i = 0
         while True:
             rc = self.cur.wait()
-            if rc == 0 or self.killed or i + 1 >= len(self.attempts) or not YT_BLOCK_RE.search(read_text(self.err)):
+            retry = self.attempts[i][3] or YT_BLOCK_RE.search(read_text(self.err))
+            if rc == 0 or self.killed or i + 1 >= len(self.attempts) or not retry:
                 try:
                     os.remove(self.cookie_copy)
                 except OSError:
@@ -429,18 +440,53 @@ def caption_list(subs_json, auto_json, video_lang):
 
 
 # ---------- link lookup ----------
+# Recent lookups are remembered for a while: looking up the same link again is instant, and the
+# download reuses the saved details instead of asking the site a second time (much faster).
+INFO_TTL = 25 * 60
+info_cache = {}   # url -> {"t", "payload", "json", "attempt"}
+
+
+class Finished:
+    returncode = 0
+
+    def poll(self):
+        return 0
+
+
+def cached_info(url):
+    with lock:
+        hit = info_cache.get(url)
+    if hit and time.time() - hit["t"] < INFO_TTL:
+        return hit
+    return None
+
+
+def drop_cache_file(path):
+    if path:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def start_info(url):
     if not valid_url(url):
         return 400, {"error": "Please enter a valid public http(s) link."}
     jid = uuid.uuid4().hex
+    hit = cached_info(url)
+    if hit:
+        with lock:
+            info_jobs[jid] = {"proc": Finished(), "out": "", "err": "", "finished": None, "cached": hit["payload"]}
+        return 200, {"id": jid}
     out, err = os.path.join(WORK, jid + ".info.out"), os.path.join(WORK, jid + ".info.err")
     cmd = YTDLP + COMMON + ["--playlist-items", "1",
                             "--print", "%(.{title,thumbnail,duration_string,uploader,extractor_key,webpage_url,language})j",
                             "--print", "%(formats.:.{height,fps,vcodec,acodec,abr,ext,dynamic_range})j",
                             "--print", "%(subtitles)j",
-                            "--print", "%(automatic_captions)j", "--", url]
+                            "--print", "%(automatic_captions)j",
+                            "--print", "%()j", "--", url]
     with lock:
-        info_jobs[jid] = {"proc": RetryRun(cmd, out, err, url), "out": out, "err": err, "finished": None}
+        info_jobs[jid] = {"proc": RetryRun(cmd, out, err, url), "out": out, "err": err, "finished": None, "url": url}
     return 200, {"id": jid}
 
 
@@ -449,6 +495,10 @@ def info_result(jid):
         job = info_jobs.get(jid)
     if not job:
         return 404, {"error": "Lookup expired. Please try again."}
+    if "cached" in job:
+        with lock:
+            info_jobs.pop(jid, None)
+        return 200, job["cached"]
     if job["proc"].poll() is None:
         return 200, {"pending": True}
     lines = [l for l in read_text(job["out"]).splitlines() if l.strip()]
@@ -471,8 +521,22 @@ def info_result(jid):
             return None
     meta = parse(0)
     video_lang = meta.get("language") if isinstance(meta, dict) else None
-    return 200, {"meta": meta, "formats": parse(1),
-                 "captions": caption_list(lines[2] if len(lines) > 2 else "", lines[3] if len(lines) > 3 else "", video_lang)}
+    payload = {"meta": meta, "formats": parse(1),
+               "captions": caption_list(lines[2] if len(lines) > 2 else "", lines[3] if len(lines) > 3 else "", video_lang)}
+    jpath = None
+    if len(lines) > 4 and lines[4].startswith("{"):
+        jpath = os.path.join(WORK, "cache-" + uuid.uuid4().hex + ".info.json")
+        try:
+            with open(jpath, "w", encoding="utf-8") as f:
+                f.write(lines[4])
+        except OSError:
+            jpath = None
+    with lock:
+        old = info_cache.get(job["url"])
+        info_cache[job["url"]] = {"t": time.time(), "payload": payload, "json": jpath, "attempt": job["proc"].used}
+    if old:
+        drop_cache_file(old["json"])
+    return 200, payload
 
 
 # ---------- downloads ----------
@@ -504,7 +568,7 @@ def start_download(qs):
     d = os.path.join(WORK, jid)
     os.makedirs(d)
     out, err = os.path.join(WORK, jid + ".out"), os.path.join(WORK, jid + ".err")
-    cmd = YTDLP + COMMON + ["--newline", "--no-mtime", "--trim-filenames", "120",
+    cmd = YTDLP + COMMON + ["--newline", "--no-mtime", "--trim-filenames", "120", "--concurrent-fragments", "4",
                             "-P", d, "-o", "%(title)s [%(id)s].%(ext)s",
                             "--progress-template", "download:[P]%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
                             "--ffmpeg-location", os.path.dirname(FFMPEG) if os.path.isabs(FFMPEG) else FFMPEG]
@@ -513,7 +577,17 @@ def start_download(qs):
         cmd += sub_args(qs.get("subs", ""), qs.get("subsAuto", ""))
     cmd += extra_args(qs, o["fmt"])
     cmd += ["--", url]
-    job = {"proc": RetryRun(cmd, out, err, url), "dir": d, "out": out, "err": err, "finished": None,
+    hit = cached_info(url)
+    fast = None
+    if hit and hit["json"] and hit["attempt"] and os.path.exists(hit["json"]):
+        # private copy, so a newer lookup of the same link can't delete it mid-download
+        fast_path = os.path.join(WORK, jid + ".info.json")
+        try:
+            shutil.copyfile(hit["json"], fast_path)
+            fast = (fast_path, hit["attempt"])
+        except OSError:
+            fast = None
+    job = {"proc": RetryRun(cmd, out, err, url, fast), "dir": d, "out": out, "err": err, "finished": None,
            "source": None, "file": None, "lock": threading.Lock(),
            "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None} if o["conv"] else None}
     with lock:
@@ -650,6 +724,11 @@ def housekeeping():
                             pass
                 with lock:
                     jobs.pop(jid, None)
+        with lock:
+            stale = [u for u, h in info_cache.items() if now - h["t"] > INFO_TTL]
+            gone = [info_cache.pop(u) for u in stale]
+        for h in gone:
+            drop_cache_file(h["json"])
         for jid, j in infos:
             if j["proc"].poll() is not None and not j["finished"]:
                 j["finished"] = now
