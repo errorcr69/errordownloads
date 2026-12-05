@@ -1706,7 +1706,9 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     } catch (e) {
       typing.remove();
       const d = document.createElement('div'); d.className = 'ch-msg ai err';
-      d.textContent = e.name === 'AbortError' ? 'Stopped.' : (e.message || 'Something went wrong. Please try again.');
+      d.textContent = e.name === 'AbortError' ? 'Stopped.'
+        : e instanceof TypeError ? "Couldn't reach the AI. Check your internet connection and press Try again."
+        : (e.message || 'Something went wrong. Please try again.');
       const row = document.createElement('div'); row.className = 'ch-acts';
       const b = document.createElement('button'); b.type = 'button'; b.textContent = '↻ Try again';
       b.addEventListener('click', () => ask(null, true)); row.append(b);
