@@ -1140,7 +1140,8 @@ async function startDownload() {
     });
     const { r, data } = await getJSON('/api/start?' + params);
     if (!r.ok || data.error) throw new Error(data.error);
-    await poll(data.id);
+    if (data.stream) await streamDownload(data);
+    else await poll(data.id);
   } catch (err) {
     show($('progress'), false);
     showError(err.message || 'Download failed.');
@@ -1170,6 +1171,37 @@ async function getJSON(url, tries = 1, onRetry) {
       if (onRetry) onRetry(i + 1);
       await new Promise(res => setTimeout(res, Math.min(1000 + i * 500, 5000)));
     }
+  }
+}
+
+// Long videos (over 30 minutes) are not saved on the server first: the server sends them straight to
+// the visitor's device while it downloads them, so even 2-4 hour videos work. The page shows progress.
+async function streamDownload(d) {
+  setProgress(0, 'Long video: sending it straight to your device…', '', true);
+  const a = document.createElement('a');
+  a.href = '/api/stream?id=' + d.id; a.download = d.name;
+  document.body.append(a); a.click(); a.remove();
+  let waits = 0;
+  while (true) {
+    await new Promise(r => setTimeout(r, 1500));
+    const { data: s } = await getJSON('/api/sstatus?id=' + d.id, 60);
+    if (s.error && s.state !== 'cancelled') throw new Error(s.error);
+    if (s.state === 'done') {
+      setProgress(100, 'Done!', fmtSize(s.sent));
+      $('done').textContent = '✓ Saved: ' + s.name;
+      show($('done'));
+      return;
+    }
+    if (s.state === 'cancelled') throw new Error('The download was stopped on your device. Press Download to try again.');
+    if (s.state === 'ready') {
+      if (++waits > 40) throw new Error('Your browser did not start the download. Please press Download again.');
+      setProgress(0, 'Waiting for your browser to start the download…', '', true);
+      continue;
+    }
+    const pct = s.total ? Math.min(99.9, s.sent / s.total * 100) : 0;
+    const label = s.state === 'starting' ? 'Preparing your long video…'
+      : 'Downloading long video' + (s.total ? '… ' + pct.toFixed(1) + '%' : '…') + ' (keep this page open)';
+    setProgress(pct, label, fmtSize(s.sent) + (s.total ? ' of about ' + fmtSize(s.total) : ''), !s.total || s.state === 'starting');
   }
 }
 

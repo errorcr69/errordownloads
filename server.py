@@ -40,6 +40,8 @@ os.makedirs(WORK, exist_ok=True)
 
 with open(os.path.join(ROOT, "index.html"), "rb") as f:
     INDEX = f.read()
+import gzip  # noqa: E402
+INDEX_GZ = gzip.compress(INDEX, 9)   # the page is sent compressed: about 4x smaller, so it opens faster on phones
 
 jobs = {}        # download jobs
 info_jobs = {}   # link lookups
@@ -537,9 +539,16 @@ def info_result(jid):
                 f.write(lines[4])
         except OSError:
             jpath = None
+    duration = 0.0
+    if jpath:
+        try:
+            duration = float(json.loads(lines[4]).get("duration") or 0)
+        except (ValueError, TypeError, AttributeError):
+            duration = 0.0
     with lock:
         old = info_cache.get(job["url"])
-        info_cache[job["url"]] = {"t": time.time(), "payload": payload, "json": jpath, "attempt": job["proc"].used}
+        info_cache[job["url"]] = {"t": time.time(), "payload": payload, "json": jpath, "attempt": job["proc"].used,
+                                  "duration": duration}
     if old:
         drop_cache_file(old["json"])
     return 200, payload
@@ -570,6 +579,12 @@ def start_download(qs):
         o["conv"] = False
     if o["fmt"] == "webm" and o["vc"] in ("h264", "h265"):
         o["vc"] = "vp9"
+    # Long videos (2-4 hours are many GB) don't fit on the small free server: send them straight through.
+    hit = cached_info(url)
+    trimming = TIME_RE.fullmatch(qs.get("start", "")) or TIME_RE.fullmatch(qs.get("end", ""))
+    if hit and hit["json"] and hit["attempt"] and not trimming and \
+            (hit.get("duration", 0) > LONG_SECONDS or qs.get("long") == "1"):
+        return start_stream(o, hit)
     jid = uuid.uuid4().hex
     d = os.path.join(WORK, jid)
     os.makedirs(d)
@@ -599,6 +614,156 @@ def start_download(qs):
     with lock:
         jobs[jid] = job
     return 200, {"id": jid}
+
+
+# ---------- long videos: streamed straight to the visitor ----------
+LONG_SECONDS = 30 * 60
+stream_jobs = {}
+
+
+def _vc(f):
+    return f.get("vcodec") or "none"
+
+
+def _ac(f):
+    return f.get("acodec") or "none"
+
+
+def _fsize(f):
+    return f.get("filesize") or f.get("filesize_approx") or 0
+
+
+def stream_plan(info, o):
+    """Pick the formats for a streamed download and how to put them together."""
+    fmts = [f for f in info.get("formats") or []
+            if f.get("format_id") and (f.get("protocol") or "https") in ("https", "http")]
+    vids = [f for f in fmts if _vc(f) != "none" and _ac(f) == "none"]
+    auds = [f for f in fmts if _ac(f) != "none" and _vc(f) == "none"]
+    both = [f for f in fmts if _vc(f) != "none" and _ac(f) != "none"]
+    cap = int(o["q"]) if o["q"].isdigit() else 99999
+    audio_only = o["q"] == "audio" or o["fmt"] in ("mp3", "m4a")
+
+    def vpref(f):
+        v = _vc(f)
+        if o["fmt"] == "mp4":
+            return 1 if v.startswith(("avc1", "h264")) else 0
+        if o["fmt"] == "webm":
+            return 1 if v.startswith(("vp09", "vp9", "vp8", "av01")) else 0
+        return 0
+
+    def apref(f):
+        a = _ac(f)
+        if o["fmt"] in ("mp4", "m4a", "mp3"):
+            return 1 if a.startswith("mp4a") else 0
+        return 1 if a.startswith(("opus", "vorbis")) else 0
+
+    def best(lst, key):
+        return max(lst, key=key) if lst else None
+
+    abest = best(auds, lambda f: (apref(f), f.get("abr") or f.get("tbr") or 0))
+    title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", info.get("title") or "video").strip()[:110] or "video"
+    vid_id = re.sub(r"[^\w-]", "", str(info.get("id") or ""))[:20]
+
+    def name(ext):
+        return "%s [%s].%s" % (title, vid_id, ext) if vid_id else "%s.%s" % (title, ext)
+
+    if audio_only and abest:
+        ext = "m4a" if _ac(abest).startswith("mp4a") else (abest.get("ext") or "webm")
+        return {"parts": [abest["format_id"]], "mux": None, "name": name(ext), "size": _fsize(abest)}
+    vlist = [f for f in vids if (f.get("height") or 0) <= cap] or vids
+    vbest = best(vlist, lambda f: (f.get("height") or 0, f.get("fps") or 0, vpref(f), f.get("tbr") or 0))
+    if vbest and (o["mute"] or not abest):
+        return {"parts": [vbest["format_id"]], "mux": None, "name": name(vbest.get("ext") or "mp4"), "size": _fsize(vbest)}
+    if vbest and abest:
+        if o["fmt"] == "mp4":
+            mux, ext = ["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof"], "mp4"
+        elif o["fmt"] == "webm" and not _vc(vbest).startswith(("avc1", "h264", "hev1", "hvc1")) \
+                and not _ac(abest).startswith("mp4a"):
+            mux, ext = ["-f", "webm"], "webm"
+        else:
+            mux, ext = ["-f", "matroska"], "mkv"
+        return {"parts": [vbest["format_id"], abest["format_id"]], "mux": mux, "name": name(ext),
+                "size": _fsize(vbest) + _fsize(abest)}
+    blist = [f for f in both if (f.get("height") or 0) <= cap] or both
+    b = best(blist, lambda f: (f.get("height") or 0, f.get("tbr") or 0))
+    if b:
+        return {"parts": [b["format_id"]], "mux": None, "name": name(b.get("ext") or "mp4"), "size": _fsize(b)}
+    return None
+
+
+def start_stream(o, hit):
+    try:
+        with open(hit["json"], encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        return 410, {"error": "Please press Fetch again, then Download."}
+    plan = stream_plan(info, o)
+    if not plan:
+        return 422, {"error": "No downloadable format was found for this video."}
+    sid = uuid.uuid4().hex
+    jpath = os.path.join(WORK, "stream-" + sid + ".info.json")
+    try:
+        shutil.copyfile(hit["json"], jpath)
+    except OSError:
+        return 500, {"error": "Could not start the download. Please try again."}
+    with lock:
+        stream_jobs[sid] = {"state": "ready", "sent": 0, "total": plan["size"], "name": plan["name"], "error": None,
+                            "plan": plan, "json": jpath, "attempt": hit["attempt"], "t": time.time(), "active": 0}
+    return 200, {"stream": True, "id": sid, "name": plan["name"], "size": plan["size"]}
+
+
+def stream_status(sid):
+    with lock:
+        j = stream_jobs.get(sid)
+    if not j:
+        return 404, {"state": "error", "error": "This download has expired. Please start again."}
+    return 200, {k: j[k] for k in ("state", "sent", "total", "name", "error")}
+
+
+def stream_procs(job, sid):
+    """Start yt-dlp (one per part, writing to a pipe) and, for video+audio, ffmpeg joining them on the fly.
+    Returns (process whose output goes to the visitor, all processes, error files, cookie copies)."""
+    proxy, client, use_ck, _ = job["attempt"]
+    procs, errs, cookies, pipes = [], [], [], []
+    for n, fid in enumerate(job["plan"]["parts"]):
+        cmd = YTDLP + ["--no-warnings", "--quiet", "--no-progress", "--no-part", "--load-info-json", job["json"],
+                       "-f", fid, "-o", "-"]
+        if proxy:
+            cmd += ["--proxy", proxy]
+        if use_ck and cookies_on():
+            cp = "/tmp/ck/" + uuid.uuid4().hex + ".txt"
+            try:
+                os.makedirs("/tmp/ck", mode=0o700, exist_ok=True)
+                shutil.copyfile(COOKIES_SRC, cp)
+                cmd += ["--cookies", cp]
+                cookies.append(cp)
+            except OSError:
+                pass
+        err_path = os.path.join(WORK, "stream-%s-%d.err" % (sid, n))
+        errs.append(err_path)
+        with open(err_path, "wb") as ef:
+            if job["plan"]["mux"]:
+                r, w = os.pipe()
+                procs.append(subprocess.Popen(NICE + cmd, stdout=w, stderr=ef, stdin=subprocess.DEVNULL,
+                                              start_new_session=True))
+                os.close(w)
+                pipes.append(r)
+            else:
+                procs.append(subprocess.Popen(NICE + cmd, stdout=subprocess.PIPE, stderr=ef, stdin=subprocess.DEVNULL,
+                                              start_new_session=True))
+    if not job["plan"]["mux"]:
+        return procs[0], procs, errs, cookies
+    ff_err = os.path.join(WORK, "stream-%s-ff.err" % sid)
+    errs.append(ff_err)
+    cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-i", "/dev/fd/%d" % pipes[0], "-i", "/dev/fd/%d" % pipes[1],
+           "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-strict", "-2"] + job["plan"]["mux"] + ["pipe:1"]
+    with open(ff_err, "wb") as ef:
+        ff = subprocess.Popen(NICE + cmd, stdout=subprocess.PIPE, stderr=ef, stdin=subprocess.DEVNULL,
+                              pass_fds=tuple(pipes), start_new_session=True)
+    for p in pipes:
+        os.close(p)
+    procs.append(ff)
+    return ff, procs, errs, cookies
 
 
 def done_payload(path):
@@ -735,6 +900,11 @@ def housekeeping():
             gone = [info_cache.pop(u) for u in stale]
         for h in gone:
             drop_cache_file(h["json"])
+        with lock:
+            old_streams = [s for s, j in stream_jobs.items() if not j["active"] and now - j["t"] > 8 * 3600]
+            dead = [stream_jobs.pop(s) for s in old_streams]
+        for j in dead:
+            drop_cache_file(j["json"])
         for jid, j in infos:
             if j["proc"].poll() is not None and not j["finished"]:
                 j["finished"] = now
@@ -806,6 +976,76 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "rb") as f:
             shutil.copyfileobj(f, self.wfile, 1024 * 1024)
 
+    def send_stream(self, sid):
+        with lock:
+            job = stream_jobs.get(sid)
+        if not job:
+            return self.send_json(404, {"error": "This download has expired. Please start again."})
+        name = job["name"]
+        ascii_name = re.sub(r"[^\x20-\x7E]", "_", name).replace('"', "")
+        headers = [("Content-Type", "application/octet-stream"),
+                   ("Content-Disposition", "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (ascii_name, urllib.parse.quote(name))),
+                   ("Cache-Control", "no-store"), ("Connection", "close")]
+        if self.command == "HEAD":
+            self.send_response(200)
+            for k, v in headers:
+                self.send_header(k, v)
+            self.end_headers()
+            return
+        top, procs, errs, cookies = stream_procs(job, sid)
+        job.update(state="starting", sent=0, error=None)
+        job["active"] += 1
+        # Safety net: if nothing at all arrives within 2 minutes, stop.
+        watchdog = threading.Timer(120, lambda: job["sent"] == 0 and [kill_tree(p) for p in procs])
+        watchdog.daemon = True
+        watchdog.start()
+        fd = top.stdout.fileno()
+        sent_headers = False
+        try:
+            first = os.read(fd, 1 << 20)
+            if not first:
+                for p in procs:
+                    try:
+                        p.wait(timeout=10)
+                    except Exception:
+                        pass
+                text = "\n".join(read_text(e) for e in errs)
+                job.update(state="error", error=last_error(text) if text.strip() else "Could not download this video.")
+                log("stream failed:", text[-600:])
+                return self.send_json(502, {"error": job["error"]})
+            self.send_response(200)
+            for k, v in headers:
+                self.send_header(k, v)
+            self.end_headers()
+            sent_headers = True
+            job["state"] = "sending"
+            chunk = first
+            while chunk:
+                self.wfile.write(chunk)
+                job["sent"] += len(chunk)
+                chunk = os.read(fd, 1 << 20)
+            top.wait()
+            if top.returncode == 0:
+                job["state"] = "done"
+            else:
+                job.update(state="error", error="The video stopped part-way. Please try again.")
+                log("stream ended early:", "\n".join(read_text(e) for e in errs)[-600:])
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout):
+            job["state"] = "cancelled" if job["active"] <= 1 else job["state"]
+        finally:
+            watchdog.cancel()
+            job["active"] -= 1
+            for p in procs:
+                kill_tree(p)
+            try:
+                top.stdout.close()
+            except Exception:
+                pass
+            for p in cookies + errs:
+                drop_cache_file(p)
+            if sent_headers:
+                self.close_connection = True
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -817,6 +1057,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/":
                 if self.command == "GET":
                     track(ip, "visit", self.headers.get("User-Agent", "")[:160])
+                if "gzip" in self.headers.get("Accept-Encoding", ""):
+                    return self.send_body(INDEX_GZ, "text/html; charset=utf-8",
+                                          extra={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
                 return self.send_body(INDEX, "text/html; charset=utf-8")
             if path == "/api/info":
                 if qs.get("id"):
@@ -842,6 +1085,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(*get_status(qs.get("id", "")))
             if path == "/api/file":
                 return self.send_file(qs.get("id", ""))
+            if path == "/api/stream":
+                return self.send_stream(qs.get("id", ""))
+            if path == "/api/sstatus":
+                return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
                 return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off"), "text/plain")
             return self.send_json(404, {"error": "Not found"})
