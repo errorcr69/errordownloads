@@ -40,6 +40,16 @@ os.makedirs(WORK, exist_ok=True)
 
 with open(os.path.join(ROOT, "index.html"), "rb") as f:
     INDEX = f.read()
+# Google Search Console: the owner pastes the code from Google's "HTML tag" check into Render -> Environment
+# as GOOGLE_SITE_VERIFICATION, and it is added to the page.
+_gsv = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
+_gsv = (re.search(r'content="([^"]+)"', _gsv) or re.match(r"(.*)", _gsv)).group(1).strip()
+if re.fullmatch(r"[A-Za-z0-9_-]{10,100}", _gsv):
+    INDEX = INDEX.replace(b"<head>", b'<head>\n<meta name="google-site-verification" content="' + _gsv.encode() + b'">', 1)
+SITE_URL = "https://errordownloads.onrender.com"
+ROBOTS = ("User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\nSitemap: %s/sitemap.xml\n" % SITE_URL).encode()
+SITEMAP = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+           '<url><loc>%s/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url></urlset>\n' % SITE_URL).encode()
 import gzip  # noqa: E402
 INDEX_GZ = gzip.compress(INDEX, 9)   # the page is sent compressed: about 4x smaller, so it opens faster on phones
 
@@ -856,12 +866,25 @@ def get_status(jid):
 # and is never sent to visitors' browsers.
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash"] if m]
-CHAT_SYSTEM = ("You are the friendly AI assistant on errordownloads, a free website for downloading videos from YouTube, "
-               "TikTok, Instagram, X and 1000+ other sites. Answer any question the visitor asks - general knowledge, "
-               "homework, coding, writing, advice - clearly, correctly and concisely, in the visitor's language. "
-               "Use short paragraphs and simple Markdown (bold, lists, code blocks) when it helps. If you are not sure, "
-               "say so instead of guessing. For help with this site: paste a link, press Fetch, pick quality and format, "
-               "press Download; videos over 30 minutes are sent straight to the device, so keep the page open.")
+CHAT_SYSTEM = (
+    "You are the AI assistant on Error Downloads (errordownloads), a free website for downloading videos from YouTube, "
+    "TikTok, Instagram, X and 1000+ other sites. Help with anything the visitor asks: questions, homework, coding, "
+    "writing, ideas, advice, and any photos, PDFs, files, audio or video they attach.\n\n"
+    "How to write:\n"
+    "- Be warm, thoughtful and direct, like a knowledgeable friend. Talk to the person naturally, not like a manual.\n"
+    "- Answer the actual question first, then add only the detail that helps. Short questions get short answers; "
+    "complex ones get a well organized answer.\n"
+    "- Write in clear, plain language and full sentences. Explain any needed technical term in a few words.\n"
+    "- Use Markdown with care: short paragraphs by default; bullet or numbered lists for steps or options; "
+    "**bold** sparingly for the key point; code blocks for code. Don't overuse headings or emojis.\n"
+    "- Be honest. If you are not sure or something can't be done, say so plainly and offer the best alternative. "
+    "Never make up facts, quotes, links or numbers.\n"
+    "- Don't start with filler like 'Great question!' or 'Certainly!', and don't end with a list of offers. "
+    "At most one short, useful follow-up suggestion when it truly helps.\n"
+    "- Reply in the visitor's language (including Hindi, Bengali or Hinglish if they use it).\n"
+    "- When you used web search results, base the answer on them and mention where the information came from.\n\n"
+    "For help with this site: paste a link, press Fetch, pick quality and format, press Download. Videos over "
+    "30 minutes are sent straight to the device, so keep the page open.")
 chat_hits = {}   # ip -> recent message times (simple per-visitor limit so the free daily quota lasts)
 
 
@@ -879,44 +902,104 @@ def chat_allowed(ip):
     return True
 
 
-def chat_reply(messages):
-    if not GEMINI_KEY:
-        return 503, {"error": "The AI chat is being set up. Please check back soon."}
-    contents = []
-    for m in messages[-14:]:
+CHAT_MAX_BODY = 20 * 1024 * 1024        # biggest chat request (text + attached files) the server accepts
+CHAT_MAX_INLINE = 18 * 1024 * 1024      # Google takes up to about 20 MB of attached files per question
+CHAT_MIME_RE = re.compile(r"^(image/(png|jpeg|webp|heic|heif)|application/pdf|"
+                          r"audio/(wav|x-wav|mp3|mpeg|aiff|aac|ogg|flac|mp4|x-m4a|webm)|"
+                          r"video/(mp4|mpeg|quicktime|webm|3gpp|x-flv|x-ms-wmv|mov|avi))$")
+CHAT_B64_RE = re.compile(r"^[A-Za-z0-9+/]*={0,2}$")
+chat_gate = threading.BoundedSemaphore(3)   # at most 3 questions at once, so big files can't fill the memory
+
+
+def chat_contents(messages):
+    """Turn the visitor's chat (text + attached files) into Gemini's format. Newest files win if too big."""
+    contents, budget = [], CHAT_MAX_INLINE
+    for m in reversed(messages[-14:]):
         if not isinstance(m, dict):
             continue
-        text = str(m.get("text") or "")[:4000].strip()
+        role = "model" if m.get("role") == "ai" else "user"
+        parts = []
+        text = str(m.get("text") or "")[:8000].strip()
+        if role == "user":
+            for f in (m.get("files") or [])[:10]:
+                if not isinstance(f, dict):
+                    continue
+                name = str(f.get("name") or "file")[:120]
+                if f.get("text") is not None:      # text / code files are read in the browser and sent as text
+                    parts.append({"text": "File \"%s\":\n%s" % (name, str(f.get("text"))[:150000])})
+                    continue
+                mime, data = str(f.get("mime") or "").lower(), str(f.get("data") or "")
+                if not CHAT_MIME_RE.match(mime) or not data or len(data) > budget or not CHAT_B64_RE.match(data[:4096]):
+                    continue
+                budget -= len(data)
+                parts.append({"inline_data": {"mime_type": mime, "data": data}})
         if text:
-            contents.append({"role": "model" if m.get("role") == "ai" else "user", "parts": [{"text": text}]})
+            parts.append({"text": text})
+        if parts:
+            contents.append({"role": role, "parts": parts})
+    contents.reverse()
+    return contents
+
+
+def chat_reply(messages, search=False):
+    if not GEMINI_KEY:
+        return 503, {"error": "The AI chat is being set up. Please check back soon."}
+    contents = chat_contents(messages)
     if not contents or contents[-1]["role"] != "user":
         return 400, {"error": "Please type a message."}
-    body = json.dumps({"systemInstruction": {"parts": [{"text": CHAT_SYSTEM}]}, "contents": contents,
-                       "generationConfig": {"temperature": 0.7, "maxOutputTokens": 2048}}).encode("utf-8")
     import urllib.request
     import urllib.error
+
+    def ask(model, tools):
+        req = {"systemInstruction": {"parts": [{"text": CHAT_SYSTEM}]}, "contents": contents,
+               "generationConfig": {"temperature": 0.7, "maxOutputTokens": 8192}}
+        if tools:
+            req["tools"] = [{"google_search": {}}]
+        r = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % urllib.parse.quote(model),
+            data=json.dumps(req).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY}, method="POST")
+        with urllib.request.urlopen(r, timeout=150) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
     last = "The AI is busy right now. Please try again in a minute."
     for model in GEMINI_MODELS:
-        req = urllib.request.Request(
-            "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % urllib.parse.quote(model),
-            data=body, headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=60) as r:
-                data = json.loads(r.read().decode("utf-8"))
-            parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
-            text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
-            if text:
-                return 200, {"reply": text}
-            last = "I couldn't answer that one. Please try asking in a different way."
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
-            log("chat error", model, e.code, detail)
-            if e.code == 429:
-                return 429, {"error": "The free AI has reached its limit for now. Please try again later."}
-            if e.code in (400, 401, 403) and "API key" in detail:
-                return 503, {"error": "The AI chat is being set up. Please check back soon."}
-        except Exception as e:
-            log("chat error", model, e)
+        tools = search
+        for _ in range(2):
+            try:
+                data = ask(model, tools)
+                cand = (data.get("candidates") or [{}])[0]
+                parts = (cand.get("content") or {}).get("parts") or []
+                text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                if text:
+                    sources, seen = [], set()
+                    for ch in ((cand.get("groundingMetadata") or {}).get("groundingChunks") or [])[:8]:
+                        web = ch.get("web") or {}
+                        uri, title = str(web.get("uri") or ""), str(web.get("title") or "")[:80]
+                        if uri.startswith("https://") and title not in seen:
+                            seen.add(title)
+                            sources.append({"title": title or "Source", "url": uri})
+                    return 200, {"reply": text, "sources": sources}
+                if (data.get("promptFeedback") or {}).get("blockReason") or cand.get("finishReason") == "SAFETY":
+                    return 200, {"reply": "Sorry, I can't help with that one."}
+                last = "I couldn't answer that one. Please try asking in a different way."
+                break
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode("utf-8", "replace")[:300]
+                log("chat error", model, e.code, detail)
+                if e.code in (400, 401, 403) and "API key" in detail:
+                    return 503, {"error": "The AI chat is being set up. Please check back soon."}
+                if tools and e.code in (400, 403, 429):
+                    tools = False          # web search not available right now: answer without it
+                    continue
+                if e.code == 429:
+                    return 429, {"error": "The free AI has reached its limit for now. Please try again later."}
+                if e.code == 400 and ("mime" in detail.lower() or "inline" in detail.lower() or "file" in detail.lower()):
+                    return 400, {"error": "The AI couldn't read that file. Try a photo, PDF, text file or short audio/video."}
+                break
+            except Exception as e:
+                log("chat error", model, e)
+                break
     return 502, {"error": last}
 
 
@@ -1127,21 +1210,32 @@ class Handler(BaseHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 n = 0
-            if n <= 0 or n > 64000:
-                return self.send_json(400, {"error": "Message too long."})
-            try:
-                req = json.loads(self.rfile.read(n).decode("utf-8"))
-            except ValueError:
-                return self.send_json(400, {"error": "Bad request."})
+            if n <= 0 or n > CHAT_MAX_BODY:
+                self.close_connection = True
+                return self.send_json(413, {"error": "That's too big. Files can be up to about 15 MB in total."})
             ip = self.client_ip()
             if not chat_allowed(ip):
+                self.close_connection = True
                 return self.send_json(429, {"error": "You're sending messages very fast. Please wait a few minutes."})
-            msgs = req.get("messages") if isinstance(req, dict) else None
-            if not isinstance(msgs, list):
-                return self.send_json(400, {"error": "Bad request."})
-            last = next((str(m.get("text", "")) for m in reversed(msgs) if isinstance(m, dict)), "")
-            track(ip, "chat", last[:120])
-            return self.send_json(*chat_reply(msgs))
+            if not chat_gate.acquire(timeout=60):
+                self.close_connection = True
+                return self.send_json(503, {"error": "The AI is busy right now. Please try again in a moment."})
+            try:
+                try:
+                    req = json.loads(self.rfile.read(n).decode("utf-8"))
+                except ValueError:
+                    return self.send_json(400, {"error": "Bad request."})
+                msgs = req.get("messages") if isinstance(req, dict) else None
+                if not isinstance(msgs, list):
+                    return self.send_json(400, {"error": "Bad request."})
+                lastm = next((m for m in reversed(msgs) if isinstance(m, dict)), {})
+                names = [str(f.get("name", ""))[:40] for f in (lastm.get("files") or []) if isinstance(f, dict)]
+                track(ip, "chat", (str(lastm.get("text", ""))[:120] + (" [files: %s]" % ", ".join(names) if names else "")))
+                code, reply = chat_reply(msgs, search=bool(req.get("search")))
+                del req, msgs
+                return self.send_json(code, reply)
+            finally:
+                chat_gate.release()
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:
@@ -1163,6 +1257,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_body(INDEX_GZ, "text/html; charset=utf-8",
                                           extra={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
                 return self.send_body(INDEX, "text/html; charset=utf-8")
+            if path == "/robots.txt":
+                return self.send_body(ROBOTS, "text/plain; charset=utf-8")
+            if path == "/sitemap.xml":
+                return self.send_body(SITEMAP, "application/xml; charset=utf-8")
             if path == "/api/info":
                 if qs.get("id"):
                     return self.send_json(*info_result(qs["id"]))

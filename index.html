@@ -3,12 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>errordownloads — Video Downloader</title>
-<meta name="description" content="Download videos from YouTube, TikTok, Instagram, X and 1000+ sites in the quality, frame rate and format you choose. Free.">
+<title>Error Downloads (errordownloads) — Free Video Downloader for YouTube, Instagram, TikTok</title>
+<meta name="description" content="Error Downloads (errordownloads) is a free video downloader. Download YouTube, Instagram, TikTok, X and 1000+ sites in HD, 4K, MP4 or MP3 on phone or computer. No sign-up. Free AI chat too.">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://errordownloads.onrender.com/">
 <meta name="theme-color" content="#0b0a1f">
-<meta property="og:title" content="errordownloads — Video Downloader">
+<meta property="og:title" content="Error Downloads — Free Video Downloader">
 <meta property="og:description" content="Paste a link, pick the quality, download. Free, works on phones and computers.">
 <meta property="og:type" content="website">
+<meta property="og:url" content="https://errordownloads.onrender.com/">
+<meta property="og:site_name" content="Error Downloads">
+<meta name="twitter:card" content="summary">
+<meta name="application-name" content="Error Downloads">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Error Downloads","alternateName":["errordownloads","Error Download","errordownload"],"url":"https://errordownloads.onrender.com/","description":"Free online video downloader for YouTube, Instagram, TikTok, X and 1000+ sites, with a free AI chat.","applicationCategory":"MultimediaApplication","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c9bff'/%3E%3Cstop offset='1' stop-color='%23e264c9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M32 14v26m-11-11 11 11 11-11M18 48h28' stroke='white' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   /* ---------- Glass UI ---------- */
@@ -298,6 +305,41 @@
            line-height: 1.4; padding: 9px 12px; max-height: 150px; }
   #ch-in::placeholder { color: rgba(255,255,255,.4); }
   #ch-send { width: 42px; height: 42px; padding: 0; font-size: 17px; flex: none; }
+  #ch-send.stop { font-size: 14px; }
+  .ch-ico { width: 42px; height: 42px; padding: 0; font-size: 18px; flex: none; background: transparent !important; border: 0 !important;
+            box-shadow: none !important; opacity: .85; }
+  .ch-ico:hover { opacity: 1; }
+  .ch-ico.rec { opacity: 1; animation: chrec 1.2s infinite; }
+  @keyframes chrec { 50% { filter: drop-shadow(0 0 8px rgba(255,80,80,.9)); } }
+  .ch-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .ch-file { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 5px 6px 5px 6px; border-radius: 14px; font-size: 12.5px;
+             background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.22); }
+  .ch-file img { width: 34px; height: 34px; object-fit: cover; border-radius: 9px; flex: none; }
+  .ch-file .ic { width: 34px; height: 34px; display: grid; place-items: center; font-size: 18px; border-radius: 9px; background: rgba(0,0,0,.25); flex: none; }
+  .ch-file .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ch-file .nm small { display: block; opacity: .6; font-size: 11px; }
+  .ch-file button { width: 22px; height: 22px; padding: 0; font-size: 12px; flex: none; border-radius: 50%; }
+  .ch-file.bad { color: var(--err); }
+  .ch-msg .ch-files { margin: 0 0 6px; justify-content: flex-end; }
+  .ch-msg .ch-file { background: rgba(0,0,0,.2); }
+  .ch-msg .ch-file img { width: 120px; height: auto; max-height: 160px; object-fit: contain; }
+  .ch-msg a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .ch-src { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; font-size: 12px; }
+  .ch-src a { padding: 3px 9px; border-radius: 999px; background: rgba(255,255,255,.1); text-decoration: none; opacity: .85; }
+  .ch-src a:hover { opacity: 1; background: rgba(255,255,255,.18); }
+  .ch-acts { display: flex; gap: 4px; margin-top: 4px; align-self: flex-start; }
+  .ch-acts.me { align-self: flex-end; }
+  .ch-acts button { padding: 4px 9px; font-size: 12px; font-weight: 500; background: transparent; box-shadow: none; border: 0; opacity: .6; }
+  .ch-acts button:hover { opacity: 1; background: rgba(255,255,255,.1); transform: none; }
+  .ch-opts { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+  .ch-toggle { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; color: var(--text); font-size: 13px; }
+  .ch-toggle input { appearance: none; -webkit-appearance: none; width: 36px; height: 21px; border-radius: 999px; position: relative; margin: 0; cursor: pointer;
+                     background: rgba(255,255,255,.18); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.3); transition: background .25s; }
+  .ch-toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px; border-radius: 50%; background: #fff;
+                            box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: transform .25s var(--spring, ease); }
+  .ch-toggle input:checked { background: linear-gradient(120deg, var(--accent), var(--accent2)); }
+  .ch-toggle input:checked::after { transform: translateX(15px); }
+  #chat.drop { box-shadow: inset 0 0 0 2px var(--accent); }
 </style>
 </head>
 <body>
@@ -869,7 +911,7 @@
 
   <section id="chat" class="glass">
     <div class="sp-head">
-      <div class="sp-title">✨ Ask AI<small>Ask anything: questions, homework, ideas, writing, code</small></div>
+      <div class="sp-title">✨ Ask AI<small>Ask anything, or attach photos, PDFs, files, audio or video</small></div>
       <button type="button" class="ghost" id="ch-clear" title="Start a new chat">New chat</button>
     </div>
     <div id="ch-log" aria-live="polite">
@@ -880,10 +922,18 @@
       <button type="button" class="chip">Explain black holes simply</button>
       <button type="button" class="chip">Write a birthday wish for my friend</button>
     </div>
+    <div class="ch-files hidden" id="ch-files"></div>
     <form id="ch-form" autocomplete="off">
-      <textarea id="ch-in" rows="1" maxlength="4000" placeholder="Message the AI…" aria-label="Message the AI"></textarea>
-      <button type="submit" id="ch-send" aria-label="Send">➤</button>
+      <button type="button" class="ch-ico" id="ch-attach" title="Attach photos or files" aria-label="Attach photos or files">📎</button>
+      <input type="file" id="ch-file" multiple hidden accept="image/*,application/pdf,audio/*,video/*,text/*,.txt,.md,.csv,.tsv,.json,.xml,.html,.htm,.css,.js,.ts,.jsx,.tsx,.py,.java,.c,.h,.cpp,.cs,.go,.rs,.php,.rb,.kt,.swift,.sql,.sh,.yml,.yaml,.ini,.log,.srt,.vtt">
+      <textarea id="ch-in" rows="1" maxlength="8000" placeholder="Message the AI…" aria-label="Message the AI"></textarea>
+      <button type="button" class="ch-ico hidden" id="ch-mic" title="Speak your message" aria-label="Speak your message">🎤</button>
+      <button type="submit" id="ch-send" aria-label="Send" title="Send">➤</button>
     </form>
+    <div class="ch-opts">
+      <label class="ch-toggle" title="Look up fresh information on the internet"><input type="checkbox" id="ch-web"> 🌐 Search the web</label>
+      <span>Tip: paste or drop files here too</span>
+    </div>
   </section>
 
   <footer>Downloads in the highest quality available.<br>Only download videos you own or have permission to save.</footer>
@@ -1420,19 +1470,28 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
 // ======================= AI chat (answers come from Google Gemini through our server) =======================
 (() => {
   const box = $('ch-log'), form = $('ch-form'), inp = $('ch-in'), send = $('ch-send'), tips = $('ch-tips');
-  const KEY = 'ed-chat', HELLO = "Hi! I'm the errordownloads AI. Ask me anything 👋";
+  const tray = $('ch-files'), picker = $('ch-file'), mic = $('ch-mic'), web = $('ch-web'), chat = $('chat');
+  const KEY = 'ed-chat', HELLO = "Hi! I'm the errordownloads AI. Ask me anything, or attach a photo, PDF or file 👋";
+  const MAX_TOTAL = 15 * 1024 * 1024;            // all attached files together (Google's limit is about 20 MB)
+  const OK_IMG = /^image\/(png|jpeg|webp|heic|heif)$/;
+  const TEXT_EXT = /\.(txt|md|csv|tsv|json|xml|html?|css|js|ts|jsx|tsx|py|java|c|h|cpp|cs|go|rs|php|rb|kt|swift|sql|sh|ya?ml|ini|log|srt|vtt)$/i;
   const touch = matchMedia('(pointer: coarse)').matches;
-  let history = [];
+  let history = [], pending = [], waiting = false, ctrl = null, speaking = null;
   try { history = JSON.parse(sessionStorage.getItem(KEY) || '[]').slice(-30); } catch (e) { history = []; }
+  try { web.checked = localStorage.getItem('ed-chat-web') === '1'; } catch (e) {}
+  web.addEventListener('change', () => { try { localStorage.setItem('ed-chat-web', web.checked ? '1' : '0'); } catch (e) {} });
+
   const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  // Small, safe Markdown: everything is escaped first, then bold / italic / code / lists / headings are added.
+  // Small, safe Markdown: everything is escaped first, then bold / italic / code / links / lists / headings are added.
   function md(t) {
     const blocks = [];
     t = t.replace(/```[\w+-]*\n?([\s\S]*?)```/g, (_, code) => { blocks.push(code.replace(/\n$/, '')); return '\n\x01' + (blocks.length - 1) + '\x01\n'; });
     t = esc(t)
       .replace(/`([^`\n]+)`/g, '<code>$1</code>')
       .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/gm, '$1<em>$2</em>');
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/gm, '$1<em>$2</em>')
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+      .replace(/(^|\s)(https?:\/\/[^\s<]+[^\s<.,;:!?)\]])/gm, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
     let html = '', list = null, para = [];
     const flush = () => { if (para.length) { html += '<p>' + para.join('<br>') + '</p>'; para = []; } };
     const endList = () => { if (list) { html += '</' + list + '>'; list = null; } };
@@ -1448,50 +1507,247 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     flush(); endList();
     return html.replace(/\x01(\d+)\x01/g, (_, i) => '<pre><code>' + esc(blocks[+i]) + '</code></pre>');
   }
-  function add(role, text, extra) {
+
+  // ---------- attached files ----------
+  const kb = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  const icon = f => f.mime.startsWith('image/') ? '🖼️' : f.mime === 'application/pdf' ? '📕' : f.mime.startsWith('audio/') ? '🎵'
+    : f.mime.startsWith('video/') ? '🎬' : '📄';
+  const readAs = (blob, how) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r[how](blob); });
+  function mimeOf(file) {
+    let t = (file.type || '').toLowerCase();
+    if (!t) {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      t = { pdf: 'application/pdf', mp3: 'audio/mp3', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac', aac: 'audio/aac',
+            mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
+            webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', gif: 'image/gif' }[ext] || '';
+    }
+    return { 'image/jpg': 'image/jpeg', 'audio/x-m4a': 'audio/mp4', 'audio/m4a': 'audio/mp4', 'audio/mpeg3': 'audio/mp3',
+             'audio/x-mp3': 'audio/mp3', 'audio/x-wav': 'audio/wav', 'audio/wave': 'audio/wav' }[t] || t;
+  }
+  // Big phone photos are made smaller (longest side 2048 px) so they upload fast; the AI still sees every detail.
+  async function shrinkImage(file, force) {
+    if (!force && file.size < 1.5e6) return null;
+    try {
+      const bmp = await createImageBitmap(file);
+      const s = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+      if (bmp.close) bmp.close();
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .86));
+      return blob && (force || blob.size < file.size) ? blob : null;
+    } catch (e) { return null; }
+  }
+  async function addFiles(list) {
+    for (const file of [...list]) {
+      if (pending.length >= 10) break;
+      const item = { name: file.name || 'file', size: file.size, mime: mimeOf(file) };
+      try {
+        if (/\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf|pages|key|numbers|zip|rar|7z|apk|exe)$/i.test(item.name))
+          throw new Error("can't read this type yet. Save it as PDF and attach that");
+        if (item.mime.startsWith('text/') || TEXT_EXT.test(item.name) || /json|xml|javascript/.test(item.mime)) {
+          if (file.size > 2e6) throw new Error('too big (text files up to 2 MB)');
+          item.text = String(await readAs(file, 'readAsText')).slice(0, 150000);
+          item.mime = 'text/plain';
+        } else if (/^(image|audio|video)\//.test(item.mime) || item.mime === 'application/pdf') {
+          let blob = file;
+          if (item.mime.startsWith('image/')) {
+            const small = await shrinkImage(file, !OK_IMG.test(item.mime));
+            if (small) { blob = small; item.mime = 'image/jpeg'; }
+            else if (!OK_IMG.test(item.mime)) throw new Error("this picture type can't be read");
+          }
+          const used = pending.reduce((n, f) => n + (f.bytes || 0), 0);
+          if (blob.size > MAX_TOTAL) throw new Error('too big (files can be up to 15 MB)');
+          if (used + blob.size > MAX_TOTAL) throw new Error('no room left: all files together can be up to 15 MB');
+          const url = String(await readAs(blob, 'readAsDataURL'));
+          item.data = url.slice(url.indexOf(',') + 1); item.bytes = item.size = blob.size;
+          if (item.mime.startsWith('image/')) item.thumb = URL.createObjectURL(blob);
+        } else throw new Error("can't read this type of file");
+      } catch (e) { item.bad = (e && e.message) || "couldn't be read"; }
+      pending.push(item);
+    }
+    drawTray();
+  }
+  function fileChip(f, onRemove) {
     const d = document.createElement('div');
-    d.className = 'ch-msg ' + role + (extra ? ' ' + extra : '');
-    if (role === 'ai' && !extra) d.innerHTML = md(text); else d.textContent = text;
-    box.append(d);
-    box.scrollTop = box.scrollHeight;
+    d.className = 'ch-file' + (f.bad ? ' bad' : '');
+    if (f.thumb) { const im = new Image(); im.src = f.thumb; im.alt = ''; d.append(im); }
+    else { const i = document.createElement('span'); i.className = 'ic'; i.textContent = f.bad ? '⚠️' : icon(f); d.append(i); }
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = f.name; nm.title = f.name;
+    const sm = document.createElement('small'); sm.textContent = f.bad || (f.size ? kb(f.size) : ''); nm.append(sm); d.append(nm);
+    if (onRemove) {
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'ghost'; x.textContent = '✕';
+      x.setAttribute('aria-label', 'Remove ' + f.name); x.addEventListener('click', onRemove); d.append(x);
+    }
     return d;
   }
-  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(history.slice(-30))); } catch (e) {} };
-  const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 150) + 'px'; };
-  for (const m of history) add(m.role, m.text);
-  if (history.length) show(tips, false);
-  let waiting = false;
-  async function ask(text) {
-    text = (text || '').trim();
-    if (!text || waiting) return;
-    waiting = true; send.disabled = true; show(tips, false);
-    history.push({ role: 'me', text }); add('me', text); save();
-    inp.value = ''; grow();
-    const typing = add('ai', '', 'ch-typing');
-    typing.innerHTML = '<span></span><span></span><span></span>';
+  function drawTray() {
+    tray.textContent = '';
+    pending.forEach((f, i) => tray.append(fileChip(f, () => {
+      if (f.thumb) URL.revokeObjectURL(f.thumb);
+      pending.splice(i, 1); drawTray();
+    })));
+    show(tray, pending.length > 0);
+  }
+
+  // ---------- showing the conversation ----------
+  async function copy(t) {
+    try { await navigator.clipboard.writeText(t); }
+    catch (e) {
+      const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.append(ta); ta.select(); try { document.execCommand('copy'); } catch (e2) {} ta.remove();
+    }
+  }
+  function speak(text, b) {
+    speechSynthesis.cancel();
+    const was = speaking; speaking = null;
+    if (was) was.textContent = '🔊 Listen';
+    if (was === b) return;
+    const plain = text.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_#`>|]/g, '');
+    const u = new SpeechSynthesisUtterance(plain.slice(0, 8000));
+    u.lang = /[ऀ-ॿ]/.test(plain) ? 'hi-IN' : /[ঀ-৿]/.test(plain) ? 'bn-IN' : (navigator.language || 'en-US');
+    u.onend = u.onerror = () => { if (speaking === b) { speaking = null; b.textContent = '🔊 Listen'; } };
+    speaking = b; b.textContent = '⏹ Stop'; speechSynthesis.speak(u);
+  }
+  function bubble(m) {
+    const d = document.createElement('div');
+    d.className = 'ch-msg ' + m.role;
+    if (m.role === 'me') {
+      if (m.files && m.files.length) { const fl = document.createElement('div'); fl.className = 'ch-files'; m.files.forEach(f => fl.append(fileChip(f))); d.append(fl); }
+      if (m.text) d.append(document.createTextNode(m.text));
+    } else {
+      d.innerHTML = md(m.text);
+      if (m.sources && m.sources.length) {
+        const s = document.createElement('div'); s.className = 'ch-src';
+        for (const x of m.sources) { const a = document.createElement('a'); a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = '🔗 ' + x.title; s.append(a); }
+        d.append(s);
+      }
+    }
+    return d;
+  }
+  function actions(m, i) {
+    const row = document.createElement('div');
+    row.className = 'ch-acts' + (m.role === 'me' ? ' me' : '');
+    const btn = (label, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.addEventListener('click', fn); row.append(b); return b; };
+    if (m.role === 'ai') {
+      btn('⧉ Copy', 'Copy the answer', async e => { const b = e.currentTarget; await copy(m.text); b.textContent = '✓ Copied'; setTimeout(() => { b.textContent = '⧉ Copy'; }, 1500); });
+      if ('speechSynthesis' in window) btn('🔊 Listen', 'Read the answer aloud', e => speak(m.text, e.currentTarget));
+      if (i === history.length - 1) btn('↻ Retry', 'Get a different answer', () => { if (waiting) return; history.pop(); ask(null, true); });
+    } else if (i === history.length - 1 || (i === history.length - 2 && history[i + 1].role === 'ai')) {
+      btn('✎ Edit', 'Change this message and ask again', () => {
+        if (waiting) return;
+        const mine = history.splice(i)[0];
+        inp.value = mine.text || ''; pending = (mine.files || []).filter(f => f.data || f.text != null);
+        save(); drawTray(); render(); grow(); inp.focus();
+      });
+    }
+    return row.childElementCount ? row : null;
+  }
+  function render() {
+    if ('speechSynthesis' in window && speaking) { speechSynthesis.cancel(); speaking = null; }
+    box.textContent = '';
+    const hi = document.createElement('div'); hi.className = 'ch-msg ai'; hi.textContent = HELLO; box.append(hi);
+    history.forEach((m, i) => { box.append(bubble(m)); const a = actions(m, i); if (a) box.append(a); });
+    show(tips, !history.length);
+    box.scrollTop = box.scrollHeight;
+  }
+  // Only the words are kept if the page is reloaded; attached files stay in this tab's memory.
+  const save = () => {
     try {
-      const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                           body: JSON.stringify({ messages: history.slice(-14) }) });
+      sessionStorage.setItem(KEY, JSON.stringify(history.slice(-30).map(m => m.files
+        ? Object.assign({}, m, { files: m.files.map(f => ({ name: f.name, mime: f.mime, size: f.size })) }) : m)));
+    } catch (e) {}
+  };
+  const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 150) + 'px'; };
+  function setSend(on) {
+    send.classList.toggle('stop', on); send.textContent = on ? '■' : '➤';
+    send.title = on ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
+  }
+  // The last 14 messages go to the AI. Files are sent again for follow-up questions (newest first, up to the limit).
+  function payload() {
+    let room = Math.floor(MAX_TOTAL * 1.37);
+    const out = history.slice(-14).map(m => ({ role: m.role, text: m.text || '' }));
+    const src = history.slice(-14);
+    for (let i = src.length - 1; i >= 0; i--) {
+      if (!src[i].files) continue;
+      out[i].files = [];
+      for (const f of src[i].files) {
+        if (f.text != null) out[i].files.push({ name: f.name, text: f.text });
+        else if (f.data && f.data.length <= room) { room -= f.data.length; out[i].files.push({ name: f.name, mime: f.mime, data: f.data }); }
+      }
+    }
+    return out;
+  }
+  async function ask(text, again) {
+    if (waiting) return;
+    if (!again) {
+      text = (text || '').trim();
+      const files = pending.filter(f => !f.bad);
+      if (!text && !files.length) return;
+      history.push(files.length ? { role: 'me', text, files } : { role: 'me', text });
+      pending.filter(f => f.bad).forEach(f => f.thumb && URL.revokeObjectURL(f.thumb));
+      pending = []; drawTray(); inp.value = ''; grow();
+    }
+    save(); render();
+    waiting = true; setSend(true);
+    const typing = document.createElement('div');
+    typing.className = 'ch-msg ai ch-typing'; typing.innerHTML = '<span></span><span></span><span></span>';
+    box.append(typing); box.scrollTop = box.scrollHeight;
+    ctrl = new AbortController();
+    try {
+      const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
+                                           body: JSON.stringify({ messages: payload(), search: web.checked }) });
       let data;
-      try { data = await r.json(); } catch (e) { throw new Error('The AI is busy right now. Please try again in a moment.'); }
+      try { data = await r.json(); }
+      catch (e) { throw new Error(r.status === 413 ? 'Those files are too big. Please attach smaller ones.' : 'The AI is busy right now. Please try again in a moment.'); }
       if (!r.ok || data.error) throw new Error(data.error || 'Something went wrong. Please try again.');
-      typing.remove();
-      history.push({ role: 'ai', text: data.reply }); add('ai', data.reply); save();
+      history.push({ role: 'ai', text: data.reply, sources: data.sources || [] });
+      save(); render();
     } catch (e) {
       typing.remove();
-      history.pop(); save();
-      add('ai', e.message || 'Something went wrong. Please try again.', 'err');
+      const d = document.createElement('div'); d.className = 'ch-msg ai err';
+      d.textContent = e.name === 'AbortError' ? 'Stopped.' : (e.message || 'Something went wrong. Please try again.');
+      const row = document.createElement('div'); row.className = 'ch-acts';
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = '↻ Try again';
+      b.addEventListener('click', () => ask(null, true)); row.append(b);
+      box.append(d, row); box.scrollTop = box.scrollHeight;
     } finally {
-      waiting = false; send.disabled = false;
+      waiting = false; ctrl = null; setSend(false);
       if (!touch) inp.focus({ preventScroll: true });
     }
   }
+
+  // ---------- voice typing (phones and Chrome / Edge / Safari) ----------
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) {
+    show(mic, true);
+    let rec = null;
+    const micOff = () => { rec = null; mic.classList.remove('rec'); mic.textContent = '🎤'; };
+    mic.addEventListener('click', () => {
+      if (rec) { rec.stop(); return; }
+      rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = false;
+      const before = inp.value ? inp.value.replace(/\s*$/, ' ') : '';
+      rec.onresult = e => { let t = ''; for (const r of e.results) t += r[0].transcript; inp.value = before + t; grow(); };
+      rec.onend = micOff; rec.onerror = micOff;
+      mic.classList.add('rec'); mic.textContent = '⏺';
+      try { rec.start(); } catch (e) { micOff(); }
+    });
+  }
+
+  render();
+  $('ch-attach').addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => { addFiles(picker.files); picker.value = ''; });
+  inp.addEventListener('paste', e => { const fs = [...((e.clipboardData && e.clipboardData.files) || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } });
+  chat.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); chat.classList.add('drop'); } });
+  chat.addEventListener('dragleave', e => { if (!chat.contains(e.relatedTarget)) chat.classList.remove('drop'); });
+  chat.addEventListener('drop', e => { chat.classList.remove('drop'); if (e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
   inp.addEventListener('input', grow);
-  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(inp.value); } });
-  form.addEventListener('submit', e => { e.preventDefault(); ask(inp.value); });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); ask(inp.value); } });
+  form.addEventListener('submit', e => { e.preventDefault(); if (waiting) { if (ctrl) ctrl.abort(); return; } ask(inp.value); });
   tips.addEventListener('click', e => { const b = e.target.closest('button'); if (b) ask(b.textContent); });
   $('ch-clear').addEventListener('click', () => {
-    history = []; save(); box.innerHTML = ''; add('ai', HELLO); show(tips, true); inp.value = ''; grow();
+    if (ctrl) ctrl.abort();
+    history = []; pending = []; drawTray(); save(); render(); inp.value = ''; grow();
   });
 })();
 </script>
