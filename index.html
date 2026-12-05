@@ -265,6 +265,39 @@
   .bar, .sp-bar { border: 0; background: rgba(255,255,255,.1); box-shadow: inset 0 1px 2px rgba(0,0,0,.25); }
   .msg { border-radius: 20px; }
   #credit { border: 0; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2), inset 1px 1px 1px -.5px rgba(255,255,255,.45); }
+  /* ---------- AI chat ---------- */
+  #chat { margin-top: 20px; padding: 18px 20px; animation: rise .9s cubic-bezier(.2,.8,.2,1) .3s both; }
+  #ch-clear { padding: 8px 14px; font-size: 13px; }
+  #ch-log { margin-top: 14px; max-height: 440px; min-height: 90px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+            padding: 4px 2px; scroll-behavior: smooth; overscroll-behavior: contain; }
+  .ch-msg { max-width: 88%; padding: 11px 15px; border-radius: 22px; font-size: 15px; line-height: 1.5; word-wrap: break-word;
+            overflow-wrap: anywhere; animation: rise .4s cubic-bezier(.2,.8,.2,1) both; }
+  .ch-msg.ai { align-self: flex-start; border-bottom-left-radius: 8px; background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.04));
+               box-shadow: inset 0 0 0 .5px rgba(255,255,255,.18), inset 1px 1px 1px -.5px rgba(255,255,255,.4); }
+  .ch-msg.me { align-self: flex-end; border-bottom-right-radius: 8px; white-space: pre-wrap;
+               background: linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,0) 60%),
+                           linear-gradient(120deg, color-mix(in srgb, var(--accent) 70%, transparent), color-mix(in srgb, var(--accent2) 70%, transparent));
+               box-shadow: inset 0 0 0 .5px rgba(255,255,255,.3), inset 1.5px 1.5px 1px -1px rgba(255,255,255,.7); }
+  .ch-msg.err { color: var(--err); }
+  .ch-msg p { margin: 0 0 8px; } .ch-msg p:last-child { margin-bottom: 0; }
+  .ch-msg ul, .ch-msg ol { margin: 4px 0 8px; padding-left: 20px; }
+  .ch-msg code { background: rgba(0,0,0,.35); padding: 1px 6px; border-radius: 6px; font-size: 13.5px; font-family: ui-monospace, Consolas, monospace; }
+  .ch-msg pre { background: rgba(0,0,0,.45); padding: 10px 12px; border-radius: 12px; overflow-x: auto; margin: 6px 0; }
+  .ch-msg pre code { background: none; padding: 0; white-space: pre; }
+  .ch-msg h4 { margin: 6px 0 4px; font-size: 15px; }
+  .ch-typing span { display: inline-block; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; background: rgba(255,255,255,.75);
+                    animation: chdot 1.2s infinite ease-in-out; }
+  .ch-typing span:nth-child(2) { animation-delay: .15s; } .ch-typing span:nth-child(3) { animation-delay: .3s; }
+  @keyframes chdot { 0%, 80%, 100% { transform: translateY(0); opacity: .4; } 40% { transform: translateY(-5px); opacity: 1; } }
+  .ch-tips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .ch-tips .chip { font-size: 13px; padding: 7px 12px; }
+  #ch-form { margin-top: 12px; display: flex; gap: 8px; align-items: flex-end; padding: 6px; border-radius: 26px;
+             background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.03));
+             box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2), inset 1px 1px 1px -.5px rgba(255,255,255,.45); }
+  #ch-in { flex: 1; min-width: 0; resize: none; background: transparent; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 16px;
+           line-height: 1.4; padding: 9px 12px; max-height: 150px; }
+  #ch-in::placeholder { color: rgba(255,255,255,.4); }
+  #ch-send { width: 42px; height: 42px; padding: 0; font-size: 17px; flex: none; }
 </style>
 </head>
 <body>
@@ -834,6 +867,25 @@
     <div id="sp-verdict"></div>
   </section>
 
+  <section id="chat" class="glass">
+    <div class="sp-head">
+      <div class="sp-title">✨ Ask AI<small>Ask anything: questions, homework, ideas, writing, code</small></div>
+      <button type="button" class="ghost" id="ch-clear" title="Start a new chat">New chat</button>
+    </div>
+    <div id="ch-log" aria-live="polite">
+      <div class="ch-msg ai">Hi! I'm the errordownloads AI. Ask me anything 👋</div>
+    </div>
+    <div class="ch-tips" id="ch-tips">
+      <button type="button" class="chip">How do I download a YouTube video?</button>
+      <button type="button" class="chip">Explain black holes simply</button>
+      <button type="button" class="chip">Write a birthday wish for my friend</button>
+    </div>
+    <form id="ch-form" autocomplete="off">
+      <textarea id="ch-in" rows="1" maxlength="4000" placeholder="Message the AI…" aria-label="Message the AI"></textarea>
+      <button type="submit" id="ch-send" aria-label="Send">➤</button>
+    </form>
+  </section>
+
   <footer>Downloads in the highest quality available.<br>Only download videos you own or have permission to save.</footer>
 </main>
 
@@ -1363,6 +1415,84 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   const conn = navigator.connection || {};
   if (!conn.saveData && conn.type !== 'cellular') setTimeout(run, 1800);
   else verdict.textContent = 'Tap "Start test" to check your speed (uses up to about 75 MB of data).';
+})();
+
+// ======================= AI chat (answers come from Google Gemini through our server) =======================
+(() => {
+  const box = $('ch-log'), form = $('ch-form'), inp = $('ch-in'), send = $('ch-send'), tips = $('ch-tips');
+  const KEY = 'ed-chat', HELLO = "Hi! I'm the errordownloads AI. Ask me anything 👋";
+  const touch = matchMedia('(pointer: coarse)').matches;
+  let history = [];
+  try { history = JSON.parse(sessionStorage.getItem(KEY) || '[]').slice(-30); } catch (e) { history = []; }
+  const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Small, safe Markdown: everything is escaped first, then bold / italic / code / lists / headings are added.
+  function md(t) {
+    const blocks = [];
+    t = t.replace(/```[\w+-]*\n?([\s\S]*?)```/g, (_, code) => { blocks.push(code.replace(/\n$/, '')); return '\n\x01' + (blocks.length - 1) + '\x01\n'; });
+    t = esc(t)
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/gm, '$1<em>$2</em>');
+    let html = '', list = null, para = [];
+    const flush = () => { if (para.length) { html += '<p>' + para.join('<br>') + '</p>'; para = []; } };
+    const endList = () => { if (list) { html += '</' + list + '>'; list = null; } };
+    for (const line of t.split('\n')) {
+      let m;
+      if (/^\x01\d+\x01$/.test(line.trim())) { flush(); endList(); html += line.trim(); }
+      else if ((m = line.match(/^\s*[-*•]\s+(.*)/))) { flush(); if (list !== 'ul') { endList(); html += '<ul>'; list = 'ul'; } html += '<li>' + m[1] + '</li>'; }
+      else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) { flush(); if (list !== 'ol') { endList(); html += '<ol>'; list = 'ol'; } html += '<li>' + m[1] + '</li>'; }
+      else if ((m = line.match(/^#{1,6}\s+(.*)/))) { flush(); endList(); html += '<h4>' + m[1] + '</h4>'; }
+      else if (!line.trim()) { flush(); endList(); }
+      else { endList(); para.push(line); }
+    }
+    flush(); endList();
+    return html.replace(/\x01(\d+)\x01/g, (_, i) => '<pre><code>' + esc(blocks[+i]) + '</code></pre>');
+  }
+  function add(role, text, extra) {
+    const d = document.createElement('div');
+    d.className = 'ch-msg ' + role + (extra ? ' ' + extra : '');
+    if (role === 'ai' && !extra) d.innerHTML = md(text); else d.textContent = text;
+    box.append(d);
+    box.scrollTop = box.scrollHeight;
+    return d;
+  }
+  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(history.slice(-30))); } catch (e) {} };
+  const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 150) + 'px'; };
+  for (const m of history) add(m.role, m.text);
+  if (history.length) show(tips, false);
+  let waiting = false;
+  async function ask(text) {
+    text = (text || '').trim();
+    if (!text || waiting) return;
+    waiting = true; send.disabled = true; show(tips, false);
+    history.push({ role: 'me', text }); add('me', text); save();
+    inp.value = ''; grow();
+    const typing = add('ai', '', 'ch-typing');
+    typing.innerHTML = '<span></span><span></span><span></span>';
+    try {
+      const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                           body: JSON.stringify({ messages: history.slice(-14) }) });
+      let data;
+      try { data = await r.json(); } catch (e) { throw new Error('The AI is busy right now. Please try again in a moment.'); }
+      if (!r.ok || data.error) throw new Error(data.error || 'Something went wrong. Please try again.');
+      typing.remove();
+      history.push({ role: 'ai', text: data.reply }); add('ai', data.reply); save();
+    } catch (e) {
+      typing.remove();
+      history.pop(); save();
+      add('ai', e.message || 'Something went wrong. Please try again.', 'err');
+    } finally {
+      waiting = false; send.disabled = false;
+      if (!touch) inp.focus({ preventScroll: true });
+    }
+  }
+  inp.addEventListener('input', grow);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(inp.value); } });
+  form.addEventListener('submit', e => { e.preventDefault(); ask(inp.value); });
+  tips.addEventListener('click', e => { const b = e.target.closest('button'); if (b) ask(b.textContent); });
+  $('ch-clear').addEventListener('click', () => {
+    history = []; save(); box.innerHTML = ''; add('ai', HELLO); show(tips, true); inp.value = ''; grow();
+  });
 })();
 </script>
 </body>

@@ -851,6 +851,75 @@ def get_status(jid):
         return 200, {"state": state, "percent": percent, "speed": speed, "eta": eta, "stage": max(stage, 1)}
 
 
+# ---------- AI chat (Google Gemini, free plan) ----------
+# The key is added by the site owner in Render -> Environment as GEMINI_API_KEY. It stays on the server
+# and is never sent to visitors' browsers.
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash"] if m]
+CHAT_SYSTEM = ("You are the friendly AI assistant on errordownloads, a free website for downloading videos from YouTube, "
+               "TikTok, Instagram, X and 1000+ other sites. Answer any question the visitor asks - general knowledge, "
+               "homework, coding, writing, advice - clearly, correctly and concisely, in the visitor's language. "
+               "Use short paragraphs and simple Markdown (bold, lists, code blocks) when it helps. If you are not sure, "
+               "say so instead of guessing. For help with this site: paste a link, press Fetch, pick quality and format, "
+               "press Download; videos over 30 minutes are sent straight to the device, so keep the page open.")
+chat_hits = {}   # ip -> recent message times (simple per-visitor limit so the free daily quota lasts)
+
+
+def chat_allowed(ip):
+    now = time.time()
+    with lock:
+        times = [t for t in chat_hits.get(ip, []) if now - t < 600]
+        if len(times) >= 20:
+            chat_hits[ip] = times
+            return False
+        times.append(now)
+        chat_hits[ip] = times
+        if len(chat_hits) > 5000:
+            chat_hits.clear()
+    return True
+
+
+def chat_reply(messages):
+    if not GEMINI_KEY:
+        return 503, {"error": "The AI chat is being set up. Please check back soon."}
+    contents = []
+    for m in messages[-14:]:
+        if not isinstance(m, dict):
+            continue
+        text = str(m.get("text") or "")[:4000].strip()
+        if text:
+            contents.append({"role": "model" if m.get("role") == "ai" else "user", "parts": [{"text": text}]})
+    if not contents or contents[-1]["role"] != "user":
+        return 400, {"error": "Please type a message."}
+    body = json.dumps({"systemInstruction": {"parts": [{"text": CHAT_SYSTEM}]}, "contents": contents,
+                       "generationConfig": {"temperature": 0.7, "maxOutputTokens": 2048}}).encode("utf-8")
+    import urllib.request
+    import urllib.error
+    last = "The AI is busy right now. Please try again in a minute."
+    for model in GEMINI_MODELS:
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % urllib.parse.quote(model),
+            data=body, headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+            if text:
+                return 200, {"reply": text}
+            last = "I couldn't answer that one. Please try asking in a different way."
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:300]
+            log("chat error", model, e.code, detail)
+            if e.code == 429:
+                return 429, {"error": "The free AI has reached its limit for now. Please try again later."}
+            if e.code in (400, 401, 403) and "API key" in detail:
+                return 503, {"error": "The AI chat is being set up. Please check back soon."}
+        except Exception as e:
+            log("chat error", model, e)
+    return 502, {"error": last}
+
+
 # ---------- housekeeping ----------
 def stay_awake():
     # Render's free plan sleeps after 15 minutes without visitors. Visiting our own public
@@ -1049,6 +1118,39 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        try:
+            if path != "/api/chat":
+                return self.send_json(404, {"error": "Not found"})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0 or n > 64000:
+                return self.send_json(400, {"error": "Message too long."})
+            try:
+                req = json.loads(self.rfile.read(n).decode("utf-8"))
+            except ValueError:
+                return self.send_json(400, {"error": "Bad request."})
+            ip = self.client_ip()
+            if not chat_allowed(ip):
+                return self.send_json(429, {"error": "You're sending messages very fast. Please wait a few minutes."})
+            msgs = req.get("messages") if isinstance(req, dict) else None
+            if not isinstance(msgs, list):
+                return self.send_json(400, {"error": "Bad request."})
+            last = next((str(m.get("text", "")) for m in reversed(msgs) if isinstance(m, dict)), "")
+            track(ip, "chat", last[:120])
+            return self.send_json(*chat_reply(msgs))
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:
+            log("chat handler error:", traceback.format_exc())
+            try:
+                self.send_json(500, {"error": "Something went wrong. Please try again."})
+            except Exception:
+                pass
+
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(u.query, keep_blank_values=True).items()}
@@ -1090,7 +1192,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sstatus":
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off"), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"on" if GEMINI_KEY else b"off"), "text/plain")
             return self.send_json(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError):
             pass
