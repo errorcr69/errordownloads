@@ -608,9 +608,9 @@ def start_info(url, ip=""):
                             "--print", "%(subtitles)j",
                             "--print", "%(automatic_captions)j",
                             "--print", "%()j", "--", url]
+    proc = Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 100)  # takes the lock itself
     with lock:
-        info_jobs[jid] = {"proc": Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 100),
-                          "out": out, "err": err, "finished": None, "url": url, "ip": ip}
+        info_jobs[jid] = {"proc": proc, "out": out, "err": err, "finished": None, "url": url, "ip": ip}
     return 200, {"id": jid}
 
 
