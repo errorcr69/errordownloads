@@ -371,6 +371,25 @@
   #scene .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 42%, rgba(2,3,10,.72) 100%); }
   #scene .scan { position: absolute; inset: 0; opacity: .28; background: repeating-linear-gradient(0deg, rgba(0,0,0,.35) 0 1px, transparent 1px 3px); }
 </style>
+<style id="lite">
+  /* Phones and tablets: the same glitch look, minus the effects that overload phone graphics chips
+     (Samsung Internet could freeze or stop scrolling). No whole-page filters, no live blur behind panels. */
+  @media (pointer: coarse), (max-width: 820px) {
+    html, body { overscroll-behavior-y: auto; touch-action: pan-x pan-y; }
+    main { animation-name: cg-mjit-lite !important; }
+    body.cg-shake main { filter: none !important; }
+    body.cg-shake #scene { filter: none !important; }
+    .glass, .msg, #credit, form, .ch-msg, .tag, .chip, button {
+      -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+    .glass { background: linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.02)), rgba(12,12,22,.86) !important; }
+    .glass::after { display: none; }
+    #scene .blob { filter: blur(40px); }
+    #scene .layer { will-change: auto; animation: none; }
+  }
+  @keyframes cg-mjit-lite {
+    0% { transform: none; } 11% { transform: translateX(-2px); } 13% { transform: none; }
+    46% { transform: translateX(2px); } 48% { transform: translateX(-2px); } 50% { transform: none; } }
+</style>
 <style id="cyber">
   /* =================== Cyberpunk "RGB Split / Digital Shift" theme ===================
      The main title glitches non-stop, the page twitches every couple of seconds and the whole screen tears now
@@ -603,15 +622,20 @@
 
   // ---------- one animation loop, every display frame, for buttery motion ----------
   const live = new Set();
+  // phones: draw at ~30 frames a second and at lower resolution so scrolling stays smooth
+  const lite = matchMedia('(pointer: coarse), (max-width: 820px)').matches;
+  let lastDraw = 0;
   (function loop(ts) {
     requestAnimationFrame(loop);
     if (document.hidden) return;
+    if (lite && ts - lastDraw < 32) return;
+    lastDraw = ts;
     const t = ts / 1000;
     for (const s of live) s.draw(t);
   })(performance.now());
 
   function canvasScene(build) {
-    const scale = Math.min(devicePixelRatio || 1, 1.25);
+    const scale = lite ? Math.min(devicePixelRatio || 1, .8) : Math.min(devicePixelRatio || 1, 1.25);
     const W = Math.round(innerWidth * scale), H = Math.round(innerHeight * scale);
     const c = document.createElement('canvas'); c.className = 'live'; c.width = W; c.height = H;
     const s = { canvas: c, ...build(c.getContext('2d'), W, H) };
@@ -954,8 +978,9 @@
     p.vx = R(-.4, .4); p.vy = R(-.4, .4); p.s = R(0, 1000); p.sp = R(0, sprites.length) | 0; p.tw = R(0, 6.28);
     return p;
   }
+  const lite = matchMedia('(pointer: coarse), (max-width: 820px)').matches;
   function size() {
-    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const dpr = Math.min(devicePixelRatio || 1, lite ? 1 : 1.5);
     W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
     cv.style.width = W + 'px'; cv.style.height = H + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (!sprites.length) refreshSprites(window.fxHue || 250);
@@ -974,7 +999,15 @@
     d.z = Math.random(); d.x = R(-W * .1, W * 1.15); d.y = anywhere ? R(-H, H) : R(-H * .4, -20);
     d.l = 10 + d.z * 26; d.v = 9 + d.z * 13; return d;
   }
-  addEventListener('resize', size);
+  // On phones the address bar hides/shows while scrolling, which fires "resize" constantly: only rebuild
+  // when the width changes or the height changes a lot, and not in the middle of a scroll.
+  let rzT, lastW = innerWidth, lastH = innerHeight;
+  addEventListener('resize', () => {
+    clearTimeout(rzT);
+    rzT = setTimeout(() => {
+      if (innerWidth !== lastW || Math.abs(innerHeight - lastH) > 160) { lastW = innerWidth; lastH = innerHeight; size(); }
+    }, 250);
+  });
   addEventListener('pointermove', e => {
     tx = (e.clientX / W - .5) * 2; ty = (e.clientY / H - .5) * 2;
     // glass panels: the soft highlight follows the pointer
@@ -984,6 +1017,7 @@
   addEventListener('deviceorientation', e => { if (e.gamma != null) { tx = Math.max(-1, Math.min(1, e.gamma / 30)); ty = Math.max(-1, Math.min(1, (e.beta - 40) / 30)); } });
   let last = performance.now();
   function frame(now) {
+    if (lite && !still && now - last < 32) { requestAnimationFrame(frame); return; }   // ~30 fps on phones
     const dt = Math.min(3, (now - last) / 16.7); last = now;
     const t = now / 1000;
     if (window.fxHue !== undefined && Math.abs(window.fxHue - spriteHue) > 1) refreshSprites(window.fxHue);
@@ -1237,7 +1271,11 @@ const $ = id => document.getElementById(id);
 let busy = false, currentUrl = '';
 
 function show(el, on = true) { el.classList.toggle('hidden', !on); }
-function showError(text) { $('error').textContent = text; show($('error'), !!text); }
+function showError(text) {
+  $('error').textContent = text; show($('error'), !!text);
+  // make sure the message is on screen (on phones it could appear below the visible area)
+  if (text) setTimeout(() => { try { $('error').scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {} }, 50);
+}
 function fmtSize(b) {
   if (!b) return '';
   const u = ['B','KB','MB','GB']; let i = 0;
