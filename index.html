@@ -1594,9 +1594,10 @@ async function streamDownload(d) {
       continue;
     }
     const pct = s.total ? Math.min(99.9, s.sent / s.total * 100) : 0;
-    const label = s.state === 'starting' ? 'Preparing your long video…'
+    const label = s.state === 'queued' ? 'Waiting for a free spot on the server…'
+      : s.state === 'starting' ? 'Preparing your long video…'
       : 'Downloading long video' + (s.total ? '… ' + pct.toFixed(1) + '%' : '…') + ' (keep this page open)';
-    setProgress(pct, label, fmtSize(s.sent) + (s.total ? ' of about ' + fmtSize(s.total) : ''), !s.total || s.state === 'starting');
+    setProgress(pct, label, fmtSize(s.sent) + (s.total ? ' of about ' + fmtSize(s.total) : ''), !s.total || s.state === 'starting' || s.state === 'queued');
   }
 }
 
@@ -1615,6 +1616,7 @@ async function poll(id) {
       show($('done'));
       return;
     }
+    if (s.state === 'queued') { setProgress(0, 'Waiting for a free spot on the server…', '', true); continue; }
     if (s.state === 'processing') { setProgress(100, 'Processing (merging / converting)…', '', true); continue; }
     if (s.state === 'converting') {
       setProgress(s.percent, `Converting… ${(s.percent || 0).toFixed(1)}%`, s.speed ? 'speed ' + s.speed : '', !s.percent);

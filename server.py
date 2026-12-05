@@ -51,11 +51,49 @@ ROBOTS = ("User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\nSitemap: 
 SITEMAP = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
            '<url><loc>%s/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url></urlset>\n' % SITE_URL).encode()
 import gzip  # noqa: E402
+import hmac  # noqa: E402
 INDEX_GZ = gzip.compress(INDEX, 9)   # the page is sent compressed: about 4x smaller, so it opens faster on phones
 
 jobs = {}        # download jobs
 info_jobs = {}   # link lookups
 lock = threading.Lock()
+
+# ---------- limits that keep the small free server (512 MB memory) from overloading ----------
+# Each yt-dlp run needs roughly 100-200 MB; six lookups at once crashed the server. Extra work now waits in line.
+LOOKUP_SLOTS = 2          # link lookups running at the same time
+DOWNLOAD_SLOTS = 2        # downloads (saved or streamed) running at the same time
+MAX_WAITING = 20          # how many may wait in line before new ones are turned away
+lookup_gate = threading.BoundedSemaphore(LOOKUP_SLOTS)
+download_gate = threading.BoundedSemaphore(DOWNLOAD_SLOTS)
+waiting = {"lookup": 0, "download": 0}
+PER_IP_ACTIVE = 3         # lookups or downloads one visitor may have going at once
+RATE_LIMITS = {           # kind -> (most requests, per this many seconds) for each visitor
+    "lookup": (40, 600), "download": (20, 600), "chat": (20, 600), "speedlog": (10, 600)}
+MIN_FREE_DISK = 800 * 1024 * 1024   # refuse new saved downloads below this much free disk space
+BUSY = "The server is very busy right now. Please try again in a few minutes."
+rate_hits = {}            # (ip, kind) -> recent request times
+
+
+def rate_ok(ip, kind):
+    """Simple per-visitor limit so one person (or bot) can't use up the free server."""
+    most, window = RATE_LIMITS[kind]
+    now = time.time()
+    with lock:
+        times = [t for t in rate_hits.get((ip, kind), []) if now - t < window]
+        ok = len(times) < most
+        if ok:
+            times.append(now)
+        rate_hits[(ip, kind)] = times
+        if len(rate_hits) > 20000:
+            rate_hits.clear()
+    return ok
+
+
+def disk_free():
+    try:
+        return shutil.disk_usage(WORK).free
+    except OSError:
+        return 1 << 40
 
 
 def log(*a):
@@ -246,8 +284,64 @@ class RetryRun:
         kill_tree(self.cur)
 
 
+class Queued:
+    """Waits in line for a free slot, then starts the real job (a RetryRun). Looks like a process to the
+    rest of the code: poll() is None until the job has finished, then returncode is set."""
+
+    def __init__(self, kind, gate, start, err_path, wait):
+        self.kind, self.gate, self.start, self.err_path, self.wait = kind, gate, start, err_path, wait
+        self.real, self.killed, self.returncode = None, False, None
+        with lock:
+            waiting[kind] += 1
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        got = self.gate.acquire(timeout=self.wait)
+        with lock:
+            waiting[self.kind] -= 1
+        if not got or self.killed:
+            if got:
+                self.gate.release()
+            else:
+                try:
+                    with open(self.err_path, "a", encoding="utf-8") as f:
+                        f.write("\nERROR: " + BUSY + "\n")
+                except OSError:
+                    pass
+            self.returncode = 1
+            return
+        try:
+            self.real = self.start()
+            while self.real.poll() is None:
+                if self.killed:   # cancelled while it was starting
+                    kill_tree(self.real)
+                time.sleep(0.5)
+            self.returncode = self.real.poll()
+        except Exception:
+            log("queued job failed:", traceback.format_exc())
+            self.returncode = 1
+        finally:
+            self.gate.release()
+
+    @property
+    def queued(self):
+        return self.real is None and self.returncode is None
+
+    @property
+    def used(self):
+        return self.real.used if self.real is not None else None
+
+    def poll(self):
+        return self.returncode
+
+    def kill_all(self):
+        self.killed = True
+        if self.real is not None:
+            kill_tree(self.real)
+
+
 def kill_tree(proc):
-    if isinstance(proc, RetryRun):
+    if isinstance(proc, (RetryRun, Queued)):
         return proc.kill_all()
     if proc and proc.poll() is None:
         try:
@@ -487,7 +581,12 @@ def drop_cache_file(path):
             pass
 
 
-def start_info(url):
+def active_for(table, ip):
+    with lock:
+        return sum(1 for j in table.values() if j.get("ip") == ip and j["proc"].poll() is None)
+
+
+def start_info(url, ip=""):
     if not valid_url(url):
         return 400, {"error": "Please enter a valid public http(s) link."}
     jid = uuid.uuid4().hex
@@ -496,6 +595,12 @@ def start_info(url):
         with lock:
             info_jobs[jid] = {"proc": Finished(), "out": "", "err": "", "finished": None, "cached": hit["payload"]}
         return 200, {"id": jid}
+    if not rate_ok(ip, "lookup"):
+        return 429, {"error": "You're checking links very fast. Please wait a few minutes and try again."}
+    if active_for(info_jobs, ip) >= PER_IP_ACTIVE:
+        return 429, {"error": "Please wait for your other links to finish loading first."}
+    if waiting["lookup"] >= MAX_WAITING:
+        return 503, {"error": BUSY}
     out, err = os.path.join(WORK, jid + ".info.out"), os.path.join(WORK, jid + ".info.err")
     cmd = YTDLP + COMMON + ["--playlist-items", "1",
                             "--print", "%(.{title,thumbnail,duration_string,uploader,extractor_key,webpage_url,language})j",
@@ -504,7 +609,8 @@ def start_info(url):
                             "--print", "%(automatic_captions)j",
                             "--print", "%()j", "--", url]
     with lock:
-        info_jobs[jid] = {"proc": RetryRun(cmd, out, err, url), "out": out, "err": err, "finished": None, "url": url}
+        info_jobs[jid] = {"proc": Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 100),
+                          "out": out, "err": err, "finished": None, "url": url, "ip": ip}
     return 200, {"id": jid}
 
 
@@ -518,7 +624,7 @@ def info_result(jid):
             info_jobs.pop(jid, None)
         return 200, job["cached"]
     if job["proc"].poll() is None:
-        return 200, {"pending": True}
+        return 200, {"pending": True, "queued": bool(getattr(job["proc"], "queued", False))}
     lines = [l for l in read_text(job["out"]).splitlines() if l.strip()]
     err_text = read_text(job["err"])
     with lock:
@@ -570,10 +676,16 @@ def pick(qs, key, pattern, default):
     return v if re.fullmatch(pattern, v) else default
 
 
-def start_download(qs):
+def start_download(qs, ip=""):
     url = qs.get("url", "")
     if not valid_url(url):
         return 400, {"error": "Please enter a valid public http(s) link."}
+    if not rate_ok(ip, "download"):
+        return 429, {"error": "You're downloading very fast. Please wait a few minutes and try again."}
+    if active_for(jobs, ip) >= PER_IP_ACTIVE:
+        return 429, {"error": "You already have %d downloads running. Please wait for one to finish." % PER_IP_ACTIVE}
+    if waiting["download"] >= MAX_WAITING:
+        return 503, {"error": BUSY}
     o = {
         "q": pick(qs, "q", r"best|audio|\d{3,4}", "best"),
         "fmt": pick(qs, "fmt", r"mp4|mkv|webm|mp3|m4a", "mp4"),
@@ -595,6 +707,8 @@ def start_download(qs):
     if hit and hit["json"] and hit["attempt"] and not trimming and \
             (hit.get("duration", 0) > LONG_SECONDS or qs.get("long") == "1"):
         return start_stream(o, hit)
+    if disk_free() < MIN_FREE_DISK:
+        return 503, {"error": "The server's storage is nearly full right now. Please try again in a few minutes."}
     jid = uuid.uuid4().hex
     d = os.path.join(WORK, jid)
     os.makedirs(d)
@@ -618,7 +732,8 @@ def start_download(qs):
             fast = (fast_path, hit["attempt"])
         except OSError:
             fast = None
-    job = {"proc": RetryRun(cmd, out, err, url, fast), "dir": d, "out": out, "err": err, "finished": None,
+    job = {"proc": Queued("download", download_gate, lambda: RetryRun(cmd, out, err, url, fast), err, 900),
+           "dir": d, "out": out, "err": err, "finished": None, "ip": ip,
            "source": None, "file": None, "lock": threading.Lock(),
            "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None} if o["conv"] else None}
     with lock:
@@ -826,6 +941,8 @@ def get_status(jid):
         job = jobs.get(jid)
     if not job:
         return 404, {"state": "error", "error": "This download has expired. Please start again."}
+    if getattr(job["proc"], "queued", False):
+        return 200, {"state": "queued", "percent": 0}
     with job["lock"]:
         text = read_text(job["out"])
         lines = text.splitlines()
@@ -1037,7 +1154,9 @@ def housekeeping():
                 j["finished"] = None
             elif j["proc"].poll() is not None and not j["finished"]:
                 j["finished"] = now
-            if j["finished"] and now - j["finished"] > KEEP_FINISHED_MIN * 60:
+            # finished files normally stay an hour; only 10 minutes when the disk is getting full
+            keep = KEEP_FINISHED_MIN * 60 if disk_free() > 2 * MIN_FREE_DISK else 600
+            if j["finished"] and now - j["finished"] > keep:
                 shutil.rmtree(j["dir"], ignore_errors=True)
                 for f in os.listdir(WORK):
                     if f.startswith(jid):
@@ -1088,10 +1207,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def client_ip(self):
-        for h in ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP"):
-            v = self.headers.get(h)
-            if v:
-                return v.split(",")[0].strip()
+        # Cloudflare sets CF-Connecting-IP and blocks forged ones. Otherwise use the entry the
+        # last proxy added (the rightmost), since visitors can put anything at the start.
+        v = self.headers.get("CF-Connecting-IP")
+        if v:
+            return v.strip()
+        v = self.headers.get("X-Forwarded-For")
+        if v:
+            return v.split(",")[-1].strip()
         return self.client_address[0]
 
     def send_body(self, body, ctype, status=200, extra=None):
@@ -1100,6 +1223,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Strict-Transport-Security", "max-age=31536000")
+        self.send_header("Permissions-Policy", "camera=(), geolocation=(), microphone=(self)")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -1144,6 +1271,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
             self.end_headers()
             return
+        # Streams share the download slots, so long videos can't overload the server either.
+        job.update(state="queued", sent=0, error=None)
+        if not download_gate.acquire(timeout=300):
+            job.update(state="error", error=BUSY)
+            return self.send_json(503, {"error": BUSY})
+        try:
+            self._stream_body(job, sid, headers)
+        finally:
+            download_gate.release()
+
+    def _stream_body(self, job, sid, headers):
         top, procs, errs, cookies = stream_procs(job, sid)
         job.update(state="starting", sent=0, error=None)
         job["active"] += 1
@@ -1265,11 +1403,13 @@ class Handler(BaseHTTPRequestHandler):
                 if qs.get("id"):
                     return self.send_json(*info_result(qs["id"]))
                 track(ip, "lookup", qs.get("url", "")[:200])
-                return self.send_json(*start_info(qs.get("url", "")))
+                return self.send_json(*start_info(qs.get("url", ""), ip))
             if path == "/api/start":
                 track(ip, "download", "%s  q=%s fmt=%s" % (qs.get("url", "")[:200], qs.get("q"), qs.get("fmt")))
-                return self.send_json(*start_download(qs))
+                return self.send_json(*start_download(qs, ip))
             if path == "/api/speedlog":
+                if not rate_ok(ip, "speedlog"):
+                    return self.send_json(429, {"error": "Too many requests."})
                 def num(k):
                     try:
                         return "%.1f" % max(0.0, min(100000.0, float(qs.get(k, ""))))
@@ -1278,7 +1418,7 @@ class Handler(BaseHTTPRequestHandler):
                 track(ip, "speedtest", "down %s Mbps, up %s Mbps, ping %s ms" % (num("down"), num("up"), num("ping")))
                 return self.send_json(200, {"ok": True})
             if path == "/admin":
-                if not ADMIN_KEY or qs.get("key", "") != ADMIN_KEY:
+                if not ADMIN_KEY or not hmac.compare_digest(qs.get("key", "").encode("utf-8"), ADMIN_KEY.encode("utf-8")):
                     return self.send_json(404, {"error": "Not found"})
                 return self.send_body(admin_page(), "text/html; charset=utf-8", extra={"X-Robots-Tag": "noindex"})
             if path == "/api/status":
@@ -1290,7 +1430,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sstatus":
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"on" if GEMINI_KEY else b"off"), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"on" if GEMINI_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode(), "text/plain")
             return self.send_json(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError):
             pass
