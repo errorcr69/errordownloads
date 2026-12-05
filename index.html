@@ -1261,7 +1261,7 @@ $('form').onsubmit = async e => {
     const { r, data: start } = await getJSON('/api/info?url=' + encodeURIComponent(url), 2);
     if (!r.ok || start.error) throw new Error(start.error || 'Could not read that link.');
     let data;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 320; i++) {
       await new Promise(res => setTimeout(res, 700));
       const { r: pr, data: d } = await getJSON('/api/info?id=' + start.id, 20);
       data = d;

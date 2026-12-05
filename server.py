@@ -59,9 +59,10 @@ info_jobs = {}   # link lookups
 lock = threading.Lock()
 
 # ---------- limits that keep the small free server (512 MB memory) from overloading ----------
-# Each yt-dlp run needs roughly 100-200 MB; six lookups at once crashed the server. Extra work now waits in line.
-LOOKUP_SLOTS = 2          # link lookups running at the same time
-DOWNLOAD_SLOTS = 2        # downloads (saved or streamed) running at the same time
+# Each yt-dlp run (plus its Deno helper for YouTube) needs a lot of memory: even two YouTube lookups at once
+# crashed the server. Extra work now waits in line.
+LOOKUP_SLOTS = 1          # link lookups running at the same time
+DOWNLOAD_SLOTS = 1        # downloads (saved or streamed) running at the same time
 MAX_WAITING = 20          # how many may wait in line before new ones are turned away
 lookup_gate = threading.BoundedSemaphore(LOOKUP_SLOTS)
 download_gate = threading.BoundedSemaphore(DOWNLOAD_SLOTS)
@@ -608,7 +609,7 @@ def start_info(url, ip=""):
                             "--print", "%(subtitles)j",
                             "--print", "%(automatic_captions)j",
                             "--print", "%()j", "--", url]
-    proc = Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 100)  # takes the lock itself
+    proc = Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 150)  # takes the lock itself
     with lock:
         info_jobs[jid] = {"proc": proc, "out": out, "err": err, "finished": None, "url": url, "ip": ip}
     return 200, {"id": jid}
