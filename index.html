@@ -18,6 +18,18 @@
 <meta property="og:site_name" content="Error Downloads">
 <meta name="twitter:card" content="summary">
 <meta name="application-name" content="Error Downloads">
+<meta name="keywords" content="free video downloader, YouTube video downloader, YouTube to MP3, TikTok video downloader, playlist downloader, download video online">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
+{"@type":"Question","name":"Is errordownloads free?","acceptedAnswer":{"@type":"Answer","text":"Yes. errordownloads is completely free, with no sign-up, no ads and no download limits beyond fair-use limits that keep the free server working for everyone."}},
+{"@type":"Question","name":"Is it legal to download videos?","acceptedAnswer":{"@type":"Answer","text":"Only download videos you own, that are in the public domain or licensed for reuse, or that you have permission to save. Downloading other people's videos may break copyright law or the video site's rules."}},
+{"@type":"Question","name":"Which sites are supported?","acceptedAnswer":{"@type":"Answer","text":"YouTube (videos, Shorts and playlists), TikTok, X/Twitter, Facebook and over 1000 other sites. Videos that need a login, such as private Instagram posts, can't be downloaded."}},
+{"@type":"Question","name":"Is there a file size limit?","acceptedAnswer":{"@type":"Answer","text":"There is no fixed size limit. Videos longer than 30 minutes are streamed straight to your device. A batch or playlist can hold up to 15 videos."}},
+{"@type":"Question","name":"Can I download a whole YouTube playlist?","acceptedAnswer":{"@type":"Answer","text":"Yes. Paste the playlist link into the Batch & playlist box to download up to 15 videos, then save them one by one or all together as a ZIP file."}}]}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Error Downloads","alternateName":["errordownloads","Error Download","errordownload"],"url":"https://errordownloads.onrender.com/","description":"Free online video downloader for YouTube, Instagram, TikTok, X and 1000+ sites, with a free AI chat.","applicationCategory":"MultimediaApplication","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2300fff9'/%3E%3Cstop offset='1' stop-color='%23ff00c1'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='6' fill='url(%23g)'/%3E%3Cpath d='M32 14v26m-11-11 11 11 11-11M18 48h28' stroke='%230a0a0f' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
@@ -1090,6 +1102,39 @@
   size(); requestAnimationFrame(frame);
 })();
 </script>
+<style id="extras">
+  /* batch & playlist queue, FAQ, footer links, sound button */
+  #batch, #faq { margin-top: 22px; padding: 18px; }
+  #b-in { width: 100%; margin-top: 12px; min-height: 76px; resize: vertical; background: rgba(0,0,0,.35); color: var(--cg-text);
+          border: 1px solid rgba(0,255,249,.35); padding: 10px 12px; font: 15px/1.45 var(--cg-ui); outline: 0; }
+  #b-in:focus { border-color: var(--cg-c); box-shadow: 0 0 14px -4px rgba(0,255,249,.6); }
+  .b-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 10px; }
+  #b-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  #b-list li { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 9px 11px;
+               background: rgba(255,255,255,.03); border-left: 3px solid rgba(255,255,255,.2); font-size: 14px; }
+  #b-list li .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cg-text); }
+  #b-list li .s { font-size: 12px; color: var(--cg-muted); grid-column: 1 / -1; }
+  #b-list li .bar { grid-column: 1 / -1; margin: 2px 0 0; height: 5px; }
+  #b-list li.done { border-left-color: var(--ok); } #b-list li.err { border-left-color: var(--err); }
+  #b-list li.err .s { color: var(--err); } #b-list li.run { border-left-color: var(--cg-c); }
+  #b-list li a { color: var(--cg-c); font-size: 13px; text-decoration: none; white-space: nowrap; }
+  .b-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
+  .btn { display: inline-block; text-decoration: none; background: var(--cg-c); color: var(--cg-bg); font: 700 14px var(--cg-ui);
+         text-transform: uppercase; letter-spacing: .06em; padding: 11px 18px; }
+  .btn:hover { background: var(--cg-m); color: #fff; }
+  .legal-hint { margin-top: 8px; }
+  .faq-h { margin: 0 0 8px; font: 700 20px var(--cg-head); color: var(--cg-text); text-shadow: 1px 0 var(--cg-m), -1px 0 var(--cg-c); }
+  #faq details { border-top: 1px solid rgba(255,255,255,.08); padding: 10px 2px; }
+  #faq summary { cursor: pointer; font-weight: 600; color: var(--cg-text); }
+  #faq summary:hover { color: var(--cg-c); }
+  #faq details p { color: var(--cg-muted); margin: 8px 0 2px; font-size: 14.5px; line-height: 1.55; }
+  #faq a, .foot-links a { color: var(--cg-c); }
+  .foot-links { margin-top: 10px; font-size: 13px; }
+  #credit { max-width: calc(100vw - 72px); }   /* leave room for the sound button */
+  #note { background: rgba(0,255,249,.06); border: 1px solid rgba(0,255,249,.3); color: var(--cg-text); }
+  #snd { position: fixed; bottom: 10px; right: 10px; z-index: 70; width: 38px; height: 38px; padding: 0; font-size: 16px;
+         background: rgba(10,10,15,.7); border: 1px solid rgba(0,255,249,.45); color: #fff; }
+</style>
 <main>
   <h1><span data-text="errordownloads">errordownloads</span></h1>
   <p class="sub">Paste a link from YouTube, Instagram, TikTok, X, Vimeo, Reddit, Facebook and 1000+ other sites.</p>
@@ -1101,6 +1146,7 @@
   </form>
 
   <div id="error" class="msg err hidden"></div>
+  <div id="note" class="msg hidden" role="status"></div>
 
   <section id="info" class="card glass hidden">
     <div class="meta">
@@ -1152,12 +1198,31 @@
     </div>
     <button id="dl">⬇ Download</button>
     <div class="hint" id="conv-hint"></div>
+    <div class="hint legal-hint">© Only download videos you own or have permission to save, and respect the creator's copyright.</div>
 
     <div id="progress" class="hidden">
       <div class="bar" id="bar"><div></div></div>
       <div class="row"><span id="pstatus">Starting…</span><span id="pdetail"></span></div>
     </div>
     <div id="done" class="msg ok hidden"></div>
+  </section>
+
+  <section id="batch" class="glass">
+    <div class="sp-head">
+      <div class="sp-title">📚 Batch &amp; playlist<small>Paste up to 15 links, one per line, or a playlist link</small></div>
+      <button type="button" class="ghost hidden" id="b-clear">Clear</button>
+    </div>
+    <textarea id="b-in" rows="3" placeholder="https://www.youtube.com/playlist?list=…&#10;https://www.tiktok.com/@…/video/…" aria-label="Links to download"></textarea>
+    <div class="b-row">
+      <div class="chips" id="b-q"></div>
+      <button type="button" id="b-go">Add to queue</button>
+    </div>
+    <div class="hint legal-hint">© Only download videos you own or have permission to save. Videos download one after another (the free server handles one at a time), so keep this page open.</div>
+    <ol id="b-list"></ol>
+    <div class="b-actions hidden" id="b-actions">
+      <a id="b-zip" class="btn" href="#" download>⬇ Download all as ZIP</a>
+      <span class="hint" id="b-sum"></span>
+    </div>
   </section>
 
   <section id="speed" class="glass" aria-live="polite">
@@ -1200,8 +1265,22 @@
     </div>
   </section>
 
-  <footer>Downloads in the highest quality available.<br>Only download videos you own or have permission to save.</footer>
+  <section id="faq" class="glass">
+    <h2 class="faq-h">Questions &amp; answers</h2>
+    <details><summary>Is errordownloads really free?</summary><p>Yes, completely free: no sign-up, no ads, no watermark. To keep the free server working for everyone, there are fair-use limits (about 20 downloads per 10 minutes per person).</p></details>
+    <details><summary>Is it legal to download videos?</summary><p>Only download videos you own, that are in the public domain or licensed for reuse, or that you have the owner's permission to save. Downloading other people's videos may break copyright law or the video site's rules. You are responsible for what you download. See the <a href="/terms">Terms of Service</a>.</p></details>
+    <details><summary>Which sites work?</summary><p>YouTube (videos, Shorts and playlists), TikTok, X/Twitter, Facebook and over 1000 other sites. Videos that need a login, like private or some Instagram posts, can't be downloaded.</p></details>
+    <details><summary>Is there a file size limit?</summary><p>No fixed limit. Videos longer than 30 minutes are streamed straight to your device (keep the page open). If a big download stops, your browser can resume it. A batch or playlist holds up to 15 videos.</p></details>
+    <details><summary>How do I download a whole playlist?</summary><p>Paste the playlist link into the <b>Batch &amp; playlist</b> box and press <b>Add to queue</b>. When the videos are ready, save them one by one or all at once as a ZIP.</p></details>
+    <details><summary>Why do I sometimes have to wait?</summary><p>The site runs on a small free server that handles one video at a time. When it's busy you're placed in line automatically.</p></details>
+    <details><summary>Can I install it as an app?</summary><p>Yes. On Android open the browser menu and tap <b>Add to Home screen</b> / <b>Install app</b>; on iPhone tap Share → <b>Add to Home Screen</b>. Then you can share a video straight from the YouTube or TikTok app to errordownloads.</p></details>
+    <details><summary>Do you keep my data?</summary><p>Downloaded files are deleted after about an hour, and there are no accounts or tracking cookies. Read the <a href="/privacy">Privacy Policy</a>.</p></details>
+  </section>
+
+  <footer>Downloads in the highest quality available.<br>Only download videos you own or have permission to save.
+    <nav class="foot-links"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="#faq">FAQ</a></nav></footer>
 </main>
+<button type="button" id="snd" aria-label="Sound effects on or off" title="Sound effects">🔊</button>
 <script>
 // Glitch theme: the coloured copies of the video title (used for the RGB-split slices) follow the real title text.
 (() => {
@@ -1235,10 +1314,15 @@
       h.classList.add('on');
       setTimeout(step, R(35, 95));
     };
-    if (!document.hidden) { step(); if (Math.random() < (calm ? .15 : .3)) screenTear(); }
+    if (!document.hidden) {
+      step();
+      if (Math.random() < (calm ? .15 : .3)) screenTear();
+      else if (window.cgSound) cgSound.blip();   // small digital chirp with the title glitch
+    }
     setTimeout(burst, R(2500, 6000));
   }
   function screenTear() {
+    if (window.cgSound) cgSound.tear();   // crackle + static to match the screen tear
     tear.textContent = '';
     for (let i = 0; i < 3 + (Math.random() * 4 | 0); i++) {
       const bar = document.createElement('i');
@@ -1293,6 +1377,8 @@ $('form').onsubmit = async e => {
   if (busy) return;
   const url = $('url').value.trim();
   if (!url) return;
+  // a playlist link goes to the batch box, which downloads the videos in it
+  if (window.isPlaylistLink && isPlaylistLink(url)) { window.batchFromLink(url); return; }
   showError(''); show($('info'), false);
   $('go').disabled = true; $('go').innerHTML = '<span class="spinner"></span>';
   try {
@@ -1303,6 +1389,9 @@ $('form').onsubmit = async e => {
       await new Promise(res => setTimeout(res, 700));
       const { r: pr, data: d } = await getJSON('/api/info?id=' + start.id, 20);
       data = d;
+      if (data.pending && data.queued) {
+        $('note').textContent = '⏳ The server is busy with another video. You\'re in line, please wait…'; show($('note'));
+      } else show($('note'), false);
       if (!data.pending) { if (!pr.ok || data.error) throw new Error(data.error || 'Could not read that link.'); break; }
     }
     if (!data || data.pending) throw new Error('Timed out reading that link.');
@@ -1311,6 +1400,7 @@ $('form').onsubmit = async e => {
   } catch (err) {
     showError(err.message);
   } finally {
+    show($('note'), false);
     $('go').disabled = false; $('go').textContent = 'Fetch';
   }
 };
@@ -2084,6 +2174,269 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     if (ctrl) ctrl.abort();
     history = []; pending = []; drawTray(); save(); render(); inp.value = ''; grow();
   });
+})();
+</script>
+<script>
+// ======================= Sound effects (made in the browser, no sound files) =======================
+// Browsers only allow sound after the visitor taps or clicks, so the intro plays on the first tap.
+// Glitch crackles follow the screen tears; the 🔊 button turns everything off (remembered).
+(() => {
+  const btn = document.getElementById('snd');
+  let ac = null, master = null, started = false, noiseBuf = null;
+  let on = localStorage.getItem('ed-sound') !== 'off';
+  const draw = () => { btn.textContent = on ? '🔊' : '🔇'; btn.title = on ? 'Sound effects on (tap to mute)' : 'Sound effects off (tap to turn on)'; };
+  draw();
+  function ctx() {
+    if (!ac) {
+      const A = window.AudioContext || window.webkitAudioContext;
+      if (!A) return null;
+      ac = new A(); master = ac.createGain(); master.gain.value = on ? .5 : 0; master.connect(ac.destination);
+    }
+    if (ac.state === 'suspended') ac.resume();
+    return ac;
+  }
+  function noise() {
+    if (!noiseBuf) {
+      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const s = ac.createBufferSource(); s.buffer = noiseBuf; return s;
+  }
+  const ready = () => on && started && ac && ac.state === 'running' && !document.hidden;
+  function env(g, t, a, peak, d) {
+    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(.0001, t + a + d);
+  }
+  function tear() {          // static burst + a stuttering digital buzz
+    if (!ready()) return;
+    const t = ac.currentTime;
+    const n = noise(), bp = ac.createBiquadFilter(), g = ac.createGain();
+    bp.type = 'bandpass'; bp.Q.value = 2.5;
+    bp.frequency.setValueAtTime(800 + Math.random() * 2500, t); bp.frequency.exponentialRampToValueAtTime(200 + Math.random() * 400, t + .18);
+    env(g, t, .005, .3, .2);
+    n.connect(bp).connect(g).connect(master); n.start(t, Math.random() * .5); n.stop(t + .25);
+    const o = ac.createOscillator(), og = ac.createGain();
+    o.type = 'square';
+    for (let i = 0; i < 6; i++) o.frequency.setValueAtTime(120 + Math.random() * 1400, t + i * .025);
+    env(og, t, .003, .06, .16);
+    o.connect(og).connect(master); o.start(t); o.stop(t + .2);
+  }
+  function blip() {          // tiny chirp with the title glitch
+    if (!ready() || Math.random() < .35) return;
+    const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+    o.type = Math.random() < .5 ? 'square' : 'sawtooth';
+    const f = 600 + Math.random() * 2200;
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * (Math.random() < .5 ? .4 : 2.2), t + .06);
+    env(g, t, .002, .03, .07);
+    o.connect(g).connect(master); o.start(t); o.stop(t + .1);
+  }
+  function tick() {          // soft click on buttons
+    if (!ready()) return;
+    const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(1800, t); o.frequency.exponentialRampToValueAtTime(900, t + .03);
+    env(g, t, .001, .05, .04);
+    o.connect(g).connect(master); o.start(t); o.stop(t + .06);
+  }
+  function intro() {         // our own cinematic "power on": a glitchy rising sweep, then a deep boom with a neon shimmer
+    const t = ac.currentTime + .05;
+    const n = noise(), bp = ac.createBiquadFilter(), g = ac.createGain();
+    bp.type = 'bandpass'; bp.Q.value = 6; bp.frequency.setValueAtTime(300, t); bp.frequency.exponentialRampToValueAtTime(5000, t + .55);
+    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.22, t + .5); g.gain.exponentialRampToValueAtTime(.0001, t + .6);
+    n.connect(bp).connect(g).connect(master); n.start(t); n.stop(t + .62);
+    const b = t + .6;
+    const o = ac.createOscillator(), og = ac.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(110, b); o.frequency.exponentialRampToValueAtTime(38, b + .9);
+    og.gain.setValueAtTime(.0001, b); og.gain.exponentialRampToValueAtTime(.9, b + .01); og.gain.exponentialRampToValueAtTime(.0001, b + 1.8);
+    o.connect(og).connect(master); o.start(b); o.stop(b + 1.9);
+    const k = noise(), lp = ac.createBiquadFilter(), kg = ac.createGain();
+    lp.type = 'lowpass'; lp.frequency.value = 900; env(kg, b, .002, .55, .25);
+    k.connect(lp).connect(kg).connect(master); k.start(b); k.stop(b + .3);
+    [220, 277.18, 329.63, 440].forEach((f, i) => {
+      const s = ac.createOscillator(), sg = ac.createGain(), fl = ac.createBiquadFilter();
+      s.type = 'sawtooth'; s.frequency.value = f * (i % 2 ? 1.004 : .996);
+      fl.type = 'lowpass'; fl.frequency.setValueAtTime(400, b); fl.frequency.exponentialRampToValueAtTime(3000, b + 1.2);
+      sg.gain.setValueAtTime(.0001, b); sg.gain.exponentialRampToValueAtTime(.045, b + .25); sg.gain.exponentialRampToValueAtTime(.0001, b + 2.4);
+      s.connect(fl).connect(sg).connect(master); s.start(b); s.stop(b + 2.5);
+    });
+  }
+  function first() {
+    if (started) return;
+    started = true;
+    if (!ctx()) return;
+    if (on && !sessionStorage.getItem('ed-intro')) { sessionStorage.setItem('ed-intro', '1'); intro(); }
+  }
+  ['pointerdown', 'keydown', 'touchend'].forEach(ev => addEventListener(ev, first, { passive: true, capture: true }));
+  btn.addEventListener('click', () => {
+    on = !on; localStorage.setItem('ed-sound', on ? 'on' : 'off'); draw();
+    if (ctx() && master) master.gain.setTargetAtTime(on ? .5 : 0, ac.currentTime, .05);
+    if (on) { started = true; setTimeout(blip, 60); }
+  });
+  document.addEventListener('click', e => { if (e.target.closest && e.target.closest('button:not(#snd), .chip, a.btn, summary')) tick(); });
+  window.cgSound = { tear, blip, tick };
+})();
+
+// ======================= Batch & playlist downloads =======================
+(() => {
+  const $ = id => document.getElementById(id);
+  const MAXI = 15, CONC = 2;   // up to 15 videos; 2 requests at a time (the server still runs one video at a time)
+  const QUAL = [{ v: 'best', label: 'Best video' }, { v: '720', label: '720p' }, { v: 'audio', label: 'MP3 audio' }];
+  let qual = 'best', running = 0;
+  const items = [];
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const enc = encodeURIComponent;
+  async function j(url) {
+    const r = await fetch(url, { cache: 'no-store' });
+    let d = {};
+    try { d = await r.json(); } catch (e) {}
+    return { r, d };
+  }
+  function drawQ() {
+    const box = $('b-q'); box.innerHTML = '';
+    QUAL.forEach(it => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip' + (it.v === qual ? ' on' : ''); b.textContent = it.label;
+      b.onclick = () => { qual = it.v; drawQ(); };
+      box.append(b);
+    });
+  }
+  drawQ();
+  window.isPlaylistLink = u => (/[?&]list=/.test(u) && !/[?&]v=|youtu\.be\/|\/shorts\//.test(u)) || /\/playlist(\?|$)|\/sets\/|\/album\//.test(u);
+
+  function makeRow(title) {
+    const li = document.createElement('li');
+    const t = document.createElement('div'); t.className = 't'; t.textContent = title;
+    const a = document.createElement('div'); a.className = 'a';
+    const s = document.createElement('div'); s.className = 's'; s.textContent = 'Waiting…';
+    const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = '<div></div>';
+    li.append(t, a, s, bar); $('b-list').append(li);
+    return { li, t, a, s, bar };
+  }
+  function setS(it, cls, text, pct) {
+    it.ui.li.className = cls; it.ui.s.textContent = text;
+    if (pct != null) it.ui.bar.firstChild.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    show(it.ui.bar, cls === 'run');
+  }
+  function fail(it, msg) { it.state = 'err'; setS(it, 'err', '✕ ' + msg); }
+  function addItem(url, title, err) {
+    if (items.length >= MAXI) return false;
+    const it = { url, title: title || url, state: err ? 'err' : 'wait', q: qual };
+    it.ui = makeRow(it.title);
+    if (err) fail(it, err); else setS(it, '', 'Waiting…', 0);
+    items.push(it);
+    return true;
+  }
+  function summary() {
+    const done = items.filter(i => i.state === 'done');
+    show($('b-actions'), done.length > 0);
+    show($('b-clear'), items.length > 0);
+    $('b-zip').href = '/api/zip?ids=' + done.map(i => i.id).join(',');
+    const left = items.filter(i => i.state === 'wait' || i.state === 'run').length;
+    $('b-sum').textContent = done.length + ' ready' + (left ? ', ' + left + ' to go' : '') + '. Files are kept for about an hour.';
+  }
+  async function expand(url) {
+    const row = makeRow('Reading playlist…');
+    row.li.className = 'run';
+    try {
+      const { r, d } = await j('/api/playlist?url=' + enc(url));
+      if (!r.ok || d.error) throw new Error(d.error || 'Could not read that playlist.');
+      let data = null;
+      for (let i = 0; i < 400; i++) {
+        await sleep(1200);
+        const { r: pr, d: pd } = await j('/api/playlist?id=' + d.id);
+        if (!pd.pending) { if (!pr.ok || pd.error) throw new Error(pd.error || 'Could not read that playlist.'); data = pd; break; }
+        row.s.textContent = pd.queued ? '⏳ Server busy, waiting in line…' : 'Reading the list of videos…';
+      }
+      if (!data) throw new Error('Timed out reading that playlist.');
+      row.li.remove();
+      let skipped = 0;
+      for (const e of data.entries) {
+        const tooLong = e.duration > data.long ? 'Longer than 30 minutes: download it on its own in the box above.' : '';
+        if (!addItem(e.url, e.title, tooLong)) skipped++;
+      }
+      if (skipped) $('b-sum').textContent = skipped + ' videos were left out (the limit is ' + MAXI + ').';
+    } catch (err) {
+      row.li.className = 'err'; row.s.textContent = '✕ ' + err.message; row.t.textContent = url;
+    }
+  }
+  async function runItem(it) {
+    it.state = 'run'; setS(it, 'run', 'Starting…', 0);
+    const fmt = it.q === 'audio' ? 'mp3' : 'mp4';
+    let start = null;
+    for (let tries = 0; tries < 40 && !start; tries++) {
+      let res;
+      try { res = await j('/api/start?url=' + enc(it.url) + '&q=' + it.q + '&fmt=' + fmt); } catch (e) { await sleep(5000); continue; }
+      const { r, d } = res;
+      if (r.status === 429 || r.status === 503) { setS(it, 'run', '⏳ ' + (d.error || 'Waiting…') + ' Retrying soon…', 0); await sleep(15000); continue; }
+      if (!r.ok || d.error) return fail(it, d.error || 'Could not start this download.');
+      if (d.stream) return fail(it, 'This video is long: download it on its own in the box above.');
+      start = d;
+    }
+    if (!start) return fail(it, 'The server stayed busy. Please try again later.');
+    it.id = start.id;
+    for (let misses = 0; ;) {
+      await sleep(1500);
+      let s;
+      try { s = (await j('/api/status?id=' + it.id)).d; misses = 0; } catch (e) { if (++misses > 40) return fail(it, 'Lost connection to the server.'); continue; }
+      if (s.state === 'error' || s.error) return fail(it, s.error || 'Download failed.');
+      if (s.state === 'done') {
+        it.state = 'done'; it.name = s.name;
+        setS(it, 'done', '✓ Ready' + (s.size ? ' · ' + fmtSize(s.size) : ''), 100);
+        if (s.name) it.ui.t.textContent = s.name;
+        const a = document.createElement('a'); a.href = '/api/file?id=' + it.id; a.textContent = '⬇ Save'; a.setAttribute('download', s.name || '');
+        it.ui.a.append(a);
+        return;
+      }
+      if (s.state === 'queued') setS(it, 'run', '⏳ Waiting in line…', 0);
+      else if (s.state === 'processing' || s.state === 'converting') setS(it, 'run', 'Processing…', 100);
+      else setS(it, 'run', 'Downloading ' + (s.percent || 0).toFixed(0) + '%' + (s.speed ? ' · ' + s.speed : ''), s.percent || 0);
+    }
+  }
+  function pump() {
+    while (running < CONC) {
+      const it = items.find(x => x.state === 'wait');
+      if (!it) break;
+      running++;
+      runItem(it).catch(e => fail(it, e.message || 'Download failed.')).finally(() => { running--; pump(); });
+    }
+    summary();
+  }
+  async function add() {
+    const links = $('b-in').value.split(/\s+/).map(s => s.trim()).filter(s => /^https?:\/\/\S+$/i.test(s));
+    if (!links.length) { $('b-sum').textContent = 'Paste at least one link (starting with https://).'; show($('b-actions')); return; }
+    $('b-go').disabled = true; $('b-in').value = '';
+    try {
+      for (const u of links) {
+        if (items.length >= MAXI) { $('b-sum').textContent = 'The queue is full (' + MAXI + ' videos).'; break; }
+        if (isPlaylistLink(u)) await expand(u); else addItem(u, u);
+        pump();
+      }
+    } finally { $('b-go').disabled = false; pump(); }
+  }
+  $('b-go').onclick = add;
+  $('b-clear').onclick = () => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].state !== 'run' && items[i].state !== 'wait') { items[i].ui.li.remove(); items.splice(i, 1); }
+    [...$('b-list').querySelectorAll('li.err')].forEach(li => { if (!items.some(i => i.ui.li === li)) li.remove(); });
+    summary();
+  };
+  window.batchFromLink = url => {
+    $('b-in').value = url; $('url').value = '';
+    $('batch').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    add();
+  };
+})();
+
+// ======================= Install as an app + share from other apps =======================
+(() => {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+  // a link shared from the YouTube/TikTok app's Share menu arrives as ?url= or ?text=
+  const p = new URLSearchParams(location.search);
+  const shared = [p.get('url'), p.get('text'), p.get('title')].filter(Boolean).join(' ');
+  const m = shared.match(/https?:\/\/[^\s"'<>]+/);
+  if (m) {
+    history.replaceState(null, '', '/');
+    document.getElementById('url').value = m[0];
+    setTimeout(() => { const f = document.getElementById('form'); f.requestSubmit ? f.requestSubmit() : document.getElementById('go').click(); }, 400);
+  }
 })();
 </script>
 </body>

@@ -1647,7 +1647,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/":
                 if self.command == "GET":
                     track(ip, "visit", self.headers.get("User-Agent", "")[:160])
-                if self.headers.get("If-None-Match", "") == INDEX_ETAG:
+                # Cloudflare marks the tag as "weak" (W/...) when it compresses the page, so ignore that prefix
+                if INDEX_ETAG in [t.strip().replace("W/", "", 1) for t in self.headers.get("If-None-Match", "").split(",")]:
                     # the browser already has this exact page: nothing to send
                     self.send_response(304)
                     self.send_header("ETag", INDEX_ETAG)
