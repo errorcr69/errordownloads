@@ -59,13 +59,15 @@ info_jobs = {}   # link lookups
 lock = threading.Lock()
 
 # ---------- limits that keep the small free server (512 MB memory) from overloading ----------
-# Each yt-dlp run (plus its Deno helper for YouTube) needs a lot of memory: even two YouTube lookups at once
-# crashed the server. Extra work now waits in line.
-LOOKUP_SLOTS = 1          # link lookups running at the same time
-DOWNLOAD_SLOTS = 1        # downloads (saved or streamed) running at the same time
+# Each yt-dlp run (plus its Deno helper for YouTube) needs a lot of memory: two YouTube lookups at once, or a
+# lookup next to a download, crashed the server. So lookups and saved downloads take turns in ONE line.
+# Long-video streams reuse the saved lookup (lighter) and have their own single slot.
+WORK_SLOTS = 1            # lookups + saved downloads running at the same time
+STREAM_SLOTS = 1          # long-video streams running at the same time
 MAX_WAITING = 20          # how many may wait in line before new ones are turned away
-lookup_gate = threading.BoundedSemaphore(LOOKUP_SLOTS)
-download_gate = threading.BoundedSemaphore(DOWNLOAD_SLOTS)
+lookup_gate = threading.BoundedSemaphore(WORK_SLOTS)
+work_gate = lookup_gate   # saved downloads share the same line as lookups
+download_gate = threading.BoundedSemaphore(STREAM_SLOTS)   # used by streams
 waiting = {"lookup": 0, "download": 0}
 PER_IP_ACTIVE = 3         # lookups or downloads one visitor may have going at once
 RATE_LIMITS = {           # kind -> (most requests, per this many seconds) for each visitor
@@ -609,7 +611,7 @@ def start_info(url, ip=""):
                             "--print", "%(subtitles)j",
                             "--print", "%(automatic_captions)j",
                             "--print", "%()j", "--", url]
-    proc = Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 150)  # takes the lock itself
+    proc = Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 240)  # takes the lock itself
     with lock:
         info_jobs[jid] = {"proc": proc, "out": out, "err": err, "finished": None, "url": url, "ip": ip}
     return 200, {"id": jid}
@@ -733,7 +735,7 @@ def start_download(qs, ip=""):
             fast = (fast_path, hit["attempt"])
         except OSError:
             fast = None
-    job = {"proc": Queued("download", download_gate, lambda: RetryRun(cmd, out, err, url, fast), err, 900),
+    job = {"proc": Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, fast), err, 900),
            "dir": d, "out": out, "err": err, "finished": None, "ip": ip,
            "source": None, "file": None, "lock": threading.Lock(),
            "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None} if o["conv"] else None}
