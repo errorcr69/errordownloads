@@ -863,14 +863,13 @@ $('form').onsubmit = async e => {
   showError(''); show($('info'), false);
   $('go').disabled = true; $('go').innerHTML = '<span class="spinner"></span>';
   try {
-    const r = await fetch('/api/info?url=' + encodeURIComponent(url));
-    const start = await r.json();
+    const { r, data: start } = await getJSON('/api/info?url=' + encodeURIComponent(url), 2);
     if (!r.ok || start.error) throw new Error(start.error || 'Could not read that link.');
     let data;
     for (let i = 0; i < 200; i++) {
       await new Promise(res => setTimeout(res, 700));
-      const pr = await fetch('/api/info?id=' + start.id);
-      data = await pr.json();
+      const { r: pr, data: d } = await getJSON('/api/info?id=' + start.id, 20);
+      data = d;
       if (!data.pending) { if (!pr.ok || data.error) throw new Error(data.error || 'Could not read that link.'); break; }
     }
     if (!data || data.pending) throw new Error('Timed out reading that link.');
@@ -1139,8 +1138,7 @@ async function startDownload() {
       start: sel.trim ? sel.start.trim() : '', end: sel.trim ? sel.end.trim() : '',
       meta: sel.meta ? '1' : '0', sponsor: isYoutube && sel.sponsor ? '1' : '0'
     });
-    const r = await fetch('/api/start?' + params);
-    const data = await r.json();
+    const { r, data } = await getJSON('/api/start?' + params);
     if (!r.ok || data.error) throw new Error(data.error);
     await poll(data.id);
   } catch (err) {
@@ -1159,10 +1157,27 @@ function setProgress(pct, status, detail, indeterminate) {
   $('pdetail').textContent = detail || '';
 }
 
+// Asks the server for JSON. While it is busy with a big video it can briefly answer with an error page
+// or not at all; instead of failing at once, keep asking for a while and show a friendly note.
+async function getJSON(url, tries = 1, onRetry) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url, { cache: 'no-store' });
+      const text = await r.text();
+      try { return { r, data: JSON.parse(text) }; } catch (e) { throw new Error('busy'); }
+    } catch (e) {
+      if (i + 1 >= tries) throw new Error('The server is very busy right now. Please try again in a minute.');
+      if (onRetry) onRetry(i + 1);
+      await new Promise(res => setTimeout(res, Math.min(1000 + i * 500, 5000)));
+    }
+  }
+}
+
 async function poll(id) {
   while (true) {
     await new Promise(r => setTimeout(r, 700));
-    const s = await (await fetch('/api/status?id=' + id)).json();
+    const { data: s } = await getJSON('/api/status?id=' + id, 60,
+      () => setProgress(100, 'Server is busy with your big video, still working…', '', true));
     if (s.state === 'error' || s.error) throw new Error(s.error);
     if (s.state === 'done') {
       setProgress(100, 'Ready!', fmtSize(s.size));

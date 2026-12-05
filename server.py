@@ -117,7 +117,13 @@ th{color:#9aa3c7;font-weight:600}td:nth-child(4){word-break:break-all;color:#b9c
 
 
 # ---------- helpers ----------
+NICE = ["nice", "-n", "12"] if shutil.which("nice") else []
+
+
 def run_tool(cmd, out_path, err_path):
+    # Downloads and conversions run at low priority, so the website itself always stays quick to answer
+    # (otherwise a big video can keep the small free server so busy that progress checks fail).
+    cmd = NICE + list(cmd)
     with open(out_path, "wb") as out, open(err_path, "wb") as err:
         return subprocess.Popen(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, start_new_session=True)
 
