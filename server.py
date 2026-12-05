@@ -49,10 +49,151 @@ if re.fullmatch(r"[A-Za-z0-9_-]{10,100}", _gsv):
 SITE_URL = "https://errordownloads.onrender.com"
 ROBOTS = ("User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\nSitemap: %s/sitemap.xml\n" % SITE_URL).encode()
 SITEMAP = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-           '<url><loc>%s/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url></urlset>\n' % SITE_URL).encode()
+           '<url><loc>%s/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>'
+           '<url><loc>%s/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
+           '<url><loc>%s/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url></urlset>\n'
+           % (SITE_URL, SITE_URL, SITE_URL)).encode()
 import gzip  # noqa: E402
 import hmac  # noqa: E402
 INDEX_GZ = gzip.compress(INDEX, 9)   # the page is sent compressed: about 4x smaller, so it opens faster on phones
+import hashlib  # noqa: E402
+import struct  # noqa: E402
+import zipfile  # noqa: E402
+import zlib  # noqa: E402
+# Browsers keep a copy of the page and only re-download it when it has changed (much faster repeat visits).
+INDEX_ETAG = '"%s"' % hashlib.sha256(INDEX).hexdigest()[:20]
+
+
+# ---------- extra pages: privacy policy and terms of service ----------
+def _page(title, body):
+    return ("""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>%s — Error Downloads</title>
+<meta name="robots" content="index, follow"><meta name="theme-color" content="#0a0a0f">
+<link rel="canonical" href="%s%s">
+<style>body{margin:0;background:#0a0a0f;color:#e9e9f2;font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:40px 18px}
+main{max-width:760px;margin:0 auto}h1{color:#fff;text-shadow:2px 0 #ff00c1,-2px 0 #00fff9;font-size:30px;margin:0 0 6px}
+h2{color:#00fff9;font-size:19px;margin:28px 0 6px}a{color:#00fff9}p,li{color:#cfcfe0}small{color:#8d8da3}
+.back{display:inline-block;margin-bottom:22px;text-decoration:none;border:1px solid #00fff9;padding:6px 14px}</style></head>
+<body><main><a class="back" href="/">&larr; Back to errordownloads</a><h1>%s</h1>%s
+<p><small>Last updated: 5 December 2026</small></p></main></body></html>"""
+            % (title, SITE_URL, "/" + title.lower().split()[0], title, body)).encode("utf-8")
+
+
+PRIVACY = _page("Privacy Policy", """
+<p>errordownloads is a free tool. There are no accounts and no ads, and we don't sell or share your data.</p>
+<h2>What the server keeps</h2>
+<ul><li><b>Server logs:</b> your IP address, browser name, the links you look up or download, and the first part of chat
+messages, with the time. They help stop abuse and fix problems, and are kept for a short time (a few days at most).</li>
+<li><b>Downloaded files:</b> stored on the server only so you can save them, and deleted automatically after about an hour
+(sooner when space is low). Long videos are sent straight to you and never stored.</li>
+<li><b>Recent link details</b> (title, formats) are remembered for about 25 minutes to make repeat lookups faster.</li></ul>
+<h2>What stays on your device</h2>
+<p>Your chat history is kept in your browser tab only (session storage) and is gone when you close the tab. We don't use
+tracking or advertising cookies.</p>
+<h2>Other services the page uses</h2>
+<ul><li><b>Google Gemini</b> answers chat messages (and reads files you attach). Your message is sent to Google to get the
+reply; see Google's privacy policy.</li>
+<li><b>Cloudflare</b> runs the internet speed test and protects the site.</li>
+<li><b>Google Fonts</b> provides the fonts, and video sites provide the thumbnails you see.</li>
+<li><b>Render</b> hosts the server.</li></ul>
+<h2>Your choices</h2>
+<p>You can use the downloader without the chat or the speed test. To ask about your data or have log entries removed, open an
+issue on the project's GitHub page.</p>
+<h2>Children</h2><p>The site isn't aimed at children under 13 and doesn't knowingly collect their data.</p>""")
+
+TERMS = _page("Terms of Service", """
+<p>By using errordownloads you agree to these terms. If you don't agree, please don't use the site.</p>
+<h2>Respect copyright</h2>
+<p>Only download videos you own, that are in the public domain or under a licence that allows it, or that you have the
+owner's permission to save. Downloading may also break the rules of the site the video is on. You alone are responsible
+for what you download and how you use it.</p>
+<h2>Personal, fair use</h2>
+<p>The service is free for personal use. Don't overload it, automate it at scale, get around its limits or use it for
+anything illegal. We may limit or block access to keep it working for everyone.</p>
+<h2>No guarantees</h2>
+<p>The service is provided "as is", without warranties of any kind. Sites change often, so some links may not work, and the
+service may be slow, paused or changed at any time. We are not liable for any loss or damage from using it.</p>
+<h2>AI chat</h2>
+<p>AI answers can be wrong. Check important information yourself and don't share private details in the chat.</p>
+<h2>Takedown requests</h2>
+<p>errordownloads doesn't host videos: it only fetches what you ask for. If you believe it is used to infringe your rights,
+open an issue on the project's GitHub page and we'll look into it.</p>
+<h2>Changes</h2><p>We may update these terms; the date below shows the latest version.</p>""")
+
+
+# ---------- install as an app (PWA): manifest, service worker, icons ----------
+def _png(size):
+    """Draws the app icon (cyan-to-magenta tile with a dark download arrow) as a PNG, no image library needed."""
+    small = min(size, 256)   # draw at up to 256 px, then enlarge (keeps start-up quick on the small server)
+    segs = [(32, 14, 32, 40), (21, 29, 32, 40), (43, 29, 32, 40), (18, 48, 46, 48)]
+    k = 64.0 / small
+    rows = []
+    for y in range(small):
+        row = bytearray()
+        for x in range(small):
+            px, py = (x + .5) * k, (y + .5) * k
+            dark = False
+            for x1, y1, x2, y2 in segs:
+                dx, dy = x2 - x1, y2 - y1
+                t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / float(dx * dx + dy * dy)))
+                if (px - x1 - t * dx) ** 2 + (py - y1 - t * dy) ** 2 < 10.0:
+                    dark = True
+                    break
+            if dark:
+                row += b"\x0a\x0a\x0f"
+            else:
+                f = (px + py) / 128.0
+                row += bytes((int(255 * f), int(255 * (1 - f)), int(249 - 56 * f)))
+        rows.append(bytes(row))
+    rep = max(1, size // small)
+    out = bytearray()
+    for r in rows:
+        line = b"\x00" + b"".join(r[i:i + 3] * rep for i in range(0, len(r), 3))   # widen each pixel
+        out += line * rep                                                         # and repeat the row
+    raw = bytes(out)
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+ICONS = {}   # drawn on first request
+
+
+def icon(size):
+    if size not in ICONS:
+        ICONS[size] = _png(size)
+    return ICONS[size]
+
+
+MANIFEST = json.dumps({
+    "name": "Error Downloads — Free Video Downloader", "short_name": "errordownloads",
+    "description": "Paste a link, pick the quality, download. Free video downloader and AI chat.",
+    "start_url": "/?source=app", "scope": "/", "display": "standalone", "orientation": "portrait-primary",
+    "background_color": "#0a0a0f", "theme_color": "#0a0a0f",
+    "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+              {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+              {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+    # lets people share a video link straight from the YouTube/TikTok app's Share menu into this app
+    "share_target": {"action": "/", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}},
+}).encode("utf-8")
+
+SW_JS = b"""// errordownloads service worker: lets the site be installed as an app, and shows the last copy of the
+// page when the phone is offline. It never stores downloads or API answers.
+const C = 'ed-v1';
+self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.add('/')).catch(() => {})); });
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+self.addEventListener('fetch', e => {
+  const r = e.request;
+  if (r.method !== 'GET' || r.mode !== 'navigate') return;
+  const home = new URL(r.url).pathname === '/';
+  e.respondWith(fetch(r).then(res => {
+    if (home && res.ok) { const copy = res.clone(); caches.open(C).then(c => c.put('/', copy)); }
+    return res;
+  }).catch(() => caches.match('/')));
+});
+"""
 
 jobs = {}        # download jobs
 info_jobs = {}   # link lookups
@@ -589,11 +730,14 @@ def active_for(table, ip):
         return sum(1 for j in table.values() if j.get("ip") == ip and j["proc"].poll() is None)
 
 
-def start_info(url, ip=""):
+BATCH_MAX = 15   # most videos one batch / playlist may hold
+
+
+def start_info(url, ip="", playlist=False):
     if not valid_url(url):
         return 400, {"error": "Please enter a valid public http(s) link."}
     jid = uuid.uuid4().hex
-    hit = cached_info(url)
+    hit = None if playlist else cached_info(url)
     if hit:
         with lock:
             info_jobs[jid] = {"proc": Finished(), "out": "", "err": "", "finished": None, "cached": hit["payload"]}
@@ -611,10 +755,43 @@ def start_info(url, ip=""):
                             "--print", "%(subtitles)j",
                             "--print", "%(automatic_captions)j",
                             "--print", "%()j", "--", url]
+    if playlist:
+        # just the list of videos (titles, links, lengths): quick and light, nothing is downloaded
+        cmd = YTDLP + ["--yes-playlist", "--flat-playlist", "--playlist-end", str(BATCH_MAX), "-J",
+                       "--no-warnings", "--encoding", "utf-8", "--socket-timeout", "20", "--", url]
     proc = Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 240)  # takes the lock itself
     with lock:
-        info_jobs[jid] = {"proc": proc, "out": out, "err": err, "finished": None, "url": url, "ip": ip}
+        info_jobs[jid] = {"proc": proc, "out": out, "err": err, "finished": None, "url": url, "ip": ip,
+                          "playlist": playlist}
     return 200, {"id": jid}
+
+
+def playlist_payload(text):
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    entries = data.get("entries")
+    if not isinstance(entries, list):
+        entries = [data]   # a single video, not a playlist
+    out = []
+    for e in entries[:BATCH_MAX]:
+        if not isinstance(e, dict):
+            continue
+        u = e.get("webpage_url") or e.get("url") or ""
+        if not str(u).startswith("http") and e.get("ie_key") == "Youtube" and e.get("id"):
+            u = "https://www.youtube.com/watch?v=" + str(e["id"])
+        if not str(u).startswith("http"):
+            continue
+        try:
+            dur = float(e.get("duration") or 0)
+        except (TypeError, ValueError):
+            dur = 0.0
+        out.append({"url": u, "title": str(e.get("title") or u)[:200], "duration": dur})
+    return {"playlist": True, "title": str(data.get("title") or "")[:200], "entries": out,
+            "max": BATCH_MAX, "long": LONG_SECONDS}
 
 
 def info_result(jid):
@@ -640,6 +817,11 @@ def info_result(jid):
     code = job["proc"].returncode
     if code != 0 or not lines:
         return 422, {"error": "No video was found at this link." if code == 0 else last_error(err_text)}
+    if job.get("playlist"):
+        payload = playlist_payload(lines[0])
+        if not payload or not payload["entries"]:
+            return 422, {"error": "No videos were found at this link."}
+        return 200, payload
 
     def parse(i):
         try:
@@ -1140,7 +1322,8 @@ def stay_awake():
 
 
 def housekeeping():
-    last_update = 0.0
+    # first yt-dlp update 10 minutes after start (not during start-up, when the first visitors arrive)
+    last_update = time.time() - 86400 + 600
     while True:
         time.sleep(5)
         now = time.time()
@@ -1193,12 +1376,17 @@ def housekeeping():
 
 
 def update_ytdlp():
+    # the update needs memory too, so it waits for its turn in the same line as lookups and downloads
+    if not lookup_gate.acquire(timeout=1800):
+        return log("yt-dlp update skipped: server busy")
     try:
         r = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--no-cache-dir", "-U", "yt-dlp[default]"],
                            capture_output=True, text=True, timeout=600)
         log("yt-dlp update:", (r.stdout.strip().splitlines() or ["done"])[-1])
     except Exception as e:
         log("yt-dlp update failed:", e)
+    finally:
+        lookup_gate.release()
 
 
 # ---------- web server ----------
@@ -1220,11 +1408,11 @@ class Handler(BaseHTTPRequestHandler):
             return v.split(",")[-1].strip()
         return self.client_address[0]
 
-    def send_body(self, body, ctype, status=200, extra=None):
+    def send_body(self, body, ctype, status=200, extra=None, cache="no-store"):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -1248,15 +1436,75 @@ class Handler(BaseHTTPRequestHandler):
         name = os.path.basename(path)
         ascii_name = re.sub(r"[^\x20-\x7E]", "_", name).replace('"', "")
         size = os.path.getsize(path)
-        self.send_response(200)
+        # Big files: if the connection drops, the browser can resume from where it stopped (HTTP Range).
+        start, end = 0, size - 1
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+        partial = bool(m and (m.group(1) or m.group(2)) and size > 0)
+        if partial:
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2)))
+            if start > end or start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % size)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        self.send_response(206 if partial else 200)
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        if partial:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
         self.send_header("Content-Disposition",
                          "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (ascii_name, urllib.parse.quote(name)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+        if self.command == "HEAD":
+            return
         with open(path, "rb") as f:
-            shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+            f.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = f.read(min(1024 * 1024, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def send_zip(self, ids):
+        """All finished files of a batch in one ZIP, built on the fly (nothing extra is stored on the server)."""
+        files, seen = [], set()
+        for jid in ids[:BATCH_MAX]:
+            with lock:
+                job = jobs.get(jid)
+            path = job and job["file"]
+            if path and os.path.isfile(path):
+                name = os.path.basename(path)
+                base, ext = os.path.splitext(name)
+                n = 2
+                while name.lower() in seen:
+                    name = "%s (%d)%s" % (base, n, ext)
+                    n += 1
+                seen.add(name.lower())
+                files.append((path, name))
+        if not files:
+            return self.send_json(404, {"error": "These files have expired. Please download them again."})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", 'attachment; filename="errordownloads-%s.zip"' % time.strftime("%Y%m%d-%H%M"))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        if self.command == "HEAD":
+            return
+        # videos are already compressed, so they are stored as they are (fast, little CPU)
+        with zipfile.ZipFile(self.wfile, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
+            for path, name in files:
+                zf.write(path, name)
 
     def send_stream(self, sid):
         with lock:
@@ -1347,6 +1595,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path != "/api/chat":
                 return self.send_json(404, {"error": "Not found"})
+            # Spam protection: only the site's own page may use the chat (blocks other websites and most bots).
+            origin = self.headers.get("Origin", "")
+            if origin != SITE_URL and not re.fullmatch(r"https?://(localhost|127\.0\.0\.1)(:\d+)?", origin):
+                self.close_connection = True
+                return self.send_json(403, {"error": "Please use the chat on the errordownloads page."})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
             except ValueError:
@@ -1394,10 +1647,38 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/":
                 if self.command == "GET":
                     track(ip, "visit", self.headers.get("User-Agent", "")[:160])
+                if self.headers.get("If-None-Match", "") == INDEX_ETAG:
+                    # the browser already has this exact page: nothing to send
+                    self.send_response(304)
+                    self.send_header("ETag", INDEX_ETAG)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    return
+                tag = {"ETag": INDEX_ETAG, "Vary": "Accept-Encoding"}
                 if "gzip" in self.headers.get("Accept-Encoding", ""):
                     return self.send_body(INDEX_GZ, "text/html; charset=utf-8",
-                                          extra={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
-                return self.send_body(INDEX, "text/html; charset=utf-8")
+                                          extra=dict(tag, **{"Content-Encoding": "gzip"}), cache="no-cache")
+                return self.send_body(INDEX, "text/html; charset=utf-8", extra=tag, cache="no-cache")
+            if path in ("/privacy", "/terms"):
+                return self.send_body(PRIVACY if path == "/privacy" else TERMS, "text/html; charset=utf-8",
+                                      cache="public, max-age=3600")
+            if path == "/manifest.webmanifest":
+                return self.send_body(MANIFEST, "application/manifest+json", cache="public, max-age=86400")
+            if path == "/sw.js":
+                return self.send_body(SW_JS, "text/javascript; charset=utf-8", cache="no-cache")
+            if path in ("/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/favicon.ico"):
+                size = 512 if path == "/icon-512.png" else 192 if path != "/apple-touch-icon.png" else 180
+                if path == "/favicon.ico":
+                    size = 192   # a PNG works as a favicon in every current browser
+                return self.send_body(icon(size), "image/png", cache="public, max-age=604800")
+            if path == "/api/playlist":
+                if qs.get("id"):
+                    return self.send_json(*info_result(qs["id"]))
+                track(ip, "playlist", qs.get("url", "")[:200])
+                return self.send_json(*start_info(qs.get("url", ""), ip, playlist=True))
+            if path == "/api/zip":
+                ids = [i for i in qs.get("ids", "").split(",") if re.fullmatch(r"[0-9a-f]{32}", i)]
+                return self.send_zip(ids)
             if path == "/robots.txt":
                 return self.send_body(ROBOTS, "text/plain; charset=utf-8")
             if path == "/sitemap.xml":
