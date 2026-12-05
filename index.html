@@ -349,7 +349,18 @@
 <div id="scene"></div>
 <canvas id="fx"></canvas>
 <a id="credit" class="hidden" target="_blank" rel="noopener"></a>
-<div class="cg-noise" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="cg-noise" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="cg-tear" id="cg-tear" aria-hidden="true"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <filter id="cg-shift" x="-5%" y="0" width="110%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence id="cg-turb" type="fractalNoise" baseFrequency="0.00001 0.02" numOctaves="1" seed="3" result="t"/>
+    <feComponentTransfer in="t" result="b">
+      <feFuncR type="discrete" tableValues="0.5 0.5 0.15 0.5 0.85 0.5 0.5 0.3 0.5 0.7 0.5 0.5"/>
+      <feFuncG type="discrete" tableValues="0.5"/>
+    </feComponentTransfer>
+    <feDisplacementMap id="cg-disp" in="SourceGraphic" in2="b" scale="60" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
 <style>
   /* Retro city wallpapers: animated canvas scenes, a slow zoom-settle when a new one fades in, soft vignette and faint scanlines */
   /* Each wallpaper fades in softly, then drifts very slowly closer for its whole 15 seconds (runs on the GPU, no lag) */
@@ -362,8 +373,9 @@
 </style>
 <style id="cyber">
   /* =================== Cyberpunk "RGB Split / Digital Shift" theme ===================
-     Glitch motion is limited to headings, hover effects, images and borders. Body text, numbers and chat
-     replies never move, so everything stays easy to read. "Reduce motion" turns every animation off. */
+     The main title glitches non-stop, the page twitches every couple of seconds and the whole screen tears now
+     and then. Hover effects, images and borders glitch too. The owner chose to keep this running for everyone;
+     people with "reduce motion" only get fewer screen tears. */
   :root {
     --cg-bg: #0a0a0f; --cg-c: #00fff9; --cg-m: #ff00c1; --cg-text: #f0f0f5; --cg-muted: #a9a9bb;
     --cg-ui: "Chakra Petch", "Segoe UI", system-ui, sans-serif; --cg-head: Audiowide, "Chakra Petch", system-ui, sans-serif;
@@ -381,13 +393,67 @@
   h1 { font-family: var(--cg-head); font-weight: 400; letter-spacing: .02em; }
   h1 span, .meta h2 { position: relative; display: inline-block; color: var(--cg-text);
     text-shadow: -1px 0 rgba(0,255,249,.7), 1px 0 rgba(255,0,193,.7), 0 0 18px rgba(0,255,249,.25); }
-  h1 span { background: none; -webkit-text-fill-color: currentColor; filter: none; animation: cg-head 3.6s steps(1) infinite; }
   .meta h2 { display: block; font-family: var(--cg-ui); font-weight: 700; animation: cg-head 3.9s steps(1) infinite; }
   h1 span::before, h1 span::after, .meta h2::before, .meta h2::after {
     content: attr(data-text); position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none;
     text-shadow: none; -webkit-text-fill-color: currentColor; opacity: 0; }
-  h1 span::before, .meta h2::before { color: var(--cg-c); animation: cg-slice-a 3.6s steps(1) infinite; }
-  h1 span::after,  .meta h2::after  { color: var(--cg-m); animation: cg-slice-b 3.6s steps(1) infinite; }
+  .meta h2::before { color: var(--cg-c); animation: cg-slice-a 3.6s steps(1) infinite; }
+  .meta h2::after  { color: var(--cg-m); animation: cg-slice-b 3.6s steps(1) infinite; }
+
+  /* the main title glitches non-stop: it twitches, flickers, and slices of it jump out in cyan and magenta */
+  h1 span { background: none; -webkit-text-fill-color: currentColor; filter: none; color: #fff;
+            text-shadow: 2px 0 var(--cg-m), -2px 0 var(--cg-c), 0 0 18px rgba(0,255,249,.35);
+            animation: cg-jit 2.6s steps(1) infinite, cg-flick 4.3s steps(1) infinite; }
+  h1 span::before { opacity: 1; color: var(--cg-c); animation: cg-sl1 2s steps(1) infinite; }
+  h1 span::after  { opacity: 1; color: var(--cg-m); animation: cg-sl2 1.7s steps(1) infinite; }
+  @keyframes cg-jit {
+    0% { transform: none; } 8% { transform: translate(-2px, 1px); } 10% { transform: none; }
+    31% { transform: skewX(-6deg); } 33% { transform: none; } 52% { transform: translate(3px, 0); } 54% { transform: translate(-1px, -1px); }
+    56% { transform: none; } 77% { transform: skewX(4deg) translateX(-2px); } 79% { transform: none; } 93% { transform: translate(1px, 1px); } 95% { transform: none; } }
+  @keyframes cg-flick { 0% { opacity: 1; } 41% { opacity: .55; } 42% { opacity: 1; } 43% { opacity: .75; } 44% { opacity: 1; } 87% { opacity: .6; } 88% { opacity: 1; } }
+  @keyframes cg-sl1 {
+    0% { clip-path: inset(12% 0 70% 0); transform: translate(-6px, 0); } 9% { clip-path: inset(58% 0 22% 0); transform: translate(5px, 0); }
+    18% { clip-path: inset(80% 0 4% 0); transform: translate(-3px, 0); } 27% { clip-path: inset(100% 0 0 0); }
+    36% { clip-path: inset(30% 0 48% 0); transform: translate(9px, 0); } 45% { clip-path: inset(4% 0 86% 0); transform: translate(-4px, 0); }
+    54% { clip-path: inset(100% 0 0 0); } 63% { clip-path: inset(44% 0 30% 0); transform: translate(-8px, 0); }
+    72% { clip-path: inset(66% 0 12% 0); transform: translate(3px, 0); } 81% { clip-path: inset(100% 0 0 0); }
+    90% { clip-path: inset(20% 0 62% 0); transform: translate(6px, 0); } }
+  @keyframes cg-sl2 {
+    0% { clip-path: inset(64% 0 16% 0); transform: translate(5px, 0); } 11% { clip-path: inset(100% 0 0 0); }
+    22% { clip-path: inset(8% 0 74% 0); transform: translate(-7px, 0); } 33% { clip-path: inset(40% 0 38% 0); transform: translate(4px, 0); }
+    44% { clip-path: inset(86% 0 2% 0); transform: translate(-5px, 0); } 55% { clip-path: inset(100% 0 0 0); }
+    66% { clip-path: inset(24% 0 60% 0); transform: translate(8px, 0); } 77% { clip-path: inset(52% 0 28% 0); transform: translate(-3px, 0); }
+    88% { clip-path: inset(100% 0 0 0); } }
+  /* bigger random bursts on top (set by the script below) */
+  h1 span.on { animation: none; transform: skewX(var(--sk, 0deg)) translateX(var(--mx, 0px)); }
+  h1 span.on::before { animation: none; clip-path: inset(var(--t1, 0) 0 var(--b1, 0) 0); transform: translateX(var(--x1, 0)); }
+  h1 span.on::after  { animation: none; clip-path: inset(var(--t2, 0) 0 var(--b2, 0) 0); transform: translateX(var(--x2, 0)); }
+
+  /* the whole page twitches and splits into cyan/magenta every couple of seconds */
+  main { animation: cg-mjit 3.4s steps(1) infinite; }
+  @keyframes cg-mjit {
+    0% { transform: none; filter: none; }
+    11% { transform: translateX(-2px); filter: drop-shadow(2px 0 rgba(255,0,193,.5)) drop-shadow(-2px 0 rgba(0,255,249,.5)); }
+    13% { transform: none; filter: none; }
+    46% { transform: translateX(2px); filter: drop-shadow(-2px 0 rgba(255,0,193,.5)) drop-shadow(2px 0 rgba(0,255,249,.5)); }
+    48% { transform: translateX(-2px); }
+    50% { transform: none; filter: none; }
+    79% { transform: none; filter: hue-rotate(30deg); }
+    81% { transform: none; filter: none; } }
+  /* full-screen tear: colour bars + a sideways jolt of the page and the city */
+  .cg-tear { position: fixed; inset: 0; z-index: 61; pointer-events: none; display: none; }
+  .cg-tear i { position: absolute; left: 0; right: 0; mix-blend-mode: screen; }
+  .cg-tear.on { display: block; }
+  /* during a tear the page and the city are cut into strips that slide sideways (SVG "digital shift" filter) */
+  body.cg-shake main { animation: none; transform: translate(var(--sx, 0), 0) skewX(var(--sk2, 0deg));
+                       filter: url(#cg-shift) drop-shadow(3px 0 rgba(255,0,193,.6)) drop-shadow(-3px 0 rgba(0,255,249,.6)); }
+  body.cg-shake #scene { transform: translateX(calc(var(--sx, 0px) * -1.5)); filter: url(#cg-shift) hue-rotate(40deg) saturate(1.5); }
+  /* corrupted-video pixel blocks */
+  .cg-tear b { position: absolute; display: block; mix-blend-mode: difference; }
+  /* CRT roll: a faint bright band that slowly rolls down the screen */
+  .cg-noise::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 140px; opacity: .05;
+                      background: linear-gradient(180deg, transparent, #fff 50%, transparent); animation: cg-roll 7s linear infinite; }
+  @keyframes cg-roll { from { transform: translateY(-160px); } to { transform: translateY(110vh); } }
   @keyframes cg-head {
     0%, 85%, 100% { transform: none; text-shadow: -1px 0 rgba(0,255,249,.7), 1px 0 rgba(255,0,193,.7), 0 0 18px rgba(0,255,249,.25); }
     87% { transform: translateX(-2px) skewX(-4deg); text-shadow: -3px 0 rgba(0,255,249,.9), 3px 0 rgba(255,0,193,.9); }
@@ -507,21 +573,18 @@
 
   /* ---------- whole-screen glitch: thin colour bars flash across now and then (text underneath never moves) ---------- */
   .cg-noise { position: fixed; inset: 0; z-index: 59; pointer-events: none; }
-  .cg-noise i { position: absolute; left: 0; right: 0; opacity: 0; mix-blend-mode: screen; animation: cg-nbar 2.9s steps(1) infinite; }
-  .cg-noise i:nth-child(1) { height: 2px;  background: rgba(0,255,249,.45); }
-  .cg-noise i:nth-child(2) { height: 10px; background: rgba(255,0,193,.2); animation-duration: 3.7s; animation-delay: -1.1s; }
-  .cg-noise i:nth-child(3) { height: 4px;  background: rgba(0,255,249,.25); animation-duration: 4.9s; animation-delay: -2.3s; }
+  .cg-noise i { position: absolute; left: 0; right: 0; opacity: 0; mix-blend-mode: screen; animation: cg-nbar 2.8s steps(1) infinite; }
+  .cg-noise i:nth-child(1) { height: 3px;  background: rgba(0,255,249,.55); }
+  .cg-noise i:nth-child(2) { height: 10px; background: rgba(255,0,193,.25); animation-duration: 3.9s; animation-delay: -.8s; }
+  .cg-noise i:nth-child(3) { height: 5px;  background: rgba(0,255,249,.25); animation-duration: 4.7s; animation-delay: -1.9s; }
+  .cg-noise i:nth-child(4) { height: 22px; background: rgba(255,255,255,.06); animation-duration: 2.3s; animation-delay: -.3s; }
   @keyframes cg-nbar {
-    0% { opacity: 0; } 22% { opacity: 1; top: 16%; transform: translateX(-20px); } 24% { opacity: 0; }
-    57% { opacity: 1; top: 67%; transform: translateX(14px); } 59% { opacity: 0; }
-    83% { opacity: 1; top: 39%; transform: none; } 85% { opacity: 0; } }
+    0% { opacity: 0; } 18% { opacity: 1; top: 14%; transform: translateX(-20px); } 21% { opacity: 0; }
+    52% { opacity: 1; top: 66%; transform: translateX(15px); } 54% { opacity: 0; }
+    77% { opacity: 1; top: 37%; transform: none; } 79% { opacity: 1; top: 41%; } 81% { opacity: 0; }
+    93% { opacity: 1; top: 88%; } 95% { opacity: 0; } }
 
   @media (max-width: 560px) { h1 { font-size: 31px; } }
-  @media (prefers-reduced-motion: reduce) {
-    h1 span, .meta h2, .glass::before, .meta img, button, button::after, a, .group, .sp-cell, .cg-noise i,
-    h1 span::before, h1 span::after, .meta h2::before, .meta h2::after { animation: none !important; }
-    .cg-noise { display: none; }
-  }
 </style>
 <script>
 // ======================= Live retro-city wallpapers =======================
@@ -1110,6 +1173,62 @@
 (() => {
   const t = document.getElementById('title');
   new MutationObserver(() => t.setAttribute('data-text', t.textContent)).observe(t, { childList: true, characterData: true, subtree: true });
+
+  // Big random glitch bursts on the main title, and now and then a whole-screen tear with a sideways jolt.
+  const R = (a, b) => a + Math.random() * (b - a);
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // these people get fewer screen tears
+  const h = document.querySelector('h1 span'), tear = document.getElementById('cg-tear'), body = document.body;
+  const turb = document.getElementById('cg-turb'), disp = document.getElementById('cg-disp');
+  const WORD = h.textContent, SYM = '!<>-_\\/[]{}=+*^?#01%&@$';
+  // swap a few letters of the title for glitch symbols
+  const scramble = k => {
+    const c = [...WORD];
+    for (let i = 0; i < k; i++) c[Math.random() * c.length | 0] = SYM[Math.random() * SYM.length | 0];
+    return c.join('');
+  };
+  const setWord = w => { h.textContent = w; h.setAttribute('data-text', w); };
+  function burst() {
+    let n = 3 + (Math.random() * 7 | 0);
+    const step = () => {
+      if (n-- <= 0) { h.classList.remove('on'); setWord(WORD); return; }
+      setWord(Math.random() < .4 ? scramble(1 + (Math.random() * 2 | 0)) : WORD);
+      const s = h.style, a = R(0, 85), b = R(0, 85);
+      s.setProperty('--t1', a + '%'); s.setProperty('--b1', Math.max(0, 100 - a - R(6, 30)) + '%');
+      s.setProperty('--t2', b + '%'); s.setProperty('--b2', Math.max(0, 100 - b - R(6, 30)) + '%');
+      s.setProperty('--x1', R(-14, 14).toFixed(1) + 'px'); s.setProperty('--x2', R(-14, 14).toFixed(1) + 'px');
+      s.setProperty('--sk', (Math.random() < .3 ? R(-12, 12) : 0).toFixed(1) + 'deg');
+      s.setProperty('--mx', (Math.random() < .4 ? R(-4, 4) : 0).toFixed(1) + 'px');
+      h.classList.add('on');
+      setTimeout(step, R(35, 95));
+    };
+    if (!document.hidden) { step(); if (Math.random() < (calm ? .15 : .3)) screenTear(); }
+    setTimeout(burst, R(2500, 6000));
+  }
+  function screenTear() {
+    tear.textContent = '';
+    for (let i = 0; i < 3 + (Math.random() * 4 | 0); i++) {
+      const bar = document.createElement('i');
+      bar.style.cssText = 'top:' + R(0, 100) + '%;height:' + R(2, 26) + 'px;transform:translateX(' + R(-30, 30) + 'px);background:' +
+        ['rgba(0,255,249,.35)', 'rgba(255,0,193,.35)', 'rgba(255,255,255,.18)'][i % 3];
+      tear.appendChild(bar);
+    }
+    for (let i = 0; i < 1 + (Math.random() * 4 | 0); i++) {   // pixel blocks
+      const blk = document.createElement('b');
+      blk.style.cssText = 'left:' + R(0, 95) + '%;top:' + R(0, 97) + '%;width:' + R(16, 140) + 'px;height:' + R(6, 34) + 'px;background:' +
+        ['#00fff9', '#ff00c1', '#ffffff', '#3d3dff'][Math.random() * 4 | 0] + ';opacity:' + R(.25, .55).toFixed(2);
+      tear.appendChild(blk);
+    }
+    // new random strip pattern for the slice-shift every time
+    turb.setAttribute('seed', String(Math.random() * 1000 | 0));
+    turb.setAttribute('baseFrequency', '0.00001 ' + R(.008, .03).toFixed(3));
+    disp.setAttribute('scale', String(R(15, 45) | 0));
+    tear.classList.add('on'); body.classList.add('cg-shake');
+    body.style.setProperty('--sx', R(-6, 6).toFixed(1) + 'px');
+    body.style.setProperty('--sk2', (Math.random() < .3 ? R(-2, 2) : 0).toFixed(1) + 'deg');
+    setTimeout(() => body.style.setProperty('--sx', R(-3, 3).toFixed(1) + 'px'), 60);
+    setTimeout(() => { tear.classList.remove('on'); body.classList.remove('cg-shake'); }, R(110, 190));
+  }
+  setTimeout(burst, 900);
 })();
 </script>
 
