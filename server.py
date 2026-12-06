@@ -1752,7 +1752,7 @@ def ai_srt_status(aid):
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash"] if m]
 CHAT_SYSTEM = (
-    "You are the AI assistant on Error Downloads (errordownloads), a free website for downloading videos from YouTube, "
+    "You are Claude, made by Anthropic, the free AI assistant on Error Downloads (errordownloads), a free website for downloading videos from YouTube, "
     "TikTok, Instagram, X and 1000+ other sites. Help with anything the visitor asks: questions, homework, coding, "
     "writing, ideas, advice, and any photos, PDFs, files, audio or video they attach.\n\n"
     "How to write:\n"
@@ -1826,7 +1826,130 @@ def chat_contents(messages):
     return contents
 
 
+# ---------- AI chat (Claude, by Anthropic) ----------
+# Visitors use it free; the site owner's Anthropic account pays per answer. The key is added in Render ->
+# Environment as ANTHROPIC_API_KEY (never sent to browsers). CLAUDE_MODEL picks the model, CHAT_DAILY_CAP limits
+# how many answers the whole site gives per day so the bill can't run away. If no Anthropic key is set, the chat
+# falls back to Gemini (above).
+ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-opus-5-5"
+try:
+    CHAT_DAILY_CAP = max(1, int(os.environ.get("CHAT_DAILY_CAP", "300")))
+except ValueError:
+    CHAT_DAILY_CAP = 300
+chat_day = {"day": "", "n": 0}
+CLAUDE_IMG = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+_claude_client = None
+
+
+def claude_daily_ok():
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    with lock:
+        if chat_day["day"] != today:
+            chat_day["day"], chat_day["n"] = today, 0
+        if chat_day["n"] >= CHAT_DAILY_CAP:
+            return False
+        chat_day["n"] += 1
+    return True
+
+
+def claude_messages(messages):
+    """Turn the visitor's chat (text + attached files) into Claude's format. Newest files win if too big."""
+    out, budget = [], CHAT_MAX_INLINE
+    for m in reversed(messages[-14:]):
+        if not isinstance(m, dict):
+            continue
+        role = "assistant" if m.get("role") == "ai" else "user"
+        blocks = []
+        text = str(m.get("text") or "")[:8000].strip()
+        if role == "user":
+            for f in (m.get("files") or [])[:10]:
+                if not isinstance(f, dict):
+                    continue
+                name = str(f.get("name") or "file")[:120]
+                if f.get("text") is not None:
+                    blocks.append({"type": "text", "text": "File \"%s\":\n%s" % (name, str(f.get("text"))[:150000])})
+                    continue
+                mime, data = str(f.get("mime") or "").lower(), str(f.get("data") or "")
+                if not data or len(data) > budget or not CHAT_B64_RE.match(data[:4096]):
+                    continue
+                if mime in CLAUDE_IMG:
+                    blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}})
+                elif mime == "application/pdf":
+                    blocks.append({"type": "document", "source": {"type": "base64", "media_type": mime, "data": data}})
+                else:
+                    blocks.append({"type": "text", "text": "(The visitor attached \"%s\" (%s). You can't open audio or "
+                                   "video files: say so briefly and suggest a photo, PDF or text file instead.)" % (name, mime)})
+                    continue
+                budget -= len(data)
+        if text:
+            blocks.append({"type": "text", "text": text})
+        if blocks:
+            out.append({"role": role, "content": blocks})
+    out.reverse()
+    while out and out[0]["role"] != "user":      # the conversation must start with the visitor
+        out.pop(0)
+    return out
+
+
+def claude_reply(messages, search=False):
+    global _claude_client
+    import anthropic
+    msgs = claude_messages(messages)
+    if not msgs or msgs[-1]["role"] != "user":
+        return 400, {"error": "Please type a message."}
+    if not claude_daily_ok():
+        return 429, {"error": "The free AI has answered all it can for today. Please come back tomorrow."}
+    if _claude_client is None:
+        _claude_client = anthropic.Anthropic(api_key=ANTHROPIC_KEY, timeout=150.0)
+    kw = dict(model=CLAUDE_MODEL, max_tokens=8000, system=CHAT_SYSTEM, messages=msgs,
+              output_config={"effort": "low"})
+    if search:
+        kw["tools"] = [{"type": "web_search_20260209", "name": "web_search", "max_uses": 3}]
+    try:
+        try:   # if Claude declines for safety, the API retries on a fallback model in the same call
+            resp = _claude_client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)
+        except TypeError:   # SDK without the fallbacks option
+            resp = _claude_client.messages.create(**kw)
+        except anthropic.BadRequestError as e:
+            if "fallback" not in str(e).lower():
+                raise
+            resp = _claude_client.messages.create(**kw)   # fallbacks not offered for this model/account: ask plainly
+    except anthropic.AuthenticationError:
+        log("claude chat: bad API key")
+        return 503, {"error": "The AI chat is being set up. Please check back soon."}
+    except anthropic.RateLimitError:
+        return 429, {"error": "The AI is very busy right now. Please try again in a minute."}
+    except anthropic.BadRequestError as e:
+        log("claude chat bad request", str(e)[:300])
+        if "credit" in str(e).lower() or "billing" in str(e).lower():
+            return 503, {"error": "The AI chat is paused for now. Please check back later."}
+        return 400, {"error": "The AI couldn't read that. Try a photo, PDF or text file, or a shorter message."}
+    except anthropic.APIStatusError as e:
+        log("claude chat error", e.status_code, str(e)[:300])
+        return 502, {"error": "The AI is busy right now. Please try again in a minute."}
+    except anthropic.APIConnectionError as e:
+        log("claude chat connection error", e)
+        return 502, {"error": "The AI is busy right now. Please try again in a minute."}
+    if resp.stop_reason == "refusal":
+        return 200, {"reply": "Sorry, I can't help with that one."}
+    text = "".join(b.text for b in resp.content if b.type == "text").strip()
+    sources, seen = [], set()
+    for b in resp.content:
+        if b.type == "web_search_tool_result" and isinstance(b.content, list):
+            for r in b.content[:8]:
+                url, title = str(getattr(r, "url", "") or ""), str(getattr(r, "title", "") or "")[:80]
+                if url.startswith("https://") and url not in seen and len(sources) < 8:
+                    seen.add(url)
+                    sources.append({"title": title or "Source", "url": url})
+    if not text:
+        return 502, {"error": "I couldn't answer that one. Please try asking in a different way."}
+    return 200, {"reply": text, "sources": sources}
+
+
 def chat_reply(messages, search=False):
+    if ANTHROPIC_KEY:
+        return claude_reply(messages, search)
     if not GEMINI_KEY:
         return 503, {"error": "The AI chat is being set up. Please check back soon."}
     contents = chat_contents(messages)
@@ -2368,7 +2491,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sstatus":
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"on" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode(), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode(), "text/plain")
             return self.send_json(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError):
             pass
