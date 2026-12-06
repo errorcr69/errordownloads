@@ -278,6 +278,7 @@ BOT_UA = re.compile(r"bot|crawl|spider|facebookexternalhit|Go-http-client|curl|p
 bot_ips = {}          # ip -> time we saw it identify as a bot
 last_seen = {}        # ip -> last time it did anything
 alert_queue = []
+alert_ready = threading.Event()   # set as soon as there is something to send
 
 
 def queue_alert(ip, kind, detail):
@@ -301,6 +302,7 @@ def queue_alert(ip, kind, detail):
         line = "%s %s %s - %s" % (icon, kind, ip, detail[:120])
     alert_queue.append(line)
     del alert_queue[:-60]
+    alert_ready.set()
 
 
 def _recv_exact(s, n):
@@ -343,7 +345,9 @@ def ntfy_post(body, headers, via_warp):
 
 def phone_alerts():
     while True:
-        time.sleep(20)                 # group events from the last 20 seconds into one notification
+        alert_ready.wait()             # sleep until something happens, then send almost at once
+        time.sleep(1.5)                # a short pause so events that come together arrive as one notification
+        alert_ready.clear()
         if not NTFY_TOPIC:
             continue
         with visit_lock:
@@ -352,7 +356,8 @@ def phone_alerts():
             continue
         title = "errordownloads: " + (lines[0].split(" ")[1] + " " + lines[0].split(" ")[2] if len(lines) == 1 else "%d new events" % len(lines))
         body = "\n".join(lines)[:3800].encode("utf-8")
-        headers = {"Title": title.encode("ascii", "ignore").decode(), "Tags": "globe_with_meridians", "Click": SITE_URL + "/"}
+        headers = {"Title": title.encode("ascii", "ignore").decode(), "Tags": "globe_with_meridians", "Click": SITE_URL + "/",
+                   "Priority": "high"}     # pops up on the screen straight away
         errors = []
         for via_warp in ([True, False] if warp_up() else [False]):
             try:
@@ -365,7 +370,8 @@ def phone_alerts():
             with visit_lock:
                 alert_queue[:0] = lines          # keep them for the next try
                 del alert_queue[:-60]
-            time.sleep(40)
+                alert_ready.set()
+            time.sleep(30)
 
 
 def mail_digest():
