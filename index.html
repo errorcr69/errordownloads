@@ -1409,6 +1409,7 @@ $('form').onsubmit = async e => {
 let videoFormats = [];   // [{h, fps, webm, vc, hdr}]
 let captionList = [];    // [{code, name, auto}]
 let maxAbr = 0;          // best audio bitrate the source has (kbps)
+let audioSize = 0;       // bytes of the best audio track (0 = unknown)
 const AUDIO_RATES = [320, 256, 192, 128, 96, 64];
 const STD_FPS = [120, 60, 50, 30, 25, 24];
 const CODECS = [
@@ -1448,7 +1449,11 @@ function renderInfo({ meta, formats, captions }) {
   videoFormats = (formats || [])
     .filter(f => f && typeof f.height === 'number' && f.height >= 100 && f.vcodec !== 'none')
     .map(f => ({ h: f.height, fps: typeof f.fps === 'number' ? Math.round(f.fps) : null, webm: f.ext === 'webm',
-                 vc: codecFamily(f.vcodec), hdr: !!f.dynamic_range && f.dynamic_range !== 'SDR' }));
+                 vc: codecFamily(f.vcodec), hdr: !!f.dynamic_range && f.dynamic_range !== 'SDR',
+                 size: f.filesize || f.filesize_approx || 0, both: !!f.acodec && f.acodec !== 'none' }));
+  // size of the best audio track, added to each video size so the estimate is for the whole file
+  audioSize = Math.max(0, ...(formats || []).filter(f => f && f.vcodec === 'none' && f.acodec && f.acodec !== 'none')
+    .map(f => f.filesize || f.filesize_approx || 0));
   maxAbr = Math.round(Math.max(0, ...(formats || [])
     .filter(f => f && f.acodec && f.acodec !== 'none' && typeof f.abr === 'number').map(f => f.abr)));
   captionList = Array.isArray(captions) ? captions : [];
@@ -1514,8 +1519,18 @@ function renderOptions() {
   show($('grp-video'), isVideo);
   show($('grp-audio'), sel.type !== 'mute');
   if (isVideo) {
-    chips('o-res', [{ v: 'best', label: 'Best', note: hs.length ? resLabel(hs[0]) : '' }]
-      .concat(hs.map(h => ({ v: h, label: resLabel(h), note: h >= 1440 ? h + 'p' : '' }))), sel.q, v => {
+    // rough file size for each resolution, so big downloads are no surprise (long videos at Best can be GBs)
+    const sizeAt = h => {
+      let c = at(h).filter(f => f.size);
+      if (sel.fmt === 'mp4' && c.some(f => f.vc === 'h264')) c = c.filter(f => f.vc === 'h264');
+      if (!c.length) return '';
+      const f = c.reduce((a, b) => ((b.fps || 0) > (a.fps || 0) || ((b.fps || 0) === (a.fps || 0) && b.size > a.size)) ? b : a);
+      const total = f.size + (f.both || sel.type === 'mute' ? 0 : audioSize);
+      return '&asymp;' + fmtSize(total);   // shown with innerHTML by chips()
+    };
+    const note = (...p) => p.filter(Boolean).join(' · ');
+    chips('o-res', [{ v: 'best', label: 'Best', note: hs.length ? note(resLabel(hs[0]), sizeAt(hs[0])) : '' }]
+      .concat(hs.map(h => ({ v: h, label: resLabel(h), note: note(h >= 1440 ? h + 'p' : '', sizeAt(h)) }))), sel.q, v => {
       sel.q = String(v);
       const top = fpsAt(targetHeight())[0];
       if (sel.fps !== 'best' && top && Number(sel.fps) > top) sel.fps = 'best';
