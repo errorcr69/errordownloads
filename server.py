@@ -212,7 +212,8 @@ download_gate = threading.BoundedSemaphore(STREAM_SLOTS)   # used by streams
 waiting = {"lookup": 0, "download": 0}
 PER_IP_ACTIVE = 3         # lookups or downloads one visitor may have going at once
 RATE_LIMITS = {           # kind -> (most requests, per this many seconds) for each visitor
-    "lookup": (40, 600), "download": (20, 600), "chat": (20, 600), "speedlog": (10, 600)}
+    "lookup": (40, 600), "download": (20, 600), "chat": (20, 600), "speedlog": (10, 600),
+    "ai": (8, 3600)}   # AI captions use a small free daily allowance, so fewer per visitor
 MIN_FREE_DISK = 800 * 1024 * 1024   # refuse new saved downloads below this much free disk space
 BUSY = "The server is very busy right now. Please try again in a few minutes."
 rate_hits = {}            # (ip, kind) -> recent request times
@@ -965,7 +966,8 @@ def info_result(jid):
     meta = parse(0)
     video_lang = meta.get("language") if isinstance(meta, dict) else None
     payload = {"meta": meta, "formats": parse(1),
-               "captions": caption_list(lines[2] if len(lines) > 2 else "", lines[3] if len(lines) > 3 else "", video_lang)}
+               "captions": caption_list(lines[2] if len(lines) > 2 else "", lines[3] if len(lines) > 3 else "", video_lang),
+               "ai_subs": bool(GROQ_KEY)}
     jpath = None
     if len(lines) > 4 and lines[4].startswith("{"):
         jpath = os.path.join(WORK, "cache-" + uuid.uuid4().hex + ".info.json")
@@ -1045,7 +1047,12 @@ def start_download(qs, ip=""):
                             "--progress-template", "download:[P]%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
                             "--ffmpeg-location", os.path.dirname(FFMPEG) if os.path.isabs(FFMPEG) else FFMPEG]
     cmd += quality_args(o)
-    if is_video:
+    # AI captions: made after the download from the video's own sound (subs=ai, or ai-en for English)
+    ai = is_video and not o["mute"] and qs.get("subs") in ("ai", "ai-en") and bool(GROQ_KEY)
+    if ai and not rate_ok(ip, "ai"):
+        shutil.rmtree(d, ignore_errors=True)
+        return 429, {"error": "You've made a lot of AI captions. Please wait an hour, or download without AI captions."}
+    if is_video and not ai:
         cmd += sub_args(qs.get("subs", ""), qs.get("subsAuto", ""))
     cmd += extra_args(qs, o["fmt"])
     cmd += ["--", url]
@@ -1061,7 +1068,8 @@ def start_download(qs, ip=""):
             fast = None
     job = {"proc": Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, fast), err, 900),
            "dir": d, "out": out, "err": err, "finished": None, "ip": ip,
-           "source": None, "file": None, "lock": threading.Lock(),
+           "source": None, "file": None, "lock": threading.Lock(), "srt": None,
+           "ai": {"state": "new", "percent": 0, "detail": "", "tr": qs.get("subs") == "ai-en", "note": None} if ai else None,
            "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None} if o["conv"] else None}
     with lock:
         jobs[jid] = job
@@ -1269,6 +1277,29 @@ def convert_status(job):
 
 
 def get_status(jid):
+    code, st = _download_status(jid)
+    if st.get("state") != "done":
+        return code, st
+    with lock:
+        job = jobs.get(jid)
+    ai = job and job.get("ai")
+    if not ai:
+        return code, st
+    with job["lock"]:
+        if ai["state"] == "new":
+            ai["state"] = "running"
+            threading.Thread(target=ai_for_job, args=(job,), daemon=True).start()
+        if ai["state"] == "running":
+            return 200, {"state": "subtitles", "percent": ai["percent"], "detail": ai["detail"]}
+    st = done_payload(job["file"])   # the file changed: it has the captions inside now
+    if ai.get("note"):
+        st["note"] = ai["note"]
+    if job.get("srt") and os.path.isfile(job["srt"]):
+        st["srt"] = True
+    return 200, st
+
+
+def _download_status(jid):
     with lock:
         job = jobs.get(jid)
     if not job:
@@ -1308,6 +1339,292 @@ def get_status(jid):
                     return 200, done_payload(job["file"])
             return 200, convert_status(job)
         return 200, {"state": state, "percent": percent, "speed": speed, "eta": eta, "stage": max(stage, 1)}
+
+
+# ---------- AI captions (Groq Whisper, free plan) ----------
+# When a video has no captions, its sound is sent to Groq's free Whisper speech-to-text and turned into
+# subtitles. The key is added by the site owner in Render -> Environment as GROQ_API_KEY (free at
+# console.groq.com). It stays on the server. Free plan: files up to 25 MB, a few hours of audio per day.
+GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+GROQ_URL = "https://api.groq.com/openai/v1/audio/"
+AI_MAX_SECONDS = 4 * 3600      # longest video we make AI captions for
+AI_CHUNK_SECONDS = 1800        # 30 min of 16 kbps mono sound is ~3.6 MB, far below the 25 MB limit
+LANG3 = {"english": "eng", "en": "eng", "hindi": "hin", "hi": "hin", "bengali": "ben", "bn": "ben", "urdu": "urd",
+         "ur": "urd", "tamil": "tam", "ta": "tam", "telugu": "tel", "te": "tel", "marathi": "mar", "mr": "mar",
+         "gujarati": "guj", "gu": "guj", "punjabi": "pan", "pa": "pan", "kannada": "kan", "kn": "kan",
+         "malayalam": "mal", "ml": "mal", "nepali": "nep", "ne": "nep", "spanish": "spa", "es": "spa",
+         "french": "fra", "fr": "fra", "german": "deu", "de": "deu", "italian": "ita", "it": "ita",
+         "portuguese": "por", "pt": "por", "russian": "rus", "ru": "rus", "japanese": "jpn", "ja": "jpn",
+         "korean": "kor", "ko": "kor", "chinese": "zho", "zh": "zho", "arabic": "ara", "ar": "ara",
+         "turkish": "tur", "tr": "tur", "indonesian": "ind", "id": "ind", "vietnamese": "vie", "vi": "vie"}
+ai_jobs = {}   # id -> separate ".srt only" jobs (used for long videos that are streamed, not saved)
+
+
+class AiError(Exception):
+    """A problem with a message that can be shown to the visitor as it is."""
+
+
+def media_seconds(path):
+    try:
+        r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                           capture_output=True, text=True, timeout=60)
+        return float(r.stdout.strip() or 0)
+    except Exception:
+        return 0.0
+
+
+def groq_audio(kind, fields, audio_path):
+    """Send one piece of sound to Groq (kind: transcriptions or translations). Waits and retries when busy."""
+    import urllib.request
+    import urllib.error
+    boundary = uuid.uuid4().hex
+    with open(audio_path, "rb") as f:
+        audio = f.read()
+    body = b"".join(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (boundary, k, v)).encode()
+                    for k, v in fields.items())
+    body += ('--%s\r\nContent-Disposition: form-data; name="file"; filename="audio.ogg"\r\n'
+             'Content-Type: audio/ogg\r\n\r\n' % boundary).encode() + audio + ("\r\n--%s--\r\n" % boundary).encode()
+    for attempt in range(4):
+        req = urllib.request.Request(GROQ_URL + kind, data=body, method="POST", headers={
+            "Authorization": "Bearer " + GROQ_KEY, "Content-Type": "multipart/form-data; boundary=" + boundary,
+            "User-Agent": "errordownloads/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:300].decode("utf-8", "replace")
+            if e.code == 429:
+                try:
+                    wait = float(e.headers.get("retry-after") or 20)
+                except ValueError:
+                    wait = 20
+                if wait <= 90 and attempt < 3:
+                    time.sleep(wait + 1)
+                    continue
+                log("AI captions: Groq limit reached", detail)
+                raise AiError("The free AI captions limit is used up for now. Please try again later.")
+            if e.code >= 500 and attempt < 3:
+                time.sleep(5)
+                continue
+            log("AI captions: Groq error", e.code, detail)
+            raise AiError("The AI captions service couldn't do this one (error %d)." % e.code)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if attempt < 3:
+                time.sleep(5)
+                continue
+            log("AI captions: can't reach Groq", e)
+            raise AiError("Couldn't reach the AI captions service. Please try again later.")
+    raise AiError("The AI captions service is busy. Please try again later.")
+
+
+def _srt_time(t):
+    ms = int(round(max(t, 0) * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+
+
+def _two_lines(text):
+    if len(text) <= 42 or " " not in text:
+        return text
+    mid = len(text) // 2
+    cut = min((i for i, ch in enumerate(text) if ch == " "), key=lambda i: abs(i - mid))
+    return text[:cut] + "\n" + text[cut + 1:]
+
+
+def _cues(segments, offset):
+    """Whisper's pieces -> subtitle cues of at most two short lines, skipping made-up text in silence."""
+    out = []
+    for s in segments:
+        text = " ".join(str(s.get("text") or "").split())
+        if not text:
+            continue
+        if (s.get("no_speech_prob") or 0) > 0.6 and (s.get("avg_logprob") or 0) < -1.0:
+            continue
+        a = float(s.get("start") or 0) + offset
+        b = max(float(s.get("end") or 0) + offset, a + 0.5)
+        pieces, cur = [], ""
+        for w in text.split(" "):
+            if cur and len(cur) + 1 + len(w) > 84:
+                pieces.append(cur)
+                cur = w
+            else:
+                cur = (cur + " " + w).strip()
+        if cur:
+            pieces.append(cur)
+        total, t = sum(len(p) for p in pieces) or 1, a
+        for p in pieces:
+            d = (b - a) * len(p) / total
+            out.append((t, t + d, _two_lines(p)))
+            t += d
+    return out
+
+
+def make_srt(media, workdir, translate, st):
+    """Listen to a video/audio file with AI and return (subtitles as .srt text, spoken language).
+    st is a dict that gets "percent" and "detail" updates for the progress bar."""
+    if not GROQ_KEY:
+        raise AiError("AI captions are not turned on on this site.")
+    total = media_seconds(media)
+    if total > AI_MAX_SECONDS:
+        raise AiError("This video is too long for AI captions (4 hours at most).")
+    st.update(percent=3, detail="Getting the sound ready…")
+    pattern = os.path.join(workdir, "aicap-%03d.ogg")
+    r = subprocess.run(NICE + [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", media, "-map", "0:a:0", "-vn",
+                               "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "16k", "-f", "segment",
+                               "-segment_time", str(AI_CHUNK_SECONDS), "-reset_timestamps", "1", pattern],
+                       capture_output=True, text=True, timeout=3600)
+    chunks = sorted(os.path.join(workdir, f) for f in os.listdir(workdir) if re.fullmatch(r"aicap-\d{3}\.ogg", f))
+    try:
+        if r.returncode != 0 or not chunks:
+            if "matches no streams" in (r.stderr or "") or "does not contain any stream" in (r.stderr or ""):
+                raise AiError("This video has no sound, so there's nothing for the AI to write down.")
+            log("AI captions: ffmpeg failed", (r.stderr or "")[-300:])
+            raise AiError("Couldn't read the sound of this video for AI captions.")
+        cues, offset, lang = [], 0.0, ""
+        for i, c in enumerate(chunks):
+            st.update(percent=round(10 + 85 * i / len(chunks), 1),
+                      detail="AI is listening…" + (" part %d of %d" % (i + 1, len(chunks)) if len(chunks) > 1 else ""))
+            fields = {"model": "whisper-large-v3" if translate else "whisper-large-v3-turbo",
+                      "response_format": "verbose_json", "temperature": "0"}
+            res = groq_audio("translations" if translate else "transcriptions", fields, c)
+            lang = lang or ("english" if translate else str(res.get("language") or ""))
+            cues += _cues(res.get("segments") or [], offset)
+            offset += media_seconds(c) or AI_CHUNK_SECONDS
+    finally:
+        for c in chunks:
+            try:
+                os.remove(c)
+            except OSError:
+                pass
+    if not cues:
+        raise AiError("The AI didn't hear any speech in this video.")
+    st.update(percent=97, detail="Writing the captions…")
+    srt = "".join("%d\n%s --> %s\n%s\n\n" % (n + 1, _srt_time(a), _srt_time(b), t) for n, (a, b, t) in enumerate(cues))
+    return srt, lang.lower()
+
+
+def ai_for_job(job):
+    """Saved downloads with AI captions: make them, then put them inside the video as a track."""
+    ai = job["ai"]
+    try:
+        src = job["file"]
+        srt, lang = make_srt(src, job["dir"], ai["tr"], ai)
+        base, ext = os.path.splitext(src)
+        ext = ext.lstrip(".").lower()
+        srt_path = base + ".srt"
+        with open(srt_path, "w", encoding="utf-8") as f:
+            f.write(srt)
+        job["srt"] = srt_path
+        ai.update(percent=98, detail="Adding the captions to the video…")
+        try:
+            r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "s", "-show_entries", "stream=index",
+                                "-of", "csv=p=0", src], capture_output=True, text=True, timeout=60)
+            n = len([l for l in r.stdout.splitlines() if l.strip()])
+        except Exception:
+            n = 0
+        tmp = base + ".aicap." + ext
+        title = "AI captions" + (" (%s)" % lang.title() if len(lang) > 2 else "")
+        cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-i", srt_path, "-map", "0", "-map", "1:0",
+               "-c", "copy", "-c:s", {"mp4": "mov_text", "webm": "webvtt"}.get(ext, "srt"),
+               "-metadata:s:s:%d" % n, "title=" + title, "-disposition:s:%d" % n, "default"]
+        if LANG3.get(lang):
+            cmd += ["-metadata:s:s:%d" % n, "language=" + LANG3[lang]]
+        if ext == "mp4":
+            cmd += ["-movflags", "+faststart"]
+        r = subprocess.run(NICE + cmd + [tmp], capture_output=True, text=True, timeout=1800)
+        if r.returncode != 0 or not os.path.isfile(tmp):
+            log("AI captions: could not embed", (r.stderr or "")[-300:])
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            ai["note"] = "The AI captions couldn't be put inside this video, but you can download them as a .srt file."
+        else:
+            os.replace(tmp, src)
+    except AiError as e:
+        ai["note"] = str(e)
+    except Exception:
+        log("AI captions failed:", traceback.format_exc())
+        ai["note"] = "AI captions failed this time. The video itself is fine."
+    finally:
+        ai["state"] = "finished"
+
+
+def start_ai_srt(qs, ip=""):
+    """Long videos are streamed, not saved, so their AI captions are made separately as a .srt file."""
+    url = qs.get("url", "")
+    if not GROQ_KEY:
+        return 404, {"error": "AI captions are not turned on on this site."}
+    if not valid_url(url):
+        return 400, {"error": "Please enter a valid public http(s) link."}
+    if not rate_ok(ip, "ai"):
+        return 429, {"error": "You've made a lot of AI captions. Please wait an hour and try again."}
+    hit = cached_info(url)
+    if not (hit and hit["json"] and hit["attempt"] and os.path.exists(hit["json"])):
+        return 410, {"error": "Please press Fetch again, then try AI captions."}
+    aid = uuid.uuid4().hex
+    d = os.path.join(WORK, "ai-" + aid)
+    os.makedirs(d)
+    out, err = os.path.join(d, "yt.out"), os.path.join(d, "yt.err")
+    fast_path = os.path.join(d, "info.json")
+    try:
+        shutil.copyfile(hit["json"], fast_path)
+        with open(fast_path, encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        shutil.rmtree(d, ignore_errors=True)
+        return 410, {"error": "Please press Fetch again, then try AI captions."}
+    title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", info.get("title") or "video").strip()[:110] or "video"
+    vid_id = re.sub(r"[^\w-]", "", str(info.get("id") or ""))[:20]
+    name = ("%s [%s]" % (title, vid_id) if vid_id else title) + ".srt"
+    # the smallest sound track is plenty for speech
+    cmd = YTDLP + COMMON + ["--newline", "-f", "ba[abr<=96]/wa/ba/w", "-P", d, "-o", "sound.%(ext)s", "--", url]
+    proc = Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, (fast_path, hit["attempt"])), err, 900)
+    j = {"proc": proc, "dir": d, "ip": ip, "state": "downloading", "percent": 0, "detail": "Getting the sound…",
+         "error": None, "srt": None, "name": name, "t": time.time(), "tr": qs.get("tr") == "1"}
+    with lock:
+        ai_jobs[aid] = j
+    threading.Thread(target=_ai_srt_worker, args=(j, err), daemon=True).start()
+    return 200, {"id": aid}
+
+
+def _ai_srt_worker(j, err):
+    try:
+        while j["proc"].poll() is None:
+            j["state"] = "queued" if getattr(j["proc"], "queued", False) else "downloading"
+            time.sleep(1)
+        if j["proc"].returncode != 0:
+            raise AiError(last_error(read_text(err)))
+        sound = [os.path.join(j["dir"], f) for f in os.listdir(j["dir"]) if f.startswith("sound.")
+                 and not f.endswith((".part", ".ytdl"))]
+        if not sound:
+            raise AiError("Couldn't get the sound of this video.")
+        j["state"] = "listening"
+        srt, _ = make_srt(sound[0], j["dir"], j["tr"], j)
+        path = os.path.join(j["dir"], "captions.srt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(srt)
+        for s in sound:
+            try:
+                os.remove(s)
+            except OSError:
+                pass
+        j.update(srt=path, state="done", percent=100)
+    except AiError as e:
+        j.update(state="error", error=str(e))
+    except Exception:
+        log("AI captions (.srt) failed:", traceback.format_exc())
+        j.update(state="error", error="AI captions failed this time. Please try again.")
+
+
+def ai_srt_status(aid):
+    with lock:
+        j = ai_jobs.get(aid)
+    if not j:
+        return 404, {"state": "error", "error": "This has expired. Please start again."}
+    return 200, {k: j[k] for k in ("state", "percent", "detail", "error", "name")}
 
 
 # ---------- AI chat (Google Gemini, free plan) ----------
@@ -1483,7 +1800,7 @@ def housekeeping():
             infos = list(info_jobs.items())
         for jid, j in items:
             conv_busy = j["conv"] and j["conv"]["proc"] and j["conv"]["proc"].poll() is None
-            if conv_busy:
+            if conv_busy or (j.get("ai") and j["ai"]["state"] == "running"):
                 j["finished"] = None
             elif j["proc"].poll() is not None and not j["finished"]:
                 j["finished"] = now
@@ -1509,6 +1826,11 @@ def housekeeping():
             dead = [stream_jobs.pop(s) for s in old_streams]
         for j in dead:
             drop_cache_file(j["json"])
+        with lock:   # separate AI caption (.srt) jobs: kept an hour
+            old_ai = [a for a, j in ai_jobs.items() if now - j["t"] > 3600 and j["state"] in ("done", "error")]
+            dead_ai = [ai_jobs.pop(a) for a in old_ai]
+        for j in dead_ai:
+            shutil.rmtree(j["dir"], ignore_errors=True)
         for jid, j in infos:
             if j["proc"].poll() is not None and not j["finished"]:
                 j["finished"] = now
@@ -1574,13 +1896,13 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status, obj):
         self.send_body(json.dumps(obj, separators=(",", ":")).encode("utf-8"), "application/json; charset=utf-8", status)
 
-    def send_file(self, jid):
+    def send_file(self, jid, srt=False, ai_id=None):
         with lock:
-            job = jobs.get(jid)
-        path = job and job["file"]
+            job = ai_jobs.get(ai_id) if ai_id else jobs.get(jid)
+        path = job and (job.get("srt") if srt else job["file"])
         if not path or not os.path.isfile(path):
             return self.send_json(404, {"error": "File not ready or expired."})
-        name = os.path.basename(path)
+        name = job["name"] if ai_id else os.path.basename(path)
         ascii_name = re.sub(r"[^\x20-\x7E]", "_", name).replace('"', "")
         size = os.path.getsize(path)
         # Big files: if the connection drops, the browser can resume from where it stopped (HTTP Range).
@@ -1860,13 +2182,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status":
                 return self.send_json(*get_status(qs.get("id", "")))
             if path == "/api/file":
-                return self.send_file(qs.get("id", ""))
+                return self.send_file(qs.get("id", ""), srt=qs.get("srt") == "1")
+            if path == "/api/aisubs":   # AI captions as a separate .srt file (long, streamed videos)
+                if qs.get("id") and qs.get("file") == "1":
+                    return self.send_file("", srt=True, ai_id=qs["id"])
+                if qs.get("id"):
+                    return self.send_json(*ai_srt_status(qs["id"]))
+                track(ip, "ai captions", qs.get("url", "")[:200])
+                return self.send_json(*start_ai_srt(qs, ip))
             if path == "/api/stream":
                 return self.send_stream(qs.get("id", ""))
             if path == "/api/sstatus":
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"on" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode(), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"on" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode(), "text/plain")
             return self.send_json(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError):
             pass
