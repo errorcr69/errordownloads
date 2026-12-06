@@ -1832,7 +1832,7 @@ def chat_contents(messages):
 # how many answers the whole site gives per day so the bill can't run away. If no Anthropic key is set, the chat
 # falls back to Gemini (above).
 ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-opus-5-5"
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-haiku-5-5"   # fast and cheap; "claude-opus-5-5" is the strongest
 try:
     CHAT_DAILY_CAP = max(1, int(os.environ.get("CHAT_DAILY_CAP", "300")))
 except ValueError:
@@ -1904,11 +1904,15 @@ def claude_reply(messages, search=False):
         _claude_client = anthropic.Anthropic(api_key=ANTHROPIC_KEY, timeout=150.0)
     kw = dict(model=CLAUDE_MODEL, max_tokens=8000, system=CHAT_SYSTEM, messages=msgs,
               output_config={"effort": "low"})
+    haiku = "haiku" in CLAUDE_MODEL   # Haiku: the basic web search tool, and no server-side refusal fallback
     if search:
-        kw["tools"] = [{"type": "web_search_20260209", "name": "web_search", "max_uses": 3}]
+        kw["tools"] = [{"type": "web_search_20250305" if haiku else "web_search_20260209", "name": "web_search", "max_uses": 3}]
     try:
         try:   # if Claude declines for safety, the API retries on a fallback model in the same call
-            resp = _claude_client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)
+            if haiku:
+                resp = _claude_client.messages.create(**kw)
+            else:
+                resp = _claude_client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)
         except TypeError:   # SDK without the fallbacks option
             resp = _claude_client.messages.create(**kw)
         except anthropic.BadRequestError as e:
