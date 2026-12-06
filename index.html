@@ -1449,7 +1449,8 @@ const CODECS = [
 const CODEC_NAME = { h264: 'H.264', h265: 'H.265', vp9: 'VP9', av1: 'AV1' };
 const codecFamily = v => !v ? null : /^(avc|h264)/i.test(v) ? 'h264' : /^(hev|hvc|h265)/i.test(v) ? 'h265'
   : /^vp0?9/i.test(v) ? 'vp9' : /^av01/i.test(v) ? 'av1' : null;
-const freshSel = () => ({ type: 'video', q: 'best', fps: 'best', fmt: 'mp4', aq: 'best', subs: false, lang: '', vc: 'auto', hdr: 'best',
+let aiSubs = false;      // the server can make AI captions (Groq Whisper) when a video has none
+const freshSel = () => ({ type: 'video', q: 'best', fps: 'best', fmt: 'mp4', aq: 'best', subs: false, lang: '', ai: false, aiLang: 'orig', vc: 'auto', hdr: 'best',
                           trim: false, start: '', end: '', meta: false, sponsor: false });
 let sel = freshSel();
 let isYoutube = false;
@@ -1464,7 +1465,8 @@ function trimValid() {
 }
 const resLabel = h => h >= 4320 ? '8K' : h >= 2160 ? '4K' : h >= 1440 ? '2K' : h + 'p';
 
-function renderInfo({ meta, formats, captions }) {
+function renderInfo({ meta, formats, captions, ai_subs }) {
+  aiSubs = !!ai_subs;
   meta = meta || {};
   $('title').textContent = meta.title || 'Untitled';
   $('thumb').src = meta.thumbnail || '';
@@ -1631,13 +1633,29 @@ function renderOptions() {
   show($('row-subs'), isVideo);
   const lang = $('o-lang');
   if (isVideo) {
-    if (!captionList.length) {
-      chips('o-subs', [{ v: 'no', label: 'No captions' }, { v: 'yes', label: 'Add captions', disabled: true }], 'no', () => {});
+    // AI captions: the AI listens to the video and writes captions (needs sound, so not for "no sound").
+    const aiOk = aiSubs && sel.type !== 'mute';
+    if (!aiOk) sel.ai = false;
+    const opts = [{ v: 'no', label: 'No captions' }];
+    if (captionList.length) opts.push({ v: 'yes', label: 'Add captions' });
+    if (aiOk) opts.push({ v: 'ai', label: '🤖 AI captions', note: captionList.length ? 'written by AI' : 'none ready-made? AI writes them' });
+    if (!captionList.length && !aiOk) opts.push({ v: 'yes', label: 'Add captions', disabled: true });
+    chips('o-subs', opts, sel.ai ? 'ai' : sel.subs ? 'yes' : 'no', v => { sel.subs = v === 'yes'; sel.ai = v === 'ai'; });
+    if (sel.ai) {
+      show(lang, true);
+      lang.innerHTML = '';
+      [['orig', 'Same language as the video'], ['en', 'English (translated by AI)']].forEach(([v, t]) => {
+        const o = document.createElement('option');
+        o.value = v; o.textContent = t; o.selected = v === sel.aiLang;
+        lang.append(o);
+      });
+      lang.onchange = () => { sel.aiLang = lang.value; renderOptions(); };
+      $('subs-hint').textContent = 'After downloading, AI listens to the video and writes captions (about 10–60 seconds more). ' +
+        'They go inside the video, and you also get a .srt file. Long videos (over 30 min) get the .srt file only.';
+    } else if (!captionList.length) {
       $('subs-hint').textContent = 'This video has no captions.';
       show(lang, false);
     } else {
-      chips('o-subs', [{ v: 'no', label: 'No captions' }, { v: 'yes', label: 'Add captions' }], sel.subs ? 'yes' : 'no',
-        v => { sel.subs = v === 'yes'; });
       show(lang, sel.subs);
       if (sel.subs) {
         lang.innerHTML = '';
@@ -1681,7 +1699,7 @@ function renderOptions() {
     const fps = sel.fps === 'best' ? (fpsList[0] ? fpsList[0] + 'fps' : '') : sel.fps + 'fps';
     const hdr = !conv && sel.hdr === 'best' && hdrAt(h) && at(h).some(f => f.hdr && matches(f, sel)) ? 'HDR' : '';
     summary = [h ? resLabel(h) : 'Best quality', fps, CODEC_NAME[sel.vc] || '', hdr, tvMode() ? 'MP4 for TV' : sel.fmt.toUpperCase(),
-               sel.type === 'mute' ? 'no sound' : (aqText ? 'audio ' + aqText : ''), sel.subs && sel.lang ? 'CC' : ''].filter(Boolean).join(' · ');
+               sel.type === 'mute' ? 'no sound' : (aqText ? 'audio ' + aqText : ''), sel.ai ? 'AI CC' : sel.subs && sel.lang ? 'CC' : ''].filter(Boolean).join(' · ');
   } else {
     summary = ['Audio', sel.fmt.toUpperCase(), aqText].filter(Boolean).join(' · ');
   }
@@ -1714,19 +1732,22 @@ async function startDownload() {
   const q = sel.type === 'audio' ? 'audio' : sel.q;
   try {
     const isVideo = sel.type !== 'audio';
-    const cap = isVideo && sel.subs ? captionList.find(c => c.code === sel.lang) : null;
+    const useAi = isVideo && sel.ai && aiSubs && sel.type !== 'mute';
+    const cap = isVideo && sel.subs && !useAi ? captionList.find(c => c.code === sel.lang) : null;
     const params = new URLSearchParams({
       url: currentUrl, q, fmt: tvMode() ? 'mp4' : sel.fmt, tv: isVideo && tvMode() ? '1' : '0', fps: isVideo ? sel.fps : 'best', aq: sel.aq,
       vc: isVideo ? sel.vc : 'auto', hdr: isVideo ? sel.hdr : 'best', conv: needsConv() ? '1' : '0',
-      subs: cap ? cap.code : '', subsAuto: cap && cap.auto ? '1' : '0',
+      subs: useAi ? (sel.aiLang === 'en' ? 'ai-en' : 'ai') : cap ? cap.code : '', subsAuto: cap && cap.auto ? '1' : '0',
       mute: sel.type === 'mute' ? '1' : '0',
       start: sel.trim ? sel.start.trim() : '', end: sel.trim ? sel.end.trim() : '',
       meta: sel.meta ? '1' : '0', sponsor: isYoutube && sel.sponsor ? '1' : '0'
     });
     const { r, data } = await getJSON('/api/start?' + params);
     if (!r.ok || data.error) throw new Error(data.error);
-    if (data.stream) await streamDownload(data);
-    else await poll(data.id);
+    if (data.stream) {
+      await streamDownload(data);
+      if (useAi) await aiSrtOnly(sel.aiLang === 'en');   // long video: captions come as a separate .srt
+    } else await poll(data.id);
   } catch (err) {
     show($('progress'), false);
     showError(err.message || 'Download failed.');
@@ -1791,6 +1812,46 @@ async function streamDownload(d) {
   }
 }
 
+// AI captions as a .srt file: a link under "Saved", plus a note when something went wrong.
+function addSrtLink(href) {
+  const a = document.createElement('a');
+  a.href = href; a.textContent = '⬇ Captions file (.srt)';
+  a.style.cssText = 'display:inline-block;margin-left:10px;color:inherit;text-decoration:underline';
+  $('done').append(a);
+}
+function addDoneNote(text) {
+  const n = document.createElement('div');
+  n.textContent = '⚠ ' + text;
+  n.style.cssText = 'margin-top:6px;font-size:.9em;opacity:.85';
+  $('done').append(n);
+}
+
+// Long videos are streamed, so their AI captions are made afterwards as a separate .srt download.
+async function aiSrtOnly(english) {
+  try {
+    setProgress(0, '🤖 Making AI captions…', 'Getting the sound…', true);
+    const { r, data } = await getJSON('/api/aisubs?' + new URLSearchParams({ url: currentUrl, tr: english ? '1' : '0' }));
+    if (!r.ok || data.error) throw new Error(data.error);
+    while (true) {
+      await new Promise(res => setTimeout(res, 1500));
+      const { data: s } = await getJSON('/api/aisubs?id=' + data.id, 60);
+      if (s.state === 'error' || s.error) throw new Error(s.error);
+      if (s.state === 'done') {
+        setProgress(100, 'Done!', '');
+        const a = document.createElement('a');
+        a.href = '/api/aisubs?file=1&id=' + data.id; a.download = s.name;
+        document.body.append(a); a.click(); a.remove();
+        addSrtLink('/api/aisubs?file=1&id=' + data.id);
+        return;
+      }
+      const label = s.state === 'queued' ? '🤖 AI captions: waiting for a free spot…' : `🤖 AI captions… ${(s.percent || 0).toFixed(0)}%`;
+      setProgress(s.percent || 0, label, s.detail || '', !s.percent);
+    }
+  } catch (e) {
+    addDoneNote('AI captions: ' + (e.message || 'failed.'));
+  }
+}
+
 async function poll(id) {
   while (true) {
     await new Promise(r => setTimeout(r, 700));
@@ -1803,8 +1864,14 @@ async function poll(id) {
       a.href = '/api/file?id=' + id; a.download = s.name;
       document.body.append(a); a.click(); a.remove();
       $('done').textContent = '✓ Saved: ' + s.name;
+      if (s.srt) addSrtLink('/api/file?srt=1&id=' + id);
+      if (s.note) addDoneNote(s.note);
       show($('done'));
       return;
+    }
+    if (s.state === 'subtitles') {
+      setProgress(s.percent || 0, `🤖 AI captions… ${(s.percent || 0).toFixed(0)}%`, s.detail || '', !s.percent);
+      continue;
     }
     if (s.state === 'queued') { setProgress(0, 'Waiting for a free spot on the server…', '', true); continue; }
     if (s.state === 'processing') { setProgress(100, 'Processing (merging / converting)…', '', true); continue; }
