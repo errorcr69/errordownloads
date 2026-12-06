@@ -1069,7 +1069,8 @@ def start_download(qs, ip=""):
     job = {"proc": Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, fast), err, 900),
            "dir": d, "out": out, "err": err, "finished": None, "ip": ip,
            "source": None, "file": None, "lock": threading.Lock(), "srt": None,
-           "ai": {"state": "new", "percent": 0, "detail": "", "tr": qs.get("subs") == "ai-en", "note": None} if ai else None,
+           "ai": {"state": "new", "percent": 0, "detail": "", "tr": qs.get("subs") == "ai-en", "note": None,
+                  "burn": qs.get("aiburn") == "1"} if ai else None,
            "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None} if o["conv"] else None}
     with lock:
         jobs[jid] = job
@@ -1382,8 +1383,10 @@ def groq_audio(kind, fields, audio_path):
         audio = f.read()
     body = b"".join(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (boundary, k, v)).encode()
                     for k, v in fields.items())
-    body += ('--%s\r\nContent-Disposition: form-data; name="file"; filename="audio.ogg"\r\n'
-             'Content-Type: audio/ogg\r\n\r\n' % boundary).encode() + audio + ("\r\n--%s--\r\n" % boundary).encode()
+    ext = os.path.splitext(audio_path)[1].lstrip(".").lower() or "ogg"
+    mime = {"m4a": "audio/mp4", "mp3": "audio/mpeg", "ogg": "audio/ogg"}.get(ext, "application/octet-stream")
+    body += ('--%s\r\nContent-Disposition: form-data; name="file"; filename="audio.%s"\r\n'
+             'Content-Type: %s\r\n\r\n' % (boundary, ext, mime)).encode() + audio + ("\r\n--%s--\r\n" % boundary).encode()
     for attempt in range(4):
         req = urllib.request.Request(GROQ_URL + kind, data=body, method="POST", headers={
             "Authorization": "Bearer " + GROQ_KEY, "Content-Type": "multipart/form-data; boundary=" + boundary,
@@ -1470,28 +1473,83 @@ def make_srt(media, workdir, translate, st):
     if total > AI_MAX_SECONDS:
         raise AiError("This video is too long for AI captions (4 hours at most).")
     st.update(percent=3, detail="Getting the sound ready…")
-    pattern = os.path.join(workdir, "aicap-%03d.ogg")
-    r = subprocess.run(NICE + [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", media, "-map", "0:a:0", "-vn",
-                               "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "16k", "-f", "segment",
-                               "-segment_time", str(AI_CHUNK_SECONDS), "-reset_timestamps", "1", pattern],
-                       capture_output=True, text=True, timeout=3600)
-    chunks = sorted(os.path.join(workdir, f) for f in os.listdir(workdir) if re.fullmatch(r"aicap-\d{3}\.ogg", f))
+    chunks = []
+
+    def split(copy):
+        # Fast way: copy the sound as it is (no re-encoding, about a second even on the small server),
+        # in pieces small enough for the free 25 MB limit. Fallback: squeeze it to 16 kbps (slow CPU work).
+        for f in os.listdir(workdir):
+            if f.startswith("aicap-"):
+                os.remove(os.path.join(workdir, f))
+        if copy:
+            ext, fmt = copy
+            seg = max(60, min(AI_CHUNK_SECONDS, int(22e6 * 8 / max(bitrate, 32000))))
+            enc = ["-c:a", "copy"]
+        else:
+            ext, fmt, seg = "ogg", "ogg", AI_CHUNK_SECONDS
+            enc = ["-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "16k"]
+        r = subprocess.run(NICE + [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", media, "-map", "0:a:0", "-vn"]
+                           + enc + ["-f", "segment", "-segment_format", fmt, "-segment_time", str(seg),
+                                    "-reset_timestamps", "1", os.path.join(workdir, "aicap-%03d." + ext)],
+                           capture_output=True, text=True, timeout=3600)
+        found = sorted(os.path.join(workdir, f) for f in os.listdir(workdir) if re.fullmatch(r"aicap-\d{3}\.\w+", f))
+        ok = r.returncode == 0 and found and all(os.path.getsize(c) < 24e6 for c in found)
+        return (found if ok else []), (r.stderr or "")
+
     try:
-        if r.returncode != 0 or not chunks:
-            if "matches no streams" in (r.stderr or "") or "does not contain any stream" in (r.stderr or ""):
-                raise AiError("This video has no sound, so there's nothing for the AI to write down.")
-            log("AI captions: ffmpeg failed", (r.stderr or "")[-300:])
+        pr = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,bit_rate",
+                             "-of", "csv=p=0", media], capture_output=True, text=True, timeout=60)
+        parts = (pr.stdout.strip().splitlines() or [""])[0].split(",")
+        codec = parts[0]
+        bitrate = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 192000
+    except Exception:
+        codec, bitrate = "", 192000
+    if not codec:
+        raise AiError("This video has no sound, so there's nothing for the AI to write down.")
+    copy = {"aac": ("m4a", "ipod"), "opus": ("ogg", "ogg"), "vorbis": ("ogg", "ogg"), "mp3": ("mp3", "mp3")}.get(codec)
+    try:
+        chunks, errtext = split(copy) if copy else ([], "")
+        if not chunks:
+            chunks, errtext = split(None)
+        if not chunks:
+            log("AI captions: ffmpeg failed", errtext[-300:])
             raise AiError("Couldn't read the sound of this video for AI captions.")
-        cues, offset, lang = [], 0.0, ""
-        for i, c in enumerate(chunks):
-            st.update(percent=round(10 + 85 * i / len(chunks), 1),
-                      detail="AI is listening…" + (" part %d of %d" % (i + 1, len(chunks)) if len(chunks) > 1 else ""))
-            fields = {"model": "whisper-large-v3" if translate else "whisper-large-v3-turbo",
-                      "response_format": "verbose_json", "temperature": "0"}
-            res = groq_audio("translations" if translate else "transcriptions", fields, c)
+        # where each piece starts in the video
+        starts, t = [], 0.0
+        for c in chunks:
+            starts.append(t)
+            t += media_seconds(c) or AI_CHUNK_SECONDS
+        st.update(percent=15, detail="AI is listening…" + (" (%d parts at once)" % len(chunks) if len(chunks) > 1 else ""))
+        fields = {"model": "whisper-large-v3" if translate else "whisper-large-v3-turbo",
+                  "response_format": "verbose_json", "temperature": "0"}
+        results, done = [None] * len(chunks), [0]
+
+        def one(i):
+            results[i] = groq_audio("translations" if translate else "transcriptions", fields, chunks[i])
+            done[0] += 1
+            st.update(percent=round(15 + 80 * done[0] / len(chunks), 1))
+
+        # all pieces at the same time (a few at most, to stay inside the free per-minute limit)
+        errors = []
+        for b in range(0, len(chunks), 4):
+            ths = []
+            for i in range(b, min(b + 4, len(chunks))):
+                def run(i=i):
+                    try:
+                        one(i)
+                    except Exception as e:
+                        errors.append(e)
+                th = threading.Thread(target=run, daemon=True)
+                th.start()
+                ths.append(th)
+            for th in ths:
+                th.join()
+            if errors:
+                raise errors[0]
+        cues, lang = [], ""
+        for i, res in enumerate(results):
             lang = lang or ("english" if translate else str(res.get("language") or ""))
-            cues += _cues(res.get("segments") or [], offset)
-            offset += media_seconds(c) or AI_CHUNK_SECONDS
+            cues += _cues(res.get("segments") or [], starts[i])
     finally:
         for c in chunks:
             try:
@@ -1517,6 +1575,8 @@ def ai_for_job(job):
         with open(srt_path, "w", encoding="utf-8") as f:
             f.write(srt)
         job["srt"] = srt_path
+        if ai.get("burn"):
+            return burn_captions(job, src, srt, ext)
         ai.update(percent=98, detail="Adding the captions to the video…")
         try:
             r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "s", "-show_entries", "stream=index",
@@ -1550,6 +1610,61 @@ def ai_for_job(job):
         ai["note"] = "AI captions failed this time. The video itself is fine."
     finally:
         ai["state"] = "finished"
+
+
+def burn_captions(job, src, srt, ext):
+    """Draw the captions onto the picture itself, so every player and old TV shows them. This re-makes
+    every frame, which is slow on the small free server, so it waits for a free slot like a download."""
+    ai = job["ai"]
+    simple = os.path.join(job["dir"], "aicap-burn.srt")     # a plain path: the filter can't take odd names
+    with open(simple, "w", encoding="utf-8") as f:
+        f.write(srt)
+    base = os.path.splitext(src)[0]
+    out_ext = "webm" if ext == "webm" else ext if ext in ("mp4", "mkv") else "mp4"
+    tmp = base + ".aiburn." + out_ext
+    prog = os.path.join(job["dir"], "aicap-burn.progress")
+    if out_ext == "webm":
+        v = ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf", "34"]
+    else:
+        v = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p"]
+    style = "FontName=Noto Sans,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=24"
+    cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", prog, "-i", src,
+           "-map", "0:v:0", "-map", "0:a?", "-vf", "subtitles=%s:charenc=UTF-8:force_style='%s'" % (simple, style)] + v + \
+          ["-c:a", "copy"] + (["-movflags", "+faststart"] if out_ext == "mp4" else []) + [tmp]
+    ai.update(detail="Waiting for a free spot to draw the captions…")
+    if not work_gate.acquire(timeout=1800):
+        ai["note"] = "The server was too busy to draw the captions on the picture. They're in the .srt file instead."
+        return
+    try:
+        total = media_seconds(src) or 1
+        with open(job["out"] + ".burn.err", "wb") as ef:
+            p = subprocess.Popen(NICE + cmd, stdout=subprocess.DEVNULL, stderr=ef, stdin=subprocess.DEVNULL,
+                                 start_new_session=True)
+        ai["proc"] = p
+        while p.poll() is None:
+            time.sleep(1)
+            times = re.findall(r"out_time_us=(\d+)", read_text(prog))
+            done = int(times[-1]) / 1e6 if times else 0
+            ai.update(percent=round(min(99.0, done * 100 / total), 1),
+                      detail="Drawing the captions on the video… %d%%" % min(99, done * 100 / total))
+        if p.returncode != 0 or not os.path.isfile(tmp):
+            log("AI captions: burn failed", read_text(job["out"] + ".burn.err")[-300:])
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            ai["note"] = "The captions couldn't be drawn on the picture, but you can download them as a .srt file."
+            return
+        final = base + "." + out_ext
+        os.replace(tmp, final)
+        if final != src:
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+            job["file"] = final
+    finally:
+        work_gate.release()
 
 
 def start_ai_srt(qs, ip=""):
