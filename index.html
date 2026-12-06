@@ -375,7 +375,7 @@
   <filter id="tvwave" x="-6%" y="-30%" width="112%" height="160%" color-interpolation-filters="sRGB">
     <feImage id="tvw-img" x="0" y="0" width="4096" height="64" preserveAspectRatio="none" result="m"/>
     <feTile in="m" result="t"/>
-    <feDisplacementMap id="tvw-d" in="SourceGraphic" in2="t" scale="7" xChannelSelector="R" yChannelSelector="G"/>
+    <feDisplacementMap id="tvw-d" in="SourceGraphic" in2="t" scale="4" xChannelSelector="R" yChannelSelector="G"/>
   </filter>
   <!-- every block on the page gets its own curved-glass bend, made to its size by the script (see bendBlock) -->
 </svg>
@@ -1228,6 +1228,28 @@
   #snd { position: fixed; bottom: 10px; right: 10px; z-index: 70; width: 38px; height: 38px; padding: 0; font-size: 16px;
          background: rgba(10,10,15,.7); border: 1px solid rgba(0,255,249,.45); color: #fff; }
 </style>
+<style id="calm">
+  /* Easier to read: brighter text with a dark outline, more solid boxes, and every effect toned down a little
+     (smaller sway, twitch, swell and noise). The scary look stays, it just doesn't fight the words. */
+  :root { --cg-text: #f7f7fb; --cg-muted: #cdcddc; --muted: #cdcddc; }
+  main p, main li, main label, main summary, .hint, .label, .row, .sub, footer, #sg-status, .ch-msg {
+    text-shadow: 0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.7); }
+  .sub { color: #dcdce8; }
+  #faq details p { color: #d6d6e2; font-size: 15px; line-height: 1.6; }
+  .glass { background: linear-gradient(180deg, rgba(12,12,20,.94), rgba(8,8,13,.93)) !important; }
+  .faq-h { text-shadow: .5px 0 var(--cg-m), -.5px 0 var(--cg-c), 0 1px 2px #000; }
+  .meta h2 { text-shadow: -.5px 0 rgba(0,255,249,.6), .5px 0 rgba(255,0,193,.6), 0 1px 2px #000; }
+  @keyframes tv-sway-box { from { translate: -3px 0; } to { translate: 3px 0; } }
+  @keyframes tv-glass-box { 0% { scale: .975 .965; } 50% { scale: 1.012 1.008; } 100% { scale: .975 .965; } }
+  @keyframes cg-mjit { 0% { transform: none; } 11% { transform: translate3d(-1px, 0, 0); } 13% { transform: none; }
+                       46% { transform: translate3d(1px, 0, 0); } 48% { transform: none; } }
+  @keyframes cg-flick { 0% { opacity: 1; } 41% { opacity: .85; } 42% { opacity: 1; } 87% { opacity: .85; } 88% { opacity: 1; } }
+  .cg-noise { opacity: .55; }
+  .cg-grain { opacity: .03; }
+  .cg-rgb { display: none; }
+  body::after { opacity: .018; }
+  #scene .scan { opacity: .18; }
+</style>
 <main>
   <h1><span data-text="errordownloads">errordownloads</span></h1>
   <p class="sub">Paste a link from YouTube, Instagram, TikTok, X, Vimeo, Reddit, Facebook and 1000+ other sites.</p>
@@ -1612,8 +1634,8 @@
       // up near the top of the page (the title and the line under it), down at the bottom (the footer).
       const thin = e.matches('h1, p, footer, .msg, #error, #note');
       const top = e.getBoundingClientRect().top + scrollY, dir = e.matches('footer') || top > innerHeight * .5 ? -1 : 1;
-      const bx = thin ? 0 : Math.min(20, w * .028), by = thin ? 0 : Math.min(16, h * .05);
-      const arc = thin ? Math.min(14, 5 + w * .012) : 0;
+      const bx = thin ? 0 : Math.min(13, w * .018), by = thin ? 0 : Math.min(10, h * .032);
+      const arc = thin ? Math.min(9, 3 + w * .008) : 0;
       const S = 2 * (bx + by + arc) + 4, mx = 34, my = 24, N = 48;
       const [n, x] = mk(); n.width = n.height = N;
       const img = x.createImageData(N, N), d = img.data, cl = v => Math.max(0, Math.min(255, v));
@@ -1661,7 +1683,7 @@
       if (k === lastK || document.hidden) return;
       lastK = k;
       root.style.perspectiveOrigin = '50% ' + (scrollY + innerHeight / 2 - root.offsetTop | 0) + 'px';
-      const ang = Math.hypot(sx, sy) * 8;
+      const ang = Math.hypot(sx, sy) * 5;
       const rot = ang > .05 ? (-sy).toFixed(3) + ' ' + sx.toFixed(3) + ' 0 ' + ang.toFixed(2) + 'deg' : '';
       for (const e of root.children) if (e.classList.contains('tvx')) e.style.rotate = rot;
       fo.style.translate = (-sx * 26).toFixed(1) + 'px ' + (-sy * 18).toFixed(1) + 'px';
