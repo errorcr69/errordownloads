@@ -15,4 +15,4 @@ Runs on Render (free web service) using the Dockerfile in this folder.
 - `ADMIN_KEY`: private visitor list at `/admin?key=...`.
 - `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `NOTIFY_TO`: visitor e-mail digest every 30 minutes.
 
-After changing a setting, redeploy so the server picks it up.
+After changing a setting, redeploy so the server picks it up (Manual Deploy, or any new commit).
