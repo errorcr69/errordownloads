@@ -362,17 +362,9 @@
 <canvas id="fx"></canvas>
 <a id="credit" class="hidden" target="_blank" rel="noopener"></a>
 <div class="cg-noise" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="cg-grain" id="cg-grain" aria-hidden="true"></div>
+<div class="cg-rgb" aria-hidden="true"></div>
 <div class="cg-tear" id="cg-tear" aria-hidden="true"></div>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-  <filter id="cg-shift" x="-5%" y="0" width="110%" height="100%" color-interpolation-filters="sRGB">
-    <feTurbulence id="cg-turb" type="fractalNoise" baseFrequency="0.00001 0.02" numOctaves="1" seed="3" result="t"/>
-    <feComponentTransfer in="t" result="b">
-      <feFuncR type="discrete" tableValues="0.5 0.5 0.15 0.5 0.85 0.5 0.5 0.3 0.5 0.7 0.5 0.5"/>
-      <feFuncG type="discrete" tableValues="0.5"/>
-    </feComponentTransfer>
-    <feDisplacementMap id="cg-disp" in="SourceGraphic" in2="b" scale="60" xChannelSelector="R" yChannelSelector="G"/>
-  </filter>
-</svg>
 <style>
   /* Retro city wallpapers: animated canvas scenes, a slow zoom-settle when a new one fades in, soft vignette and faint scanlines */
   /* Each wallpaper fades in softly, then drifts very slowly closer for its whole 15 seconds (runs on the GPU, no lag) */
@@ -460,27 +452,38 @@
   h1 span.on::before { animation: none; clip-path: inset(var(--t1, 0) 0 var(--b1, 0) 0); transform: translateX(var(--x1, 0)); }
   h1 span.on::after  { animation: none; clip-path: inset(var(--t2, 0) 0 var(--b2, 0) 0); transform: translateX(var(--x2, 0)); }
 
-  /* the whole page twitches and splits into cyan/magenta every couple of seconds */
-  main { animation: cg-mjit 3.4s steps(1) infinite; }
+  /* ===== Glitch as a video effect, built only from movement and fades (done by the graphics chip, so no lag):
+     no filters or blend modes on the page, which made the browser redraw everything on each glitch. ===== */
+  /* the whole page twitches like a skipped video frame every couple of seconds */
+  main { animation: cg-mjit 3.4s steps(1) infinite; will-change: transform; }
   @keyframes cg-mjit {
-    0% { transform: none; filter: none; }
-    11% { transform: translateX(-2px); filter: drop-shadow(2px 0 rgba(255,0,193,.5)) drop-shadow(-2px 0 rgba(0,255,249,.5)); }
-    13% { transform: none; filter: none; }
-    46% { transform: translateX(2px); filter: drop-shadow(-2px 0 rgba(255,0,193,.5)) drop-shadow(2px 0 rgba(0,255,249,.5)); }
-    48% { transform: translateX(-2px); }
-    50% { transform: none; filter: none; }
-    79% { transform: none; filter: hue-rotate(30deg); }
-    81% { transform: none; filter: none; } }
-  /* full-screen tear: colour bars + a sideways jolt of the page and the city */
-  .cg-tear { position: fixed; inset: 0; z-index: 61; pointer-events: none; display: none; }
-  .cg-tear i { position: absolute; left: 0; right: 0; mix-blend-mode: screen; }
-  .cg-tear.on { display: block; }
-  /* during a tear the page and the city are cut into strips that slide sideways (SVG "digital shift" filter) */
-  body.cg-shake main { animation: none; transform: translate(var(--sx, 0), 0) skewX(var(--sk2, 0deg));
-                       filter: url(#cg-shift) drop-shadow(3px 0 rgba(255,0,193,.6)) drop-shadow(-3px 0 rgba(0,255,249,.6)); }
-  body.cg-shake #scene { transform: translateX(calc(var(--sx, 0px) * -1.5)); filter: url(#cg-shift) hue-rotate(40deg) saturate(1.5); }
-  /* corrupted-video pixel blocks */
-  .cg-tear b { position: absolute; display: block; mix-blend-mode: difference; }
+    0% { transform: none; } 11% { transform: translate3d(-3px, 0, 0); } 13% { transform: none; }
+    46% { transform: translate3d(3px, 0, 0); } 48% { transform: translate3d(-2px, 1px, 0); } 50% { transform: none; } }
+  /* the RGB-split edge that used to be a filter: two thin coloured frames that flick on with the twitch */
+  .cg-rgb { position: fixed; inset: 0; z-index: 58; pointer-events: none; opacity: 0; will-change: opacity, transform;
+            background: linear-gradient(90deg, rgba(0,255,249,.10), transparent 7%, transparent 93%, rgba(255,0,193,.10));
+            animation: cg-rgbf 3.4s steps(1) infinite; }
+  @keyframes cg-rgbf { 0% { opacity: 0; } 11% { opacity: 1; transform: translate3d(-4px, 0, 0); } 13% { opacity: 0; }
+                       46% { opacity: 1; transform: translate3d(4px, 0, 0); } 50% { opacity: 0; } }
+  /* film grain over everything: a noise picture jumping around (transform only) */
+  .cg-grain { position: fixed; inset: -60px; z-index: 57; pointer-events: none; opacity: .055; will-change: transform;
+              background-size: 160px 160px; animation: cg-grain .5s steps(1) infinite; }
+  @keyframes cg-grain { 0% { transform: translate3d(0, 0, 0); } 20% { transform: translate3d(-37px, 21px, 0); }
+                        40% { transform: translate3d(23px, -44px, 0); } 60% { transform: translate3d(-11px, 52px, 0); }
+                        80% { transform: translate3d(48px, 9px, 0); } }
+  /* full-screen "video tear": noisy slices, a VHS tracking band and a colour flash, over a sideways jolt */
+  .cg-tear { position: fixed; inset: 0; z-index: 61; pointer-events: none; visibility: hidden; contain: strict; }
+  .cg-tear.on { visibility: visible; }
+  .cg-tear .sl { position: absolute; left: -40px; right: -40px; top: 0; will-change: transform; background-size: 160px 160px; }
+  .cg-tear .trk { position: absolute; left: 0; right: 0; top: 0; height: 9vh; opacity: .55; will-change: transform;
+                  background-size: 160px 160px; }
+  .cg-tear.on .trk { animation: cg-track .18s linear 1; }
+  @keyframes cg-track { from { transform: translate3d(0, -10vh, 0); } to { transform: translate3d(0, 100vh, 0); } }
+  .cg-tear .fl { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,255,249,.16), rgba(255,255,255,.05) 50%, rgba(255,0,193,.16)); }
+  .cg-tear .bk { position: absolute; left: 0; top: 0; will-change: transform; }
+  /* during a tear the page and the city jolt sideways and the picture dips, like a bad video frame */
+  body.cg-shake main { animation: none; transform: translate3d(var(--sx, 0), 0, 0) skewX(var(--sk2, 0deg)); }
+  body.cg-shake #scene { transform: translate3d(calc(var(--sx, 0px) * -1.5), 0, 0); opacity: .82; }
   /* CRT roll: a faint bright band that slowly rolls down the screen */
   .cg-noise::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 140px; opacity: .05;
                       background: linear-gradient(180deg, transparent, #fff 50%, transparent); animation: cg-roll 7s linear infinite; }
@@ -503,8 +506,10 @@
   .sub { color: #b8b8ca; }
 
   /* ---------- panels ---------- */
-  .glass { background: linear-gradient(180deg, rgba(16,16,26,.88), rgba(10,10,15,.86));
-    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-radius: 6px;
+  /* no live blur behind panels and chips: blurring the moving city on every frame was a main cause of lag
+     (the panels are ~88% solid, so it looks the same) */
+  .glass, .chip { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .glass { background: linear-gradient(180deg, rgba(16,16,26,.88), rgba(10,10,15,.86)); border-radius: 6px;
     box-shadow: 0 22px 50px -22px rgba(0,0,0,.85), inset 3px 0 0 var(--cg-m), inset 0 0 0 1px rgba(0,255,249,.12); }
   .glass:hover, .glass:focus-within {
     box-shadow: 0 22px 50px -22px rgba(0,0,0,.85), inset 3px 0 0 var(--cg-m), inset 0 0 0 1px rgba(0,255,249,.32), 0 0 30px -12px rgba(0,255,249,.45); }
@@ -604,16 +609,16 @@
 
   /* ---------- whole-screen glitch: thin colour bars flash across now and then (text underneath never moves) ---------- */
   .cg-noise { position: fixed; inset: 0; z-index: 59; pointer-events: none; }
-  .cg-noise i { position: absolute; left: 0; right: 0; opacity: 0; mix-blend-mode: screen; animation: cg-nbar 2.8s steps(1) infinite; }
+  .cg-noise i { position: absolute; left: 0; right: 0; top: 0; opacity: 0; will-change: transform, opacity; animation: cg-nbar 2.8s steps(1) infinite; }
   .cg-noise i:nth-child(1) { height: 3px;  background: rgba(0,255,249,.55); }
   .cg-noise i:nth-child(2) { height: 10px; background: rgba(255,0,193,.25); animation-duration: 3.9s; animation-delay: -.8s; }
   .cg-noise i:nth-child(3) { height: 5px;  background: rgba(0,255,249,.25); animation-duration: 4.7s; animation-delay: -1.9s; }
   .cg-noise i:nth-child(4) { height: 22px; background: rgba(255,255,255,.06); animation-duration: 2.3s; animation-delay: -.3s; }
   @keyframes cg-nbar {
-    0% { opacity: 0; } 18% { opacity: 1; top: 14%; transform: translateX(-20px); } 21% { opacity: 0; }
-    52% { opacity: 1; top: 66%; transform: translateX(15px); } 54% { opacity: 0; }
-    77% { opacity: 1; top: 37%; transform: none; } 79% { opacity: 1; top: 41%; } 81% { opacity: 0; }
-    93% { opacity: 1; top: 88%; } 95% { opacity: 0; } }
+    0% { opacity: 0; } 18% { opacity: 1; transform: translate3d(-20px, 14vh, 0); } 21% { opacity: 0; }
+    52% { opacity: 1; transform: translate3d(15px, 66vh, 0); } 54% { opacity: 0; }
+    77% { opacity: 1; transform: translate3d(0, 37vh, 0); } 79% { opacity: 1; transform: translate3d(0, 41vh, 0); } 81% { opacity: 0; }
+    93% { opacity: 1; transform: translate3d(0, 88vh, 0); } 95% { opacity: 0; } }
 
   @media (max-width: 560px) { h1 { font-size: 31px; } }
 </style>
@@ -1159,6 +1164,7 @@
     <div class="group">
       <div class="opt-row" style="margin-top:0"><div class="label">Type</div><div class="chips" id="o-type"></div></div>
       <div class="opt-row"><div class="label">Format</div><div class="chips" id="o-fmt"></div></div>
+      <div class="hint" id="tv-hint"></div>
     </div>
 
     <div class="group" id="grp-video">
@@ -1291,7 +1297,24 @@
   const R = (a, b) => a + Math.random() * (b - a);
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // these people get fewer screen tears
   const h = document.querySelector('h1 span'), tear = document.getElementById('cg-tear'), body = document.body;
-  const turb = document.getElementById('cg-turb'), disp = document.getElementById('cg-disp');
+  // One small noise picture, made once and reused by the film grain and the tear (no per-frame drawing).
+  const NOISE = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 160;
+    const x = c.getContext('2d'), img = x.createImageData(160, 160), d = img.data;
+    for (let i = 0; i < d.length; i += 4) { const v = Math.random() * 255 | 0; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
+    x.putImageData(img, 0, 0);
+    return 'url(' + c.toDataURL('image/png') + ')';
+  })();
+  document.getElementById('cg-grain').style.backgroundImage = NOISE;
+  // The tear's pieces are made once; each tear only moves and recolours them.
+  const TINTS = ['rgba(0,255,249,.30)', 'rgba(255,0,193,.30)', 'rgba(255,255,255,.14)'];
+  const slices = [], blocks = [];
+  for (let i = 0; i < 6; i++) { const e = document.createElement('i'); e.className = 'sl'; tear.appendChild(e); slices.push(e); }
+  for (let i = 0; i < 4; i++) { const e = document.createElement('b'); e.className = 'bk'; tear.appendChild(e); blocks.push(e); }
+  const track = document.createElement('i'); track.className = 'trk';
+  track.style.backgroundImage = 'linear-gradient(180deg, transparent, rgba(255,255,255,.35) 45%, rgba(255,255,255,.35) 55%, transparent), ' + NOISE;
+  const flash = document.createElement('i'); flash.className = 'fl';
+  tear.append(track, flash);
   const WORD = h.textContent, SYM = '!<>-_\\/[]{}=+*^?#01%&@$';
   // swap a few letters of the title for glitch symbols
   const scramble = k => {
@@ -1323,28 +1346,32 @@
   }
   function screenTear() {
     if (window.cgSound) cgSound.tear();   // crackle + static to match the screen tear
-    tear.textContent = '';
-    for (let i = 0; i < 3 + (Math.random() * 4 | 0); i++) {
-      const bar = document.createElement('i');
-      bar.style.cssText = 'top:' + R(0, 100) + '%;height:' + R(2, 26) + 'px;transform:translateX(' + R(-30, 30) + 'px);background:' +
-        ['rgba(0,255,249,.35)', 'rgba(255,0,193,.35)', 'rgba(255,255,255,.18)'][i % 3];
-      tear.appendChild(bar);
-    }
-    for (let i = 0; i < 1 + (Math.random() * 4 | 0); i++) {   // pixel blocks
-      const blk = document.createElement('b');
-      blk.style.cssText = 'left:' + R(0, 95) + '%;top:' + R(0, 97) + '%;width:' + R(16, 140) + 'px;height:' + R(6, 34) + 'px;background:' +
-        ['#00fff9', '#ff00c1', '#ffffff', '#3d3dff'][Math.random() * 4 | 0] + ';opacity:' + R(.25, .55).toFixed(2);
-      tear.appendChild(blk);
-    }
-    // new random strip pattern for the slice-shift every time
-    turb.setAttribute('seed', String(Math.random() * 1000 | 0));
-    turb.setAttribute('baseFrequency', '0.00001 ' + R(.008, .03).toFixed(3));
-    disp.setAttribute('scale', String(R(15, 45) | 0));
+    const vh = innerHeight;
+    // noisy slices that slide sideways, like a corrupted video frame (moved, never redrawn)
+    const place = () => {
+      const n = 3 + (Math.random() * 4 | 0);
+      slices.forEach((e, i) => {
+        if (i >= n) { e.style.opacity = '0'; return; }
+        e.style.opacity = R(.5, .95).toFixed(2);
+        e.style.height = (R(2, 30) | 0) + 'px';
+        e.style.background = 'linear-gradient(' + TINTS[i % 3] + ',' + TINTS[i % 3] + '), ' + NOISE;
+        e.style.transform = 'translate3d(' + R(-40, 40).toFixed(0) + 'px,' + (R(0, vh) | 0) + 'px,0)';
+      });
+      const m = Math.random() * 4 | 0;
+      blocks.forEach((e, i) => {   // a few blocky "pixel" errors
+        if (i >= m) { e.style.opacity = '0'; return; }
+        e.style.cssText = 'width:' + (R(16, 140) | 0) + 'px;height:' + (R(6, 34) | 0) + 'px;opacity:' + R(.25, .55).toFixed(2) +
+          ';background:' + ['#00fff9', '#ff00c1', '#ffffff', '#3d3dff'][Math.random() * 4 | 0] +
+          ';transform:translate3d(' + (R(0, innerWidth - 60) | 0) + 'px,' + (R(0, vh - 20) | 0) + 'px,0)';
+      });
+    };
+    place();
+    flash.style.opacity = R(.4, 1).toFixed(2);
     tear.classList.add('on'); body.classList.add('cg-shake');
     body.style.setProperty('--sx', R(-6, 6).toFixed(1) + 'px');
     body.style.setProperty('--sk2', (Math.random() < .3 ? R(-2, 2) : 0).toFixed(1) + 'deg');
-    setTimeout(() => body.style.setProperty('--sx', R(-3, 3).toFixed(1) + 'px'), 60);
-    setTimeout(() => { tear.classList.remove('on'); body.classList.remove('cg-shake'); }, R(110, 190));
+    setTimeout(() => { place(); flash.style.opacity = '0'; body.style.setProperty('--sx', R(-3, 3).toFixed(1) + 'px'); }, 60);
+    setTimeout(() => { tear.classList.remove('on'); body.classList.remove('cg-shake'); }, R(130, 200));
   }
   setTimeout(burst, 900);
 })();
@@ -1476,7 +1503,13 @@ function renderInfo({ meta, formats, captions }) {
   show($('info'));
 }
 
-function heights() { return [...new Set(videoFormats.map(f => f.h))].sort((a, b) => b - a); }
+// "TV / USB" format: MP4 with H.264 video (max 1080p) + AAC sound, which old TVs (e.g. 2012-2013 Sony Bravia) play from USB
+const tvMode = () => sel.fmt === 'tv';
+function heights() {
+  const all = [...new Set(videoFormats.map(f => f.h))].sort((a, b) => b - a);
+  const fit = tvMode() ? all.filter(h => h <= 1080) : all;
+  return fit.length ? fit : all;
+}
 function targetHeight() { return sel.q === 'best' ? heights()[0] : Number(sel.q); }
 function fpsAt(h) {
   return [...new Set(videoFormats.filter(f => f.h === h && f.fps).map(f => f.fps))].sort((a, b) => b - a);
@@ -1522,7 +1555,7 @@ function renderOptions() {
     // rough file size for each resolution, so big downloads are no surprise (long videos at Best can be GBs)
     const sizeAt = h => {
       let c = at(h).filter(f => f.size);
-      if (sel.fmt === 'mp4' && c.some(f => f.vc === 'h264')) c = c.filter(f => f.vc === 'h264');
+      if ((sel.fmt === 'mp4' || tvMode()) && c.some(f => f.vc === 'h264')) c = c.filter(f => f.vc === 'h264');
       if (!c.length) return '';
       const f = c.reduce((a, b) => ((b.fps || 0) > (a.fps || 0) || ((b.fps || 0) === (a.fps || 0) && b.size > a.size)) ? b : a);
       const total = f.size + (f.both || sel.type === 'mute' ? 0 : audioSize);
@@ -1548,6 +1581,9 @@ function renderOptions() {
       v => { sel.fps = String(v); });
 
     // Video codec: offered directly when the site has it at this resolution, otherwise by converting.
+    // TV / USB mode always uses H.264 (the only one old TVs play), so the codec and colour rows are hidden.
+    if (tvMode()) { sel.vc = 'h264'; sel.hdr = 'sdr'; }
+    show($('row-vc'), !tvMode());
     const isWebm = sel.fmt === 'webm';
     chips('o-vc', CODECS.map(c => {
       if (c.v === 'auto') return c;
@@ -1558,8 +1594,8 @@ function renderOptions() {
 
     // Colour / dynamic range: only shown when the video has an HDR version.
     const conv = needsConv();
-    show($('row-hdr'), hdrAt(h));
-    if (hdrAt(h)) {
+    show($('row-hdr'), hdrAt(h) && !tvMode());
+    if (hdrAt(h) && !tvMode()) {
       chips('o-hdr', [
         { v: 'best', label: 'HDR', note: conv ? 'not when converting' : 'for HDR screens', disabled: conv },
         { v: 'sdr', label: 'SDR', note: 'normal screens' }
@@ -1569,10 +1605,21 @@ function renderOptions() {
     chips('o-fmt', [
       { v: 'mp4', label: 'MP4', note: 'plays everywhere' },
       { v: 'mkv', label: 'MKV' },
-      { v: 'webm', label: 'WEBM' }
-    ], sel.fmt, v => { sel.fmt = v; if (v === 'webm' && (sel.vc === 'h264' || sel.vc === 'h265')) sel.vc = 'auto'; });
+      { v: 'webm', label: 'WEBM' },
+      { v: 'tv', label: '📺 TV / USB', note: 'old TVs · H.264 + AAC' }
+    ], sel.fmt, v => {
+      const wasTv = tvMode();
+      sel.fmt = v;
+      if (v === 'webm' && (sel.vc === 'h264' || sel.vc === 'h265')) sel.vc = 'auto';
+      if (wasTv && v !== 'tv') { sel.vc = 'auto'; sel.hdr = 'best'; }
+      if (v === 'tv' && /^\d+$/.test(sel.q) && Number(sel.q) > 1080) sel.q = 'best';
+    });
+    $('tv-hint').textContent = tvMode()
+      ? '📺 Plays on older smart TVs from a USB stick: MP4, H.264 video up to 1080p, AAC sound. ' +
+        'Copy the file to the USB stick, then on the TV open HOME → USB → Video.' : '';
   } else {
     chips('o-fmt', [{ v: 'mp3', label: 'MP3' }, { v: 'm4a', label: 'M4A' }], sel.fmt, v => { sel.fmt = v; });
+    $('tv-hint').textContent = '';
   }
 
   // Audio quality. For video it picks the audio track (never above what the source has);
@@ -1633,7 +1680,7 @@ function renderOptions() {
     const fpsList = fpsAt(h);
     const fps = sel.fps === 'best' ? (fpsList[0] ? fpsList[0] + 'fps' : '') : sel.fps + 'fps';
     const hdr = !conv && sel.hdr === 'best' && hdrAt(h) && at(h).some(f => f.hdr && matches(f, sel)) ? 'HDR' : '';
-    summary = [h ? resLabel(h) : 'Best quality', fps, CODEC_NAME[sel.vc] || '', hdr, sel.fmt.toUpperCase(),
+    summary = [h ? resLabel(h) : 'Best quality', fps, CODEC_NAME[sel.vc] || '', hdr, tvMode() ? 'MP4 for TV' : sel.fmt.toUpperCase(),
                sel.type === 'mute' ? 'no sound' : (aqText ? 'audio ' + aqText : ''), sel.subs && sel.lang ? 'CC' : ''].filter(Boolean).join(' · ');
   } else {
     summary = ['Audio', sel.fmt.toUpperCase(), aqText].filter(Boolean).join(' · ');
@@ -1669,7 +1716,7 @@ async function startDownload() {
     const isVideo = sel.type !== 'audio';
     const cap = isVideo && sel.subs ? captionList.find(c => c.code === sel.lang) : null;
     const params = new URLSearchParams({
-      url: currentUrl, q, fmt: sel.fmt, fps: isVideo ? sel.fps : 'best', aq: sel.aq,
+      url: currentUrl, q, fmt: tvMode() ? 'mp4' : sel.fmt, tv: isVideo && tvMode() ? '1' : '0', fps: isVideo ? sel.fps : 'best', aq: sel.aq,
       vc: isVideo ? sel.vc : 'auto', hdr: isVideo ? sel.hdr : 'best', conv: needsConv() ? '1' : '0',
       subs: cap ? cap.code : '', subsAuto: cap && cap.auto ? '1' : '0',
       mute: sel.type === 'mute' ? '1' : '0',
