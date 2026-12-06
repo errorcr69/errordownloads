@@ -969,6 +969,81 @@
     };
   }
 
+  // ---------- 5: retro-future city: huge blocky towers in a warm amber haze, a great clock tower far away,
+  // and flying cars gliding in traffic lanes between the towers (near lanes big and fast, far ones small and slow) ----------
+  function skyLanes(ctx, W, H) {
+    const h = R(18, 38);
+    const [bg, b] = off(W, H), [fg, f] = off(W, H);
+    let g = b.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, hsl(h + 10, 55, 20)); g.addColorStop(.45, hsl(h, 75, 46)); g.addColorStop(.75, hsl(h + 15, 85, 64)); g.addColorStop(1, hsl(h + 5, 60, 38));
+    b.fillStyle = g; b.fillRect(0, 0, W, H);
+    glow(b, W * R(.3, .7), H * .62, 0, Math.max(W, H) * .55, hsl(h + 20, 100, 75, .45));
+    // one retro tower: a block with a stepped crown, concrete bands and rows of warm windows
+    function tower(c, x, w, top, body, winA, far) {
+      c.fillStyle = body; c.fillRect(x, top, w, H - top);
+      const steps = 1 + (Math.random() * 3 | 0);
+      for (let i = 1; i <= steps; i++) { const sw = w * (1 - i * .22); c.fillRect(x + (w - sw) / 2, top - i * w * .12, sw, w * .12 + 1); }
+      c.fillStyle = far ? 'rgba(255,230,190,.07)' : 'rgba(255,220,170,.09)';
+      for (let y = top + 10; y < H; y += R(26, 44)) c.fillRect(x, y, w, 2);
+      const p = new Path2D(), sx = far ? 6 : 8, sy = far ? 7 : 10;
+      for (let wy = top + 8; wy < H - 6; wy += sy) for (let wx = x + 4; wx < x + w - 4; wx += sx) if (Math.random() < winA) p.rect(wx, wy, far ? 2 : 3, far ? 3 : 4);
+      c.fillStyle = far ? hsl(h + 20, 90, 82, .35) : hsl(h + 25, 95, 70, .7); c.fill(p);
+    }
+    for (let x = -20; x < W;) { const w = R(W * .04, W * .09); tower(b, x, w, H * R(.2, .46), hsl(h + 15, 35, 55, .5), .25, true); x += w + R(4, 18); }
+    // the great clock tower in the distance (its hands turn in draw)
+    const cx = W * R(.38, .62), cw = Math.max(40, W * .09), ct = H * .13, cr = cw * .38, cy = ct + cw * .55;
+    tower(b, cx - cw / 2, cw, ct, hsl(h + 200, 18, 27), .3, false);
+    glow(b, cx, cy, cr * .8, cr * 2.6, hsl(h + 30, 100, 80, .45));
+    b.fillStyle = hsl(h + 35, 90, 86); b.beginPath(); b.arc(cx, cy, cr, 0, TAU); b.fill();
+    b.strokeStyle = hsl(h + 200, 30, 20); b.lineWidth = Math.max(1, cr * .06);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; b.beginPath(); b.moveTo(cx + Math.cos(a) * cr * .78, cy + Math.sin(a) * cr * .78); b.lineTo(cx + Math.cos(a) * cr * .93, cy + Math.sin(a) * cr * .93); b.stroke(); }
+    for (let x = -30; x < W;) { const w = R(W * .05, W * .11); if (Math.abs(x + w / 2 - cx) > cw * 1.1) tower(b, x, w, H * R(.36, .64), hsl(h + 195, 22, 18), .4, false); x += w + R(10, 40); }
+    g = b.createLinearGradient(0, H * .7, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, hsl(h + 15, 70, 60, .35));
+    b.fillStyle = g; b.fillRect(0, H * .7, W, H * .3);                                   // warm haze at the bottom
+    // two huge dark towers right in front, drawn over the cars for depth
+    tower(f, -W * .03, W * .14, H * .2, hsl(h + 200, 25, 8), .3, false);
+    tower(f, W * .9, W * .14, H * .28, hsl(h + 200, 25, 8), .3, false);
+    // light sprites (made once, so each car's lights are a cheap drawImage)
+    const dot = (col, r) => { const [c, x] = off(r * 2, r * 2); glow(x, r, r, 0, r, col); return c; };
+    const red = dot('rgba(255,60,50,.85)', 16), white = dot('rgba(255,240,205,.8)', 20);
+    const sc = Math.max(.85, Math.min(1.4, W / 1100));
+    const lanes = [.3, .41, .5, .6, .72].map((y, i) => ({ y: H * y, s: (.45 + i * .22) * sc, dir: i % 2 ? 1 : -1, v: (25 + i * 30) * sc }));
+    const cars = [];
+    for (const L of lanes) for (let k = 4 + (Math.random() * 4 | 0); k > 0; k--)
+      cars.push({ L, x: R(0, W), off: R(-6, 6) * L.s, v: L.v * R(.8, 1.25), ph: R(0, TAU), c: pick([hsl(h + 190, 35, 72), hsl(h + 10, 25, 86), hsl(h + 200, 25, 42)]) });
+    const canopy = hsl(h + 200, 40, 14);
+    let lastT = 0;
+    return {
+      hue: h + 10,
+      draw(t) {
+        const dt = Math.min(.05, lastT ? t - lastT : 0); lastT = t;
+        ctx.drawImage(bg, 0, 0);
+        ctx.strokeStyle = canopy; ctx.lineCap = 'round';
+        [[t * .5, .72, .08], [t * .04, .46, .12]].forEach(([a, l, wd]) => {
+          ctx.lineWidth = Math.max(1.5, cr * wd); ctx.beginPath(); ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.sin(a) * cr * l, cy - Math.cos(a) * cr * l); ctx.stroke();
+        });
+        ctx.fillStyle = hsl(h + 30, 100, 88, .05);
+        for (const L of lanes) ctx.fillRect(0, L.y - 1, W, 2);                        // faint glowing lane lines
+        for (const p of cars) {
+          const L = p.L, len = 34 * L.s, ht = 9 * L.s;
+          p.x += L.dir * p.v * dt;
+          if (p.x > W + 60) p.x = -60; else if (p.x < -60) p.x = W + 60;
+          const y = L.y + p.off + Math.sin(t * 1.3 + p.ph) * 1.5 * L.s;
+          ctx.globalAlpha = .92; ctx.fillStyle = p.c;
+          ctx.beginPath(); ctx.ellipse(p.x, y, len / 2, ht / 2, 0, 0, TAU); ctx.fill();
+          ctx.fillStyle = canopy; ctx.fillRect(p.x - len * .15, y - ht * .75, len * .3, ht * .4);
+          ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'lighter';
+          const tr = 7 * L.s, hr = 9 * L.s;
+          ctx.drawImage(red, p.x - L.dir * len / 2 - tr, y - tr, tr * 2, tr * 2);
+          ctx.drawImage(white, p.x + L.dir * len / 2 - hr, y - hr, hr * 2, hr * 2);
+          ctx.globalCompositeOperation = 'source-over';
+        }
+        ctx.drawImage(fg, 0, 0);
+      }
+    };
+  }
+
   // ---------- swapping wallpapers ----------
   // Accent colour follows the wallpaper. It changes in a few small steps instead of a smooth CSS
   // transition: a smooth one restyles the whole page on every frame for two seconds (that was the lag).
@@ -1005,7 +1080,7 @@
     setAccent(h);
     window.fxHue = h;
   }
-  const SCENES = { synthwave, neonCity, highway, harbor };
+  const SCENES = { synthwave, neonCity, highway, harbor, skyLanes };
   let current = '', prepared = null;
   function build(kind) {
     const s = canvasScene(SCENES[kind]);
