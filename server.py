@@ -47,6 +47,10 @@ _gsv = (re.search(r'content="([^"]+)"', _gsv) or re.match(r"(.*)", _gsv)).group(
 if re.fullmatch(r"[A-Za-z0-9_-]{10,100}", _gsv):
     INDEX = INDEX.replace(b"<head>", b'<head>\n<meta name="google-site-verification" content="' + _gsv.encode() + b'">', 1)
 SITE_URL = "https://errordownloads.onrender.com"
+# Where the suggestion box sends mail. Only the server knows it; it is never sent to visitors.
+SUGGEST_EMAIL = os.environ.get("SUGGEST_EMAIL", "uhackederror@gmail.com").strip()
+SUGGEST_LOG = {}
+SUGGEST_LOCK = threading.Lock()
 ROBOTS = ("User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\nSitemap: %s/sitemap.xml\n" % SITE_URL).encode()
 SITEMAP = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
            '<url><loc>%s/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>'
@@ -2177,6 +2181,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         try:
+            if path == "/api/suggest":
+                return self.suggest()
             if path != "/api/chat":
                 return self.send_json(404, {"error": "Not found"})
             # Spam protection: only the site's own page may use the chat (blocks other websites and most bots).
@@ -2222,6 +2228,58 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(500, {"error": "Something went wrong. Please try again."})
             except Exception:
                 pass
+
+    def suggest(self):
+        """Suggestion box: the server mails it to the owner through FormSubmit (free), so the
+        owner's address never reaches visitors' browsers."""
+        import urllib.request
+        import urllib.error
+        origin = self.headers.get("Origin", "")
+        if origin != SITE_URL and not re.fullmatch(r"https?://(localhost|127\.0\.0\.1)(:\d+)?", origin):
+            self.close_connection = True
+            return self.send_json(403, {"error": "Please use the suggestion box on the errordownloads page."})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0 or n > 8000:
+            self.close_connection = True
+            return self.send_json(413, {"error": "That's too long. Please keep it under about 2000 letters."})
+        ip = self.client_ip()
+        now = time.time()
+        with SUGGEST_LOCK:
+            times = [t for t in SUGGEST_LOG.get(ip, []) if now - t < 3600]
+            if len(times) >= 5:
+                return self.send_json(429, {"error": "Thanks! You've sent a lot already. Please try again in an hour."})
+            times.append(now)
+            SUGGEST_LOG[ip] = times
+        try:
+            req = json.loads(self.rfile.read(n).decode("utf-8"))
+        except ValueError:
+            return self.send_json(400, {"error": "Bad request."})
+        if not isinstance(req, dict) or req.get("website"):   # "website" is a hidden trap field only bots fill in
+            return self.send_json(200, {"ok": True})
+        text = str(req.get("message", "")).strip()[:2000]
+        name = str(req.get("name", "")).strip()[:80] or "Anonymous"
+        contact = str(req.get("contact", "")).strip()[:120]
+        if len(text) < 3:
+            return self.send_json(400, {"error": "Please write your suggestion first."})
+        track(ip, "suggest", text[:120])
+        body = json.dumps({"_subject": "errordownloads suggestion from " + name, "_template": "box", "_captcha": "false",
+                           "name": name, "contact": contact or "(none)", "suggestion": text}).encode("utf-8")
+        r = urllib.request.Request("https://formsubmit.co/ajax/" + SUGGEST_EMAIL, data=body, method="POST", headers={
+            "Content-Type": "application/json", "Accept": "application/json",
+            "Origin": SITE_URL, "Referer": SITE_URL + "/", "User-Agent": "Mozilla/5.0 (errordownloads)"})
+        try:
+            with urllib.request.urlopen(r, timeout=30) as resp:
+                out = json.loads(resp.read().decode("utf-8") or "{}")
+            log("suggestion sent:", str(out)[:200])
+            if str(out.get("success")).lower() == "false":
+                return self.send_json(502, {"error": "Couldn't send it right now. Please try again later."})
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            log("suggestion mail failed:", e)
+            return self.send_json(502, {"error": "Couldn't send it right now. Please try again later."})
+        return self.send_json(200, {"ok": True})
 
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
