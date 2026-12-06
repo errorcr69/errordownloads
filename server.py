@@ -435,7 +435,6 @@ YT_BLOCK_RE = re.compile(r"Sign in to confirm|not a bot|HTTP Error 403|HTTP Erro
                          r"content isn't available|Precondition check failed|Unable to download API page", re.I)
 # YouTube "player clients" to try one after another when the default one is blocked.
 YT_FALLBACK_CLIENTS = ["tv_simply", "web_safari", "mweb", "android_vr", "tv", "web_embedded"]
-QUICK_CLIENT = "android_vr"           # tried first: fast, because it needs no JavaScript solving
 WARP = "socks5://127.0.0.1:40000"     # Cloudflare WARP proxy started by start.sh
 
 
@@ -465,7 +464,7 @@ class RetryRun:
     def __init__(self, cmd, out_path, err_path, url, fast=None):
         self.cmd, self.out, self.err = cmd, out_path, err_path
         self.returncode, self.cur, self.killed, self.used = None, None, False, None
-        self.quick_count, self.t0 = 0, time.time()
+        self.is_yt, self.t0 = False, time.time()
         # kept outside every download folder so it can never be served to a visitor
         os.makedirs("/tmp/ck", mode=0o700, exist_ok=True)
         self.cookie_copy = "/tmp/ck/" + uuid.uuid4().hex + ".txt"
@@ -482,11 +481,7 @@ class RetryRun:
             if warp:
                 self.attempts += [(WARP, None, False, None)] + [(WARP, c, False, None) for c in YT_FALLBACK_CLIENTS[:2]]
             self.attempts += [(None, None, False, None)] + [(None, c, False, None) for c in YT_FALLBACK_CLIENTS[:2]]
-            # Quick try first: the "android_vr" client needs no JavaScript solving (Deno), which is the slow
-            # part on the small free server. If it fails for any reason, the usual attempts above follow.
-            quick = [(None, QUICK_CLIENT, False, None)] + ([(WARP, QUICK_CLIENT, False, None)] if warp else [])
-            self.attempts[:0] = quick
-            self.quick_count = len(quick)
+            self.is_yt = True
         if fast:
             # Fast path: reuse what the lookup already found (skips asking the site again), using the
             # same connection the lookup used. If anything goes wrong, fall back to the normal attempts.
@@ -518,13 +513,13 @@ class RetryRun:
         while True:
             rc = self.cur.wait()
             a = self.attempts[i]
-            retry = a[3] or a[1] == QUICK_CLIENT or YT_BLOCK_RE.search(read_text(self.err))
+            retry = a[3] or YT_BLOCK_RE.search(read_text(self.err))
             if rc == 0 or self.killed or i + 1 >= len(self.attempts) or not retry:
                 try:
                     os.remove(self.cookie_copy)
                 except OSError:
                     pass
-                if self.quick_count:   # YouTube: how long it took and which way worked (to keep it fast)
+                if self.is_yt:   # YouTube: how long it took and which way worked (to keep it fast)
                     log("YouTube %s in %.1fs via %s %s%s" % ("ok" if rc == 0 else "failed", time.time() - self.t0,
                         "WARP" if a[0] else "direct", a[1] or "default client", " + cookies" if a[2] else ""))
                 self.returncode = rc
