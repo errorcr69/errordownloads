@@ -367,6 +367,28 @@
 <div class="cg-tear" id="cg-tear" aria-hidden="true"></div>
 <div class="cg-pulse" aria-hidden="true"></div>
 <div class="cg-dark" id="cg-dark" aria-hidden="true"><b class="eyes"></b><b class="whisper"></b></div>
+<canvas id="tv" aria-hidden="true"></canvas>
+<div id="tv-frame" aria-hidden="true"></div>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <!-- old-TV bend for the page text: a rolling sideways wave, plus each block of text bulging out like curved glass -->
+  <filter id="tvwave" x="-4%" y="-30%" width="108%" height="160%" color-interpolation-filters="sRGB">
+    <feImage id="tvw-img" x="0" y="0" width="4096" height="256" preserveAspectRatio="none" result="m"/>
+    <feTile in="m" result="t"/>
+    <feDisplacementMap id="tvw-d" in="SourceGraphic" in2="t" scale="3" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <filter id="tvbulge" x="-6%" y="-20%" width="112%" height="140%" primitiveUnits="objectBoundingBox" color-interpolation-filters="sRGB">
+    <feImage id="tvb-img" x="0" y="0" width="1" height="1" preserveAspectRatio="none" result="m"/>
+    <feDisplacementMap id="tvb-d" in="SourceGraphic" in2="m" scale=".02" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+<style>
+  /* ===== Found camera: the page looks like an old camcorder tape on a curved TV. The camera layer is see-through,
+     so the city wallpaper shows under it; the page text waves and bulges like an old picture tube. ===== */
+  #tv { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 58; pointer-events: none; }
+  #tv-frame { position: fixed; inset: -1px; z-index: 64; pointer-events: none; border-radius: 34px / 26px;
+              box-shadow: 0 0 0 60px #000, inset 0 0 110px 18px rgba(0,0,0,.55); }
+  .tvb { filter: url(#tvwave) url(#tvbulge); }
+</style>
 <style>
   /* ===== A little scary: blood-red heartbeat at the edges, and now and then the lights dip, red eyes
      look out of the dark and a whisper flashes. Only opacity and movement change (no lag). Rare and short,
@@ -1425,7 +1447,173 @@
   // Runs for everyone (the owner's choice), also when the device asks for less motion: it only fades,
   // nothing slides around. Those devices just get it less often.
   // The first one comes as soon as someone opens the site, right after the title glitch.
-  setTimeout(() => blackout(true), 1700);
+  // (the found-camera scare comes first, at 1.3 s; the lights then go out right after it)
+  setTimeout(() => blackout(true), 2700);
+})();
+</script>
+<script>
+// Found camera: the whole site looks like an old camcorder tape on a curved TV. The camera layer is see-through, so the
+// city wallpaper stays visible. Now and then something stands in the static, the camera text breaks, the picture bulges.
+(() => {
+  const R = (a, b) => a + Math.random() * (b - a);
+  const lite = matchMedia('(pointer: coarse), (max-width: 820px)').matches;   // phones: lighter, so nothing freezes
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;          // these get scares less often
+  const busy = () => { const p = document.getElementById('progress'); return p && !p.classList.contains('hidden'); };
+  const out = document.getElementById('tv'), z = out.getContext('2d');
+  const mk = () => { const e = document.createElement('canvas'); return [e, e.getContext('2d')]; };
+  const [cc, c] = mk(), [mc, m] = mk();
+  const RES = lite ? .34 : .5, SL = lite ? 3 : 2, FPS = lite ? 15 : 30;
+  let W = 1, H = 1;
+  function size() {
+    W = out.width = cc.width = mc.width = Math.max(1, innerWidth * RES | 0);
+    H = out.height = cc.height = mc.height = Math.max(1, innerHeight * RES | 0);
+  }
+  size(); addEventListener('resize', size);
+
+  // made once: noise tiles, scanlines and the two maps that bend the page text
+  const noise = [0, 1, 2].map(() => {
+    const [n, x] = mk(); n.width = n.height = 128;
+    const im = x.createImageData(128, 128), d = im.data;
+    for (let i = 0; i < d.length; i += 4) { const v = Math.random() * 255 | 0; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
+    x.putImageData(im, 0, 0); return c.createPattern(n, 'repeat');
+  });
+  const scan = (() => { const [n, x] = mk(); n.width = 2; n.height = 3; x.fillStyle = '#000'; x.fillRect(0, 0, 2, 1); return c.createPattern(n, 'repeat'); })();
+  const waveMap = (() => {   // sideways push for each line: two soft waves and a few sharp jags
+    const [n, x] = mk(); n.width = 2; n.height = 256;
+    const im = x.createImageData(2, 256), d = im.data, jag = new Set([0, 1, 2, 3, 4].map(() => Math.random() * 256 | 0));
+    for (let y = 0; y < 256; y++) {
+      let v = .65 * Math.sin(2 * Math.PI * 2 * y / 256) + .35 * Math.sin(2 * Math.PI * 5 * y / 256 + 1);
+      if (jag.has(y) || jag.has(y - 1)) v = y % 2 ? -1 : 1;
+      for (let k = 0; k < 2; k++) { const i = (y * 2 + k) * 4; d[i] = 128 + 127 * v | 0; d[i + 1] = 128; d[i + 2] = 128; d[i + 3] = 255; }
+    }
+    x.putImageData(im, 0, 0); return n.toDataURL();
+  })();
+  const bulgeMap = (() => {   // pulls every pixel toward the middle: the text swells out like curved glass
+    const S = 64, [n, x] = mk(); n.width = n.height = S;
+    const im = x.createImageData(S, S), d = im.data, cl = v => Math.max(-1, Math.min(1, v));
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const u = (i + .5) / S * 2 - 1, v = (j + .5) / S * 2 - 1, f = Math.max(0, 1 - u * u - v * v) / .385, p = (j * S + i) * 4;
+      d[p] = 128 - 127 * cl(u * f) | 0; d[p + 1] = 128 - 127 * cl(v * f) | 0; d[p + 2] = 128; d[p + 3] = 255;
+    }
+    x.putImageData(im, 0, 0); return n.toDataURL();
+  })();
+  const $ = id => document.getElementById(id), XL = 'http://www.w3.org/1999/xlink';
+  const wImg = $('tvw-img'), wD = $('tvw-d'), bImg = $('tvb-img'), bD = $('tvb-d');
+  for (const [e, u] of [[wImg, waveMap], [bImg, bulgeMap]]) { e.setAttribute('href', u); e.setAttributeNS(XL, 'xlink:href', u); }
+
+  // every piece of text on the page gets the bend (phones: only the big title, to stay smooth)
+  const root = document.querySelector('main');
+  const hasText = e => {
+    const t = e.tagName;
+    if (t === 'INPUT') return !['file', 'hidden', 'checkbox', 'radio', 'range'].includes(e.type);
+    if (t === 'TEXTAREA' || t === 'SELECT') return true;
+    if (t === 'SCRIPT' || t === 'STYLE' || t === 'OPTION' || t === 'svg') return false;
+    for (const n of e.childNodes) if (n.nodeType === 3 && n.textContent.trim()) return true;
+    return false;
+  };
+  function mark() {
+    if (lite) { document.querySelectorAll('h1 span').forEach(e => e.classList.add('tvb')); return; }
+    for (const e of root.querySelectorAll('*')) if (!e.closest('.tvb') && hasText(e)) e.classList.add('tvb');
+  }
+  let mt = 0;
+  new MutationObserver(() => { if (!mt) mt = setTimeout(() => { mt = 0; mark(); }, 400); }).observe(root, { childList: true, subtree: true });
+  mark();
+  document.querySelector('.cg-dark .whisper').classList.add('tvb');
+
+  const MSG = ['HE IS IN THE ROOM', 'DO NOT REWIND', 'YOU WERE NOT ALONE', 'STOP WATCHING', 'IT FOUND THE TAPE', 'BEHIND YOU'];
+  const t0 = Date.now();
+  let t = 0, band = 0, big = 0, fig = 0, freeze = 0, fx = .1, word = '', ov = false, last = 0, wy = 0, ws = '', bs = '';
+  function scare() {
+    if (document.hidden || busy()) return;
+    fx = Math.random() < .5 ? R(.06, .2) : R(.8, .94); fig = 70; big = 32; ov = true;
+    word = MSG[Math.random() * MSG.length | 0];
+    if (window.cgSound) cgSound.creep();
+  }
+  window.tvScare = scare;
+  function figure(a) {   // a dark shape standing in the static, with two faint red eyes
+    if (a <= 0) return;
+    const cx = fx * W, by = H * .97, s = H / 210;
+    c.save(); c.globalAlpha = a; c.fillStyle = '#000';
+    c.beginPath(); c.ellipse(cx, by - 120 * s, 17 * s, 22 * s, 0, 0, 7); c.fill();
+    c.beginPath(); c.moveTo(cx - 48 * s, by); c.quadraticCurveTo(cx - 44 * s, by - 92 * s, cx, by - 98 * s);
+    c.quadraticCurveTo(cx + 44 * s, by - 92 * s, cx + 48 * s, by); c.fill();
+    c.fillStyle = '#ff2830'; c.fillRect(cx - 8 * s, by - 124 * s, 3 * s, 2 * s); c.fillRect(cx + 5 * s, by - 124 * s, 3 * s, 2 * s);
+    c.restore();
+  }
+  function osd() {   // the camcorder's on-screen text, in the site's neon colours
+    const fs = Math.max(8, H * .028), mx = W * .05, my = H * .06;
+    c.font = fs + 'px "Courier New", monospace'; c.textBaseline = 'top';
+    const put = (s, px, py, al) => {
+      c.textAlign = al;
+      c.fillStyle = 'rgba(255,0,193,.65)'; c.fillText(s, px + 1.5, py);
+      c.fillStyle = 'rgba(0,255,249,.65)'; c.fillText(s, px - 1.5, py);
+      c.fillStyle = '#eef6ff'; c.fillText(s, px, py);
+    };
+    let ts;
+    if (ov) ts = 'AM 03:33:33';
+    else { const ss = 42 + ((Date.now() - t0) / 1000 | 0); ts = 'AM 03:' + String(17 + (ss / 60 | 0) % 40).padStart(2, '0') + ':' + String(ss % 60).padStart(2, '0'); }
+    if ((Date.now() / 600 | 0) % 2) { c.fillStyle = '#ff2a2a'; c.beginPath(); c.arc(mx + fs * .4, my + fs * .5, fs * .38, 0, 7); c.fill(); }
+    put(ov && big % 5 < 3 ? 'HELP' : 'REC', mx + fs * 1.1, my, 'left');
+    put(ov && big % 4 < 2 ? 'BEHIND' : 'CAM 2', W - mx, my, 'right');
+    put('PLAY ▶', mx, my + fs * 1.6, 'left');
+    put(ts, mx, H - my - fs, 'left');
+    put('NOV.14 1998', W - mx, H - my - fs, 'right');
+    if (ov && big % 6 < 4) {
+      c.textAlign = 'center'; c.font = Math.max(10, H * .04) + 'px "Courier New", monospace';
+      c.fillStyle = '#ff2030'; c.fillText(word.split('').join(' '), W / 2, H * .62);
+    }
+  }
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (now - last < 1000 / FPS) return;
+    last = now; t++;
+    if (freeze > 0) { freeze--; return; }   // the tape sticks for a moment
+    const quiet = busy();
+    // page text: a slow rolling wave and a soft bulge; both go wild during a scare
+    const pump = big ? .1 * Math.sin(t * .5) ** 2 + .03 : 0;
+    if (big || t % 2 === 0) {
+      wy = (wy + (big ? 9 : 2.4)) % 256; wImg.setAttribute('y', (-wy).toFixed(1));
+      const w2 = big ? R(14, 30).toFixed(0) : '3', b2 = (.02 + pump).toFixed(3);
+      if (w2 !== ws) wD.setAttribute('scale', ws = w2);
+      if (b2 !== bs) bD.setAttribute('scale', bs = b2);
+    }
+    // camera layer: static, curved scanlines, a rolling tracking band, the camera text
+    c.clearRect(0, 0, W, H);
+    c.save(); c.globalAlpha = big ? .2 : quiet ? .035 : .06; c.fillStyle = noise[t % 3];
+    c.translate(-R(0, 128), -R(0, 128)); c.fillRect(0, 0, W + 128, H + 128); c.restore();
+    c.globalAlpha = .12; c.fillStyle = scan; c.fillRect(0, 0, W, H); c.globalAlpha = 1;
+    band = (band + H * .004) % (H * 1.3); const by = band - H * .15, bh = H * .03;
+    c.fillStyle = 'rgba(255,255,255,.05)'; c.fillRect(0, by, W, bh);
+    for (let k = 0; k < 7; k++) { c.fillStyle = 'rgba(255,255,255,' + R(0, .35).toFixed(2) + ')'; c.fillRect(R(0, W), by + R(0, bh), R(4, W * .08), 1); }
+    if (big > 0) {
+      big--;
+      for (let k = 0; k < 5; k++) { c.fillStyle = 'rgba(255,255,255,.16)'; c.fillRect(0, R(0, H), W, R(1, 4)); }
+      if (big === 12 && Math.random() < .5) freeze = 22;
+      out.style.transform = 'translateY(' + R(-1, 1) * (big > 20 ? 14 : 4) + 'px)';
+    } else if (ov) { ov = false; out.style.transform = ''; }
+    if (fig > 0) { fig--; figure(fig > 50 ? R(0, .85) : fig > 20 ? .8 : Math.random() < .5 ? .65 : 0); }
+    else if (!quiet && Math.random() < .002) { fx = Math.random() < .5 ? R(.06, .2) : R(.8, .94); fig = 8; }   // was that someone?
+    osd();
+    // old-TV bend: each line pushed sideways in waves (the bottom drags like a worn tape) ...
+    m.clearRect(0, 0, W, H);
+    const amp = W * (big ? .012 : .0025);
+    for (let r = 0; r < H; r += SL) {
+      let dx = Math.sin(r * 21 / H + t * .18) * amp + Math.sin(r * 7 / H - t * .1) * amp * .6;
+      if (r > H * .88) dx += (r - H * .88) * (big ? 1.4 : .4) * Math.sin(t * .6);
+      if (big && Math.random() < .04) dx += R(-W * .06, W * .06);
+      m.drawImage(cc, 0, r, W, SL, dx, r, W, SL);
+    }
+    // ... then the whole picture bulges out in the middle, like curved TV glass (more during a scare)
+    const k = .08 + pump * 1.4;
+    c.clearRect(0, 0, W, H);
+    for (let r = 0; r < H; r += SL) { const v = (r - H / 2) / (H / 2), w = W * (1 + k * (1 - v * v)); c.drawImage(mc, 0, r, W, SL, (W - w) / 2, r, w, SL); }
+    z.clearRect(0, 0, W, H);
+    for (let q = 0; q < W; q += SL) { const u = (q - W / 2) / (W / 2), h = H * (1 + k * (1 - u * u)); z.drawImage(cc, q, 0, SL, H, q, (H - h) / 2, SL, h); }
+  }
+  requestAnimationFrame(frame);
+  // the first scare comes right when someone opens the site, then every 20-40 s (never during a download)
+  setTimeout(scare, 1300);
+  (function loop() { setTimeout(() => { scare(); loop(); }, calm ? R(30000, 55000) : R(20000, 40000)); })();
 })();
 </script>
 
