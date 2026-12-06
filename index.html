@@ -376,12 +376,7 @@
     <feTile in="m" result="t"/>
     <feDisplacementMap id="tvw-d" in="SourceGraphic" in2="t" scale="7" xChannelSelector="R" yChannelSelector="G"/>
   </filter>
-  <!-- the same bend for all other text: a smooth, still wave (drawn once, so no lag); it only moves during a scare -->
-  <filter id="tvtext" x="-8%" y="-10%" width="116%" height="120%" color-interpolation-filters="sRGB">
-    <feImage id="tvt-img" x="0" y="0" width="4096" height="128" preserveAspectRatio="none" result="m"/>
-    <feTile in="m" result="t"/>
-    <feDisplacementMap id="tvt-d" in="SourceGraphic" in2="t" scale="10" xChannelSelector="R" yChannelSelector="G"/>
-  </filter>
+  <!-- every block on the page gets its own curved-glass bend, made to its size by the script (see bendBlock) -->
 </svg>
 <style>
   /* ===== Found camera: the page looks like an old camcorder tape on a curved TV. The camera layer is see-through,
@@ -391,33 +386,20 @@
   #tv-frame { position: fixed; inset: -1px; z-index: 64; pointer-events: none; border-radius: 34px / 26px;
               box-shadow: 0 0 0 60px #000, inset 0 0 110px 18px rgba(0,0,0,.55); }
   .tvb { filter: url(#tvwave); }
-  .tvt { filter: url(#tvtext); }
-  /* All text moves with the camera picture, on the graphics chip (no redrawing, no lag):
-     - a rolling wave: each piece of text sways sideways, a little later the lower it is, so the wave rolls down the page
-     - curved glass: text swells as it passes the middle of the screen and shrinks toward the top and bottom edges */
-  .tvt { animation: tv-sway 2.6s ease-in-out var(--tvd, 0s) infinite alternate; }
-  @keyframes tv-sway { from { translate: -12px 0; transform: skewX(7deg); } to { translate: 12px 0; transform: skewX(-7deg); } }
-  /* The boxes bend too (the link box, the options panel after a link is pasted, option groups, speed boxes, chat,
-     Q&A): a softer sway and swell, so the text inside moves a little against its box like a warped picture.
-     The long selector only makes these rules stronger than the boxes' own fade-in rules. */
+  /* Every block on the page (the link box, the options panel after a link is pasted, batch, speed test, chat, Q&A,
+     suggestion box, the line under the title and the footer) is bent like the picture on curved TV glass: its edges
+     bow out, its text lines curve, and a soft wave runs through it. The whole block bends as one picture, text and
+     box together, drawn once (so no lag). On top, the block sways and leans on the graphics chip, and swells as it
+     passes the middle of the screen. The long selector only beats the blocks' own fade-in rules. */
   .tvx.tvx.tvx:is(#tv-none, *) { animation: tv-sway-box 3.4s ease-in-out var(--tvd, 0s) infinite alternate !important; }
-  @keyframes tv-sway-box { from { translate: -8px 0; transform: skewX(3deg); } to { translate: 8px 0; transform: skewX(-3deg); } }
+  @keyframes tv-sway-box { from { translate: -8px 0; transform: skewX(2.5deg); } to { translate: 8px 0; transform: skewX(-2.5deg); } }
   @supports (animation-timeline: view()) {
     .tvx.tvx.tvx:is(#tv-none, *) { animation: tv-sway-box 3.4s ease-in-out var(--tvd, 0s) infinite alternate, tv-glass-box linear both !important;
                                    animation-timeline: auto, view() !important; }
     @keyframes tv-glass-box {
-      0%   { scale: .965 .95; }
-      50%  { scale: 1.02 1.01; }
-      100% { scale: .965 .95; }
-    }
-    .tvt { animation: tv-sway 2.6s ease-in-out var(--tvd, 0s) infinite alternate, tv-glass linear both;
-           animation-timeline: auto, view(); }
-    @keyframes tv-glass {
-      0%   { scale: .94 .9;  }
-      25%  { scale: 1 .97; }
-      50%  { scale: 1.045 1.02; }
-      75%  { scale: 1 .97; }
-      100% { scale: .94 .9;  }
+      0%   { scale: .95 .93; }
+      50%  { scale: 1.025 1.015; }
+      100% { scale: .95 .93; }
     }
   }
   body.tv-warp main { animation: tv-warp .9s steps(1, end) both !important; }
@@ -1588,37 +1570,60 @@
   // the big title and the whispers: a rolling wave
   document.querySelectorAll('h1 span, .cg-dark .whisper').forEach(e => e.classList.add('tvb'));
   const body = document.body;
-  // all other text: the same kind of bend, smooth and still (one short wave per ~96 px, letters stay whole)
-  const textMap = (() => {
-    const [n, x] = mk(); n.width = 2; n.height = 128;
-    const im = x.createImageData(2, 128), d = im.data;
-    for (let y = 0; y < 128; y++) {
-      const v = .8 * Math.sin(2 * Math.PI * y / 128) + .2 * Math.sin(2 * Math.PI * 2 * y / 128 + 1);
-      for (let k = 0; k < 2; k++) { const i = (y * 2 + k) * 4; d[i] = 128 + 127 * v | 0; d[i + 1] = 128; d[i + 2] = 128; d[i + 3] = 255; }
-    }
-    x.putImageData(im, 0, 0); return n.toDataURL();
-  })();
-  const tImg = $('tvt-img'), tD = $('tvt-d');
-  tImg.setAttribute('href', textMap); tImg.setAttributeNS(XL, 'xlink:href', textMap);
-  const root = document.querySelector('main');
-  const hasText = e => {
-    const t = e.tagName;
-    if (t === 'INPUT') return !['file', 'hidden', 'checkbox', 'radio', 'range'].includes(e.type);
-    if (t === 'TEXTAREA' || t === 'SELECT') return true;
-    if (t === 'SCRIPT' || t === 'STYLE' || t === 'OPTION' || t === 'svg' || t === 'H1') return false;
-    for (const n of e.childNodes) if (n.nodeType === 3 && n.textContent.trim()) return true;
-    return false;
-  };
+  // Every block straight under the page body (the line under the title, the link box, the options panel after a
+  // link is pasted, batch, speed test, chat, Q&A, suggestion box, footer) bends like the picture on curved TV glass,
+  // box and text together as one picture. Each block gets its own bend, made in pixels for its size:
+  //  - boxes: the sides bow outwards, the text lines curve, and a soft S-wave runs down it like a worn tape
+  //  - thin lines (the line under the title, messages, the footer): the line arcs
+  // It is drawn once (and again only when the block changes size), so it doesn't lag.
+  const NS = 'http://www.w3.org/2000/svg', svgHost = $('tvwave').parentNode, root = document.querySelector('main');
+  const bends = [];   // [feDisplacementMap, normal strength]
+  let nBend = 0;
+  function bendBlock(e) {
+    const id = 'tvbend' + nBend++, f = document.createElementNS(NS, 'filter');
+    f.setAttribute('id', id); f.setAttribute('filterUnits', 'userSpaceOnUse'); f.setAttribute('color-interpolation-filters', 'sRGB');
+    const im = document.createElementNS(NS, 'feImage'), dm = document.createElementNS(NS, 'feDisplacementMap');
+    im.setAttribute('preserveAspectRatio', 'none'); im.setAttribute('result', 'm');
+    dm.setAttribute('in', 'SourceGraphic'); dm.setAttribute('in2', 'm'); dm.setAttribute('xChannelSelector', 'R'); dm.setAttribute('yChannelSelector', 'G');
+    f.append(im, dm); svgHost.appendChild(f);
+    const thin = e.matches('p, footer, .msg, #error, #note'), rec = [dm, 0];
+    bends.push(rec);
+    let lw = 0, lh = 0;
+    const fit = () => {
+      const w = e.offsetWidth, h = e.offsetHeight;
+      if (!w || !h) { e.style.filter = ''; lw = lh = 0; return; }   // hidden for now
+      if (Math.abs(w - lw) < 4 && Math.abs(h - lh) < 4) return;
+      lw = w; lh = h;
+      const bx = thin ? 0 : Math.min(22, w * .03), wv = thin ? 0 : Math.min(6, w * .01);
+      const by = thin ? 0 : Math.min(12, h * .045), arc = thin ? Math.min(10, 4 + h * .12) : 0;
+      const S = 2 * (bx + wv + by + arc) + 4, mx = 34, my = 18, N = 48;
+      const [n, x] = mk(); n.width = n.height = N;
+      const img = x.createImageData(N, N), d = img.data, cl = v => Math.max(0, Math.min(255, v));
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const X = -mx + (w + 2 * mx) * (i + .5) / N, Y = -my + (h + 2 * my) * (j + .5) / N, u = 2 * X / w - 1, v = 2 * Y / h - 1;
+        const dx = -bx * u * (1 - Math.min(1, v * v)) + wv * Math.sin(2 * Math.PI * 1.5 * Y / h + .7);
+        const dy = -by * v * (1 - Math.min(1, u * u)) + arc * (Math.min(1.2, u * u) - .45);
+        const k = (j * N + i) * 4; d[k] = cl(128 + 255 * dx / S); d[k + 1] = cl(128 + 255 * dy / S); d[k + 2] = 128; d[k + 3] = 255;
+      }
+      x.putImageData(img, 0, 0); const url = n.toDataURL();
+      im.setAttribute('href', url); im.setAttributeNS(XL, 'xlink:href', url);
+      for (const [a, v] of [['x', -mx], ['y', -my], ['width', w + 2 * mx], ['height', h + 2 * my]]) { im.setAttribute(a, v); f.setAttribute(a, v); }
+      dm.setAttribute('scale', S.toFixed(1)); rec[1] = S;
+      e.style.filter = 'url(#' + id + ')';
+    };
+    fit();
+    new ResizeObserver(fit).observe(e);
+  }
+  // during a scare (computers only) every block's bend throbs much harder, a few times a second
+  let bendHard = false;
+  function bendAll(k) { for (const [dm, S] of bends) if (S) dm.setAttribute('scale', (S * k).toFixed(1)); }
   // the lower it is, the later its sway: together they make one wave rolling down the page
   const phase = e => e.style.setProperty('--tvd', (-((e.getBoundingClientRect().top + scrollY) % 420) / 420 * 5.2).toFixed(2) + 's');
-  const BOX = 'main > h1, main > form, main > section, main > .msg, #progress, .group, #b-list li, .sp-cell, .meta img, .tags, #faq details, .ch-files';
   function mark() {
-    for (const e of root.querySelectorAll('*'))
-      if (!e.closest('.tvt, .tvb, h1') && hasText(e)) { phase(e); e.classList.add('tvt'); }
-    for (const e of root.querySelectorAll(BOX)) if (!e.classList.contains('tvx')) { phase(e); e.classList.add('tvx'); }
+    for (const e of root.children)
+      if (!e.classList.contains('tvx') && !/^(H1|SCRIPT|STYLE|TEMPLATE)$/.test(e.tagName)) { phase(e); e.classList.add('tvx'); bendBlock(e); }
   }
-  let mt = 0;   // new text (results, chat replies) gets the bend too
-  new MutationObserver(() => { if (!mt) mt = setTimeout(() => { mt = 0; mark(); }, 500); }).observe(root, { childList: true, subtree: true });
+  new MutationObserver(mark).observe(root, { childList: true });   // a block added later bends too
   mark();
 
   const MSG = ['WANNA DOWNLOAD A VIDEO?', 'PASTE THE LINK...', 'I WILL KEEP A COPY', 'YOUR VIDEO IS READY. ARE YOU?',
@@ -1809,11 +1814,9 @@
     // all other text: still most of the time; during a scare its wave rolls and goes wild (computers only)
     // the text bend rolls slowly down the page (computers only, a few steps a second so it never lags);
     // during a scare it rolls fast and bends hard
-    if (big && !lite) { ty = (ty + 9) % 128; tImg.setAttribute('y', String(-ty)); tD.setAttribute('scale', String(R(14, 24) | 0)); tMoved = true; }
-    else {
-      if (tMoved) { tMoved = false; tD.setAttribute('scale', '10'); }
-      if (!lite && ++tStep % 5 === 0 && !document.hidden) { ty = (ty + 3) % 128; tImg.setAttribute('y', String(-ty)); }
-    }
+    // (the blocks' bend is drawn once; during a scare, on computers, it throbs much harder a few times a second)
+    if (big && !lite) { if (++tStep % 3 === 0) { bendAll(R(1.8, 3)); bendHard = true; } }
+    else if (bendHard) { bendHard = false; bendAll(1); }
     // camera layer: static, curved scanlines, a rolling tracking band, the camera text
     c.clearRect(0, 0, W, H);
     c.save(); c.globalAlpha = big ? .2 : quiet ? .035 : .06; c.fillStyle = noise[t % 3];
