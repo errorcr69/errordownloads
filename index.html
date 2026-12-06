@@ -365,6 +365,29 @@
 <div class="cg-grain" id="cg-grain" aria-hidden="true"></div>
 <div class="cg-rgb" aria-hidden="true"></div>
 <div class="cg-tear" id="cg-tear" aria-hidden="true"></div>
+<div class="cg-pulse" aria-hidden="true"></div>
+<div class="cg-dark" id="cg-dark" aria-hidden="true"><b class="eyes"></b><b class="whisper"></b></div>
+<style>
+  /* ===== A little scary: blood-red heartbeat at the edges, and now and then the lights dip, red eyes
+     look out of the dark and a whisper flashes. Only opacity and movement change (no lag). Rare and short,
+     never a strobe, and off for people who ask their device for less motion. ===== */
+  .cg-pulse { position: fixed; inset: 0; z-index: 56; pointer-events: none; opacity: 0; will-change: opacity;
+              background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(150,0,18,.55) 100%);
+              animation: cg-heart 7s ease-in-out infinite; }
+  @keyframes cg-heart { 0%, 70%, 100% { opacity: 0; } 74% { opacity: .55; } 78% { opacity: .1; } 82% { opacity: .45; } 90% { opacity: 0; } }
+  .cg-dark { position: fixed; inset: 0; z-index: 62; pointer-events: none; opacity: 0; visibility: hidden; will-change: opacity;
+             background: radial-gradient(ellipse at 50% 50%, rgba(25,0,4,.82), rgba(0,0,0,.96) 70%); }
+  .cg-dark.on { opacity: 1; visibility: visible; }
+  .cg-dark .eyes { position: absolute; left: 0; top: 0; width: 96px; height: 22px; opacity: 0; will-change: transform, opacity; }
+  .cg-dark .eyes::before, .cg-dark .eyes::after { content: ""; position: absolute; top: 4px; width: 26px; height: 12px; border-radius: 50%;
+      background: radial-gradient(ellipse at 50% 55%, #fff2f2 0 12%, #ff1a2e 26%, rgba(255,0,30,.45) 52%, transparent 72%);
+      transform: rotate(-8deg); }
+  .cg-dark .eyes::before { left: 8px; } .cg-dark .eyes::after { right: 8px; transform: rotate(8deg); }
+  .cg-dark .whisper { position: absolute; left: 0; right: 0; top: 46%; text-align: center; opacity: 0; letter-spacing: .32em;
+      font: 400 clamp(18px, 4.6vw, 42px) var(--cg-head); color: #ff1a2e; transform: skewX(-9deg);
+      text-shadow: 3px 0 rgba(0,255,249,.7), -3px 0 rgba(255,0,193,.7), 0 0 22px rgba(255,0,40,.9); }
+  @media (prefers-reduced-motion: reduce) { .cg-pulse { animation: none; } }
+</style>
 <style>
   /* Retro city wallpapers: animated canvas scenes, a slow zoom-settle when a new one fades in, soft vignette and faint scanlines */
   /* Each wallpaper fades in softly, then drifts very slowly closer for its whole 15 seconds (runs on the GPU, no lag) */
@@ -1186,6 +1209,7 @@
         <div>
           <div class="chips" id="o-subs"></div>
           <select id="o-lang" class="hidden"></select>
+          <div class="chips hidden" id="o-aiburn" style="margin-top:8px"></div>
           <div class="hint" id="subs-hint"></div>
         </div>
       </div>
@@ -1307,7 +1331,7 @@
   })();
   document.getElementById('cg-grain').style.backgroundImage = NOISE;
   // The tear's pieces are made once; each tear only moves and recolours them.
-  const TINTS = ['rgba(0,255,249,.30)', 'rgba(255,0,193,.30)', 'rgba(255,255,255,.14)'];
+  const TINTS = ['rgba(0,255,249,.30)', 'rgba(255,0,193,.30)', 'rgba(255,255,255,.14)', 'rgba(220,0,25,.42)'];
   const slices = [], blocks = [];
   for (let i = 0; i < 6; i++) { const e = document.createElement('i'); e.className = 'sl'; tear.appendChild(e); slices.push(e); }
   for (let i = 0; i < 4; i++) { const e = document.createElement('b'); e.className = 'bk'; tear.appendChild(e); blocks.push(e); }
@@ -1327,7 +1351,8 @@
     let n = 3 + (Math.random() * 7 | 0);
     const step = () => {
       if (n-- <= 0) { h.classList.remove('on'); setWord(WORD); return; }
-      setWord(Math.random() < .4 ? scramble(1 + (Math.random() * 2 | 0)) : WORD);
+      const r = Math.random();   // now and then, for one frame, the title begs for help
+      setWord(r < .035 ? 'HELP ME' : r < .06 ? 'RUN' : r < .4 ? scramble(1 + (Math.random() * 2 | 0)) : WORD);
       const s = h.style, a = R(0, 85), b = R(0, 85);
       s.setProperty('--t1', a + '%'); s.setProperty('--b1', Math.max(0, 100 - a - R(6, 30)) + '%');
       s.setProperty('--t2', b + '%'); s.setProperty('--b2', Math.max(0, 100 - b - R(6, 30)) + '%');
@@ -1354,14 +1379,14 @@
         if (i >= n) { e.style.opacity = '0'; return; }
         e.style.opacity = R(.5, .95).toFixed(2);
         e.style.height = (R(2, 30) | 0) + 'px';
-        e.style.background = 'linear-gradient(' + TINTS[i % 3] + ',' + TINTS[i % 3] + '), ' + NOISE;
+        e.style.background = 'linear-gradient(' + TINTS[i % 4] + ',' + TINTS[i % 4] + '), ' + NOISE;
         e.style.transform = 'translate3d(' + R(-40, 40).toFixed(0) + 'px,' + (R(0, vh) | 0) + 'px,0)';
       });
       const m = Math.random() * 4 | 0;
       blocks.forEach((e, i) => {   // a few blocky "pixel" errors
         if (i >= m) { e.style.opacity = '0'; return; }
         e.style.cssText = 'width:' + (R(16, 140) | 0) + 'px;height:' + (R(6, 34) | 0) + 'px;opacity:' + R(.25, .55).toFixed(2) +
-          ';background:' + ['#00fff9', '#ff00c1', '#ffffff', '#3d3dff'][Math.random() * 4 | 0] +
+          ';background:' + ['#00fff9', '#ff00c1', '#ffffff', '#3d3dff', '#d10019'][Math.random() * 5 | 0] +
           ';transform:translate3d(' + (R(0, innerWidth - 60) | 0) + 'px,' + (R(0, vh - 20) | 0) + 'px,0)';
       });
     };
@@ -1373,7 +1398,31 @@
     setTimeout(() => { place(); flash.style.opacity = '0'; body.style.setProperty('--sx', R(-3, 3).toFixed(1) + 'px'); }, 60);
     setTimeout(() => { tear.classList.remove('on'); body.classList.remove('cg-shake'); }, R(130, 200));
   }
+  // The lights dip: the screen goes almost black for a moment; sometimes red eyes look out of the dark,
+  // sometimes a whisper flashes. Rare (every 14-30 s), short, and never a strobe.
+  const dark = document.getElementById('cg-dark'), eyes = dark.querySelector('.eyes'), whisper = dark.querySelector('.whisper');
+  const WHISPERS = ['I SEE YOU', "IT'S STILL HERE", "DON'T LOOK BEHIND YOU", 'SIGNAL LOST', 'WHO IS WATCHING?', 'NOT ALONE'];
+  function blackout() {
+    if (!document.hidden && !busy()) {
+      const showEyes = Math.random() < .5, showWord = !showEyes && Math.random() < .6;
+      eyes.style.opacity = showEyes ? R(.55, .95).toFixed(2) : '0';
+      if (showEyes) eyes.style.transform = 'translate3d(' + (R(.1, .8) * innerWidth | 0) + 'px,' + (R(.15, .75) * innerHeight | 0) + 'px,0) scale(' + R(.8, 1.4).toFixed(2) + ')';
+      whisper.textContent = showWord ? WHISPERS[Math.random() * WHISPERS.length | 0] : '';
+      whisper.style.opacity = showWord ? '1' : '0';
+      dark.classList.add('on');
+      if (window.cgSound) cgSound.creep();
+      const len = showEyes ? R(380, 700) : showWord ? R(220, 380) : R(110, 200);
+      // one flicker back to light half-way, like a dying bulb
+      setTimeout(() => dark.classList.remove('on'), len * .45);
+      setTimeout(() => dark.classList.add('on'), len * .55);
+      setTimeout(() => { dark.classList.remove('on'); eyes.style.opacity = '0'; whisper.style.opacity = '0'; }, len);
+    }
+    setTimeout(blackout, R(14000, 30000));
+  }
+  // never in the middle of a download, so it can't hide the progress or a message
+  const busy = () => { const p = document.getElementById('progress'); return p && !p.classList.contains('hidden'); };
   setTimeout(burst, 900);
+  if (!calm) setTimeout(blackout, R(9000, 15000));
 })();
 </script>
 
@@ -1450,7 +1499,7 @@ const CODEC_NAME = { h264: 'H.264', h265: 'H.265', vp9: 'VP9', av1: 'AV1' };
 const codecFamily = v => !v ? null : /^(avc|h264)/i.test(v) ? 'h264' : /^(hev|hvc|h265)/i.test(v) ? 'h265'
   : /^vp0?9/i.test(v) ? 'vp9' : /^av01/i.test(v) ? 'av1' : null;
 let aiSubs = false;      // the server can make AI captions (Groq Whisper) when a video has none
-const freshSel = () => ({ type: 'video', q: 'best', fps: 'best', fmt: 'mp4', aq: 'best', subs: false, lang: '', ai: false, aiLang: 'orig', vc: 'auto', hdr: 'best',
+const freshSel = () => ({ type: 'video', q: 'best', fps: 'best', fmt: 'mp4', aq: 'best', subs: false, lang: '', ai: false, aiLang: 'orig', aiBurn: false, vc: 'auto', hdr: 'best',
                           trim: false, start: '', end: '', meta: false, sponsor: false });
 let sel = freshSel();
 let isYoutube = false;
@@ -1631,6 +1680,7 @@ function renderOptions() {
 
   // Captions (video only): embedded as a track the viewer can turn on/off.
   show($('row-subs'), isVideo);
+  if (!isVideo) show($('o-aiburn'), false);
   const lang = $('o-lang');
   if (isVideo) {
     // AI captions: the AI listens to the video and writes captions (needs sound, so not for "no sound").
@@ -1641,6 +1691,7 @@ function renderOptions() {
     if (aiOk) opts.push({ v: 'ai', label: '🤖 AI captions', note: captionList.length ? 'written by AI' : 'none ready-made? AI writes them' });
     if (!captionList.length && !aiOk) opts.push({ v: 'yes', label: 'Add captions', disabled: true });
     chips('o-subs', opts, sel.ai ? 'ai' : sel.subs ? 'yes' : 'no', v => { sel.subs = v === 'yes'; sel.ai = v === 'ai'; });
+    show($('o-aiburn'), sel.ai);
     if (sel.ai) {
       show(lang, true);
       lang.innerHTML = '';
@@ -1650,8 +1701,14 @@ function renderOptions() {
         lang.append(o);
       });
       lang.onchange = () => { sel.aiLang = lang.value; renderOptions(); };
-      $('subs-hint').textContent = 'After downloading, AI listens to the video and writes captions (about 10–60 seconds more). ' +
-        'They go inside the video, and you also get a .srt file. Long videos (over 30 min) get the .srt file only.';
+      chips('o-aiburn', [{ v: 'track', label: '⚡ Fast', note: 'shows in most phone & PC players' },
+                         { v: 'burn', label: '📌 Always on the picture', note: 'every player & old TVs · slow' }],
+        sel.aiBurn ? 'burn' : 'track', v => { sel.aiBurn = v === 'burn'; });
+      $('subs-hint').textContent = sel.aiBurn
+        ? '⚠ The captions are drawn onto the video itself, so they show everywhere (TVs too) but can\'t be turned off. ' +
+          'Re-making the video is slow on our free server: often several times the video\'s length. You also get a .srt file.'
+        : 'AI writes the captions in a few seconds after downloading. They\'re inside the video and turned on, ' +
+          'and you also get a .srt file. Long videos (over 30 min) get the .srt file only.';
     } else if (!captionList.length) {
       $('subs-hint').textContent = 'This video has no captions.';
       show(lang, false);
@@ -1738,6 +1795,7 @@ async function startDownload() {
       url: currentUrl, q, fmt: tvMode() ? 'mp4' : sel.fmt, tv: isVideo && tvMode() ? '1' : '0', fps: isVideo ? sel.fps : 'best', aq: sel.aq,
       vc: isVideo ? sel.vc : 'auto', hdr: isVideo ? sel.hdr : 'best', conv: needsConv() ? '1' : '0',
       subs: useAi ? (sel.aiLang === 'en' ? 'ai-en' : 'ai') : cap ? cap.code : '', subsAuto: cap && cap.auto ? '1' : '0',
+      aiburn: useAi && sel.aiBurn ? '1' : '0',
       mute: sel.type === 'mute' ? '1' : '0',
       start: sel.trim ? sel.start.trim() : '', end: sel.trim ? sel.end.trim() : '',
       meta: sel.meta ? '1' : '0', sponsor: isYoutube && sel.sponsor ? '1' : '0'
@@ -2401,7 +2459,19 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     if (on) { started = true; setTimeout(blip, 60); }
   });
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('button:not(#snd), .chip, a.btn, summary')) tick(); });
-  window.cgSound = { tear, blip, tick };
+  function creep() {         // the lights dip: a deep, slow thud and a breathy hiss, like something is in the room
+    if (!ready()) return;
+    const t = ac.currentTime;
+    const o = ac.createOscillator(), og = ac.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(62, t); o.frequency.exponentialRampToValueAtTime(31, t + .7);
+    env(og, t, .01, .5, .8);
+    o.connect(og).connect(master); o.start(t); o.stop(t + .9);
+    const n = noise(), bp = ac.createBiquadFilter(), g = ac.createGain();
+    bp.type = 'bandpass'; bp.Q.value = 1.2; bp.frequency.setValueAtTime(1400, t); bp.frequency.exponentialRampToValueAtTime(500, t + .6);
+    env(g, t + .05, .18, .07, .45);
+    n.connect(bp).connect(g).connect(master); n.start(t, Math.random() * .5); n.stop(t + .75);
+  }
+  window.cgSound = { tear, blip, tick, creep };
 })();
 
 // ======================= Batch & playlist downloads =======================
