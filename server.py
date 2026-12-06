@@ -303,8 +303,45 @@ def queue_alert(ip, kind, detail):
     del alert_queue[:-60]
 
 
+def _recv_exact(s, n):
+    b = b""
+    while len(b) < n:
+        part = s.recv(n - len(b))
+        if not part:
+            raise OSError("proxy closed the connection")
+        b += part
+    return b
+
+
+def ntfy_post(body, headers, via_warp):
+    # Render's free servers share their address with many sites, so ntfy often refuses them ("429 Too Many
+    # Requests"). Going through the WARP proxy (SOCKS5 on 127.0.0.1:40000) gives ntfy a different address.
+    import http.client
+    import ssl
+    conn = http.client.HTTPSConnection("ntfy.sh", timeout=20)
+    if via_warp:
+        s = socket.create_connection(("127.0.0.1", 40000), timeout=20)
+        s.sendall(b"\x05\x01\x00")
+        if _recv_exact(s, 2) != b"\x05\x00":
+            raise OSError("proxy refused")
+        s.sendall(b"\x05\x01\x00\x03\x07ntfy.sh" + struct.pack(">H", 443))
+        rep = _recv_exact(s, 4)
+        if rep[1] != 0:
+            raise OSError("proxy could not connect (%d)" % rep[1])
+        _recv_exact(s, {1: 4, 4: 16}.get(rep[3], 0) or _recv_exact(s, 1)[0])
+        _recv_exact(s, 2)
+        conn.sock = ssl.create_default_context().wrap_socket(s, server_hostname="ntfy.sh")
+    try:
+        conn.request("POST", "/" + NTFY_TOPIC, body=body, headers=headers)
+        r = conn.getresponse()
+        r.read()
+        if r.status >= 300:
+            raise OSError("ntfy answered %d" % r.status)
+    finally:
+        conn.close()
+
+
 def phone_alerts():
-    import urllib.request
     while True:
         time.sleep(20)                 # group events from the last 20 seconds into one notification
         if not NTFY_TOPIC:
@@ -314,13 +351,21 @@ def phone_alerts():
         if not lines:
             continue
         title = "errordownloads: " + (lines[0].split(" ")[1] + " " + lines[0].split(" ")[2] if len(lines) == 1 else "%d new events" % len(lines))
-        try:
-            req = urllib.request.Request("https://ntfy.sh/" + NTFY_TOPIC, data="\n".join(lines)[:3800].encode("utf-8"), method="POST",
-                                         headers={"Title": title.encode("ascii", "ignore").decode(), "Tags": "globe_with_meridians",
-                                                  "Click": SITE_URL + "/"})
-            urllib.request.urlopen(req, timeout=15).read()
-        except Exception as e:
-            log("phone alert failed:", e)
+        body = "\n".join(lines)[:3800].encode("utf-8")
+        headers = {"Title": title.encode("ascii", "ignore").decode(), "Tags": "globe_with_meridians", "Click": SITE_URL + "/"}
+        errors = []
+        for via_warp in ([True, False] if warp_up() else [False]):
+            try:
+                ntfy_post(body, headers, via_warp)
+                break
+            except Exception as e:
+                errors.append(("WARP: " if via_warp else "direct: ") + str(e))
+        else:
+            log("phone alert failed, will retry:", "; ".join(errors))
+            with visit_lock:
+                alert_queue[:0] = lines          # keep them for the next try
+                del alert_queue[:-60]
+            time.sleep(40)
 
 
 def mail_digest():
