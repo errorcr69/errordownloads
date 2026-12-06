@@ -1635,9 +1635,10 @@
       // up near the top of the page (the title and the line under it), down at the bottom (the footer).
       const thin = e.matches('h1, p, footer, .msg, #error, #note');
       const top = e.getBoundingClientRect().top + scrollY, dir = e.matches('footer') || top > innerHeight * .5 ? -1 : 1;
-      const bx = thin ? 0 : Math.min(13, w * .018), by = thin ? 0 : Math.min(10, h * .032);
+      // the top/bottom bow follows the width too, so a short wide box (the link box) curves as much as a tall one
+      const bx = thin ? 0 : Math.min(13, w * .018), by = thin ? 0 : Math.min(10, Math.max(h * .032, w * .012));
       const arc = thin ? Math.min(9, 3 + w * .008) : 0;
-      const S = 2 * (bx + by + arc) + 4, mx = 34, my = 24, N = 48;
+      const S = 2 * (bx + by + arc) + 4, mx = 34, my = 24, N = 96;   // finer map = smoother curve
       const [n, x] = mk(); n.width = n.height = N;
       const img = x.createImageData(N, N), d = img.data, cl = v => Math.max(0, Math.min(255, v));
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
