@@ -370,24 +370,32 @@
 <canvas id="tv" aria-hidden="true"></canvas>
 <div id="tv-frame" aria-hidden="true"></div>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute">
-  <!-- old-TV bend for the page text: a rolling sideways wave, plus each block of text bulging out like curved glass -->
-  <filter id="tvwave" x="-4%" y="-30%" width="108%" height="160%" color-interpolation-filters="sRGB">
+  <!-- old-TV bend for the big title and the whispers: a smooth rolling sideways wave -->
+  <filter id="tvwave" x="-6%" y="-30%" width="112%" height="160%" color-interpolation-filters="sRGB">
     <feImage id="tvw-img" x="0" y="0" width="4096" height="256" preserveAspectRatio="none" result="m"/>
     <feTile in="m" result="t"/>
-    <feDisplacementMap id="tvw-d" in="SourceGraphic" in2="t" scale="3" xChannelSelector="R" yChannelSelector="G"/>
-  </filter>
-  <filter id="tvbulge" x="-6%" y="-20%" width="112%" height="140%" primitiveUnits="objectBoundingBox" color-interpolation-filters="sRGB">
-    <feImage id="tvb-img" x="0" y="0" width="1" height="1" preserveAspectRatio="none" result="m"/>
-    <feDisplacementMap id="tvb-d" in="SourceGraphic" in2="m" scale=".02" xChannelSelector="R" yChannelSelector="G"/>
+    <feDisplacementMap id="tvw-d" in="SourceGraphic" in2="t" scale="4" xChannelSelector="R" yChannelSelector="G"/>
   </filter>
 </svg>
 <style>
   /* ===== Found camera: the page looks like an old camcorder tape on a curved TV. The camera layer is see-through,
-     so the city wallpaper shows under it; the page text waves and bulges like an old picture tube. ===== */
+     so the city wallpaper shows under it. The big title waves like an old picture tube; normal text stays sharp,
+     and only during a scare does the whole page bend and swell out for a moment (a GPU move, so no lag). ===== */
   #tv { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 58; pointer-events: none; }
   #tv-frame { position: fixed; inset: -1px; z-index: 64; pointer-events: none; border-radius: 34px / 26px;
               box-shadow: 0 0 0 60px #000, inset 0 0 110px 18px rgba(0,0,0,.55); }
-  .tvb { filter: url(#tvwave) url(#tvbulge); }
+  .tvb { filter: url(#tvwave); }
+  body.tv-warp main { animation: tv-warp .9s steps(1, end) both !important; }
+  @keyframes tv-warp {
+    0%   { transform: scale(1.035, 1.02) skewX(-2.5deg) translateX(10px); }
+    12%  { transform: scale(1.05, 1.03) skewX(3deg) translateX(-14px); }
+    24%  { transform: scale(1.02, 1.01) skewX(-1.5deg) translateX(6px); }
+    36%  { transform: scale(1.06, 1.035) skewX(2deg) translateX(-8px); }
+    50%  { transform: scale(1.03, 1.02) skewX(-3deg) translateX(12px); }
+    64%  { transform: scale(1.045, 1.025) skewX(1deg) translateX(-4px); }
+    78%  { transform: scale(1.015, 1.01) skewX(-1deg) translateX(3px); }
+    90%, 100% { transform: none; }
+  }
 </style>
 <style>
   /* ===== A little scary: blood-red heartbeat at the edges, and now and then the lights dip, red eyes
@@ -1478,56 +1486,34 @@
     x.putImageData(im, 0, 0); return c.createPattern(n, 'repeat');
   });
   const scan = (() => { const [n, x] = mk(); n.width = 2; n.height = 3; x.fillStyle = '#000'; x.fillRect(0, 0, 2, 1); return c.createPattern(n, 'repeat'); })();
-  const waveMap = (() => {   // sideways push for each line: two soft waves and a few sharp jags
+  const waveMap = (() => {   // sideways push for each line: two soft, smooth waves (no hard jags, so letters stay whole)
     const [n, x] = mk(); n.width = 2; n.height = 256;
-    const im = x.createImageData(2, 256), d = im.data, jag = new Set([0, 1, 2, 3, 4].map(() => Math.random() * 256 | 0));
+    const im = x.createImageData(2, 256), d = im.data;
     for (let y = 0; y < 256; y++) {
-      let v = .65 * Math.sin(2 * Math.PI * 2 * y / 256) + .35 * Math.sin(2 * Math.PI * 5 * y / 256 + 1);
-      if (jag.has(y) || jag.has(y - 1)) v = y % 2 ? -1 : 1;
+      const v = .7 * Math.sin(2 * Math.PI * y / 256) + .3 * Math.sin(2 * Math.PI * 3 * y / 256 + 1);
       for (let k = 0; k < 2; k++) { const i = (y * 2 + k) * 4; d[i] = 128 + 127 * v | 0; d[i + 1] = 128; d[i + 2] = 128; d[i + 3] = 255; }
     }
     x.putImageData(im, 0, 0); return n.toDataURL();
   })();
-  const bulgeMap = (() => {   // pulls every pixel toward the middle: the text swells out like curved glass
-    const S = 64, [n, x] = mk(); n.width = n.height = S;
-    const im = x.createImageData(S, S), d = im.data, cl = v => Math.max(-1, Math.min(1, v));
-    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
-      const u = (i + .5) / S * 2 - 1, v = (j + .5) / S * 2 - 1, f = Math.max(0, 1 - u * u - v * v) / .385, p = (j * S + i) * 4;
-      d[p] = 128 - 127 * cl(u * f) | 0; d[p + 1] = 128 - 127 * cl(v * f) | 0; d[p + 2] = 128; d[p + 3] = 255;
-    }
-    x.putImageData(im, 0, 0); return n.toDataURL();
-  })();
   const $ = id => document.getElementById(id), XL = 'http://www.w3.org/1999/xlink';
-  const wImg = $('tvw-img'), wD = $('tvw-d'), bImg = $('tvb-img'), bD = $('tvb-d');
-  for (const [e, u] of [[wImg, waveMap], [bImg, bulgeMap]]) { e.setAttribute('href', u); e.setAttributeNS(XL, 'xlink:href', u); }
+  const wImg = $('tvw-img'), wD = $('tvw-d');
+  wImg.setAttribute('href', waveMap); wImg.setAttributeNS(XL, 'xlink:href', waveMap);
 
-  // every piece of text on the page gets the bend (phones: only the big title, to stay smooth)
-  const root = document.querySelector('main');
-  const hasText = e => {
-    const t = e.tagName;
-    if (t === 'INPUT') return !['file', 'hidden', 'checkbox', 'radio', 'range'].includes(e.type);
-    if (t === 'TEXTAREA' || t === 'SELECT') return true;
-    if (t === 'SCRIPT' || t === 'STYLE' || t === 'OPTION' || t === 'svg') return false;
-    for (const n of e.childNodes) if (n.nodeType === 3 && n.textContent.trim()) return true;
-    return false;
-  };
-  function mark() {
-    if (lite) { document.querySelectorAll('h1 span').forEach(e => e.classList.add('tvb')); return; }
-    for (const e of root.querySelectorAll('*')) if (!e.closest('.tvb') && hasText(e)) e.classList.add('tvb');
-  }
-  let mt = 0;
-  new MutationObserver(() => { if (!mt) mt = setTimeout(() => { mt = 0; mark(); }, 400); }).observe(root, { childList: true, subtree: true });
-  mark();
-  document.querySelector('.cg-dark .whisper').classList.add('tvb');
+  // only the big title and the whispers wave; all other text stays sharp and readable (and the page stays light)
+  document.querySelectorAll('h1 span, .cg-dark .whisper').forEach(e => e.classList.add('tvb'));
+  const body = document.body;
 
   const MSG = ['HE IS IN THE ROOM', 'DO NOT REWIND', 'YOU WERE NOT ALONE', 'STOP WATCHING', 'IT FOUND THE TAPE', 'BEHIND YOU'];
   const t0 = Date.now();
-  let t = 0, band = 0, big = 0, fig = 0, freeze = 0, fx = .1, word = '', ov = false, last = 0, wy = 0, ws = '', bs = '';
+  let t = 0, band = 0, big = 0, fig = 0, freeze = 0, fx = .1, word = '', ov = false, last = 0, wy = 0, ws = '';
   function scare() {
     if (document.hidden || busy()) return;
     fx = Math.random() < .5 ? R(.06, .2) : R(.8, .94); fig = 70; big = 32; ov = true;
     word = MSG[Math.random() * MSG.length | 0];
     if (window.cgSound) cgSound.creep();
+    // the whole page bends and swells out like curved TV glass for a moment
+    body.classList.remove('tv-warp'); void body.offsetWidth; body.classList.add('tv-warp');
+    setTimeout(() => body.classList.remove('tv-warp'), 950);
   }
   window.tvScare = scare;
   function figure(a) {   // a dark shape standing in the static, with two faint red eyes
@@ -1545,8 +1531,8 @@
     c.font = fs + 'px "Courier New", monospace'; c.textBaseline = 'top';
     const put = (s, px, py, al) => {
       c.textAlign = al;
-      c.fillStyle = 'rgba(255,0,193,.65)'; c.fillText(s, px + 1.5, py);
-      c.fillStyle = 'rgba(0,255,249,.65)'; c.fillText(s, px - 1.5, py);
+      c.fillStyle = 'rgba(255,0,193,.55)'; c.fillText(s, px + .8, py);
+      c.fillStyle = 'rgba(0,255,249,.55)'; c.fillText(s, px - .8, py);
       c.fillStyle = '#eef6ff'; c.fillText(s, px, py);
     };
     let ts;
@@ -1569,13 +1555,12 @@
     last = now; t++;
     if (freeze > 0) { freeze--; return; }   // the tape sticks for a moment
     const quiet = busy();
-    // page text: a slow rolling wave and a soft bulge; both go wild during a scare
+    // the big title: a slow rolling wave that goes wild during a scare
     const pump = big ? .1 * Math.sin(t * .5) ** 2 + .03 : 0;
-    if (big || t % 2 === 0) {
-      wy = (wy + (big ? 9 : 2.4)) % 256; wImg.setAttribute('y', (-wy).toFixed(1));
-      const w2 = big ? R(14, 30).toFixed(0) : '3', b2 = (.02 + pump).toFixed(3);
+    if (big || t % 3 === 0) {
+      wy = (wy + (big ? 9 : 3)) % 256; wImg.setAttribute('y', (-wy).toFixed(0));
+      const w2 = big ? String(R(14, 30) | 0) : '4';
       if (w2 !== ws) wD.setAttribute('scale', ws = w2);
-      if (b2 !== bs) bD.setAttribute('scale', bs = b2);
     }
     // camera layer: static, curved scanlines, a rolling tracking band, the camera text
     c.clearRect(0, 0, W, H);
