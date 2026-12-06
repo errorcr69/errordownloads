@@ -436,6 +436,9 @@ YT_BLOCK_RE = re.compile(r"Sign in to confirm|not a bot|HTTP Error 403|HTTP Erro
 # YouTube "player clients" to try one after another when the default one is blocked.
 YT_FALLBACK_CLIENTS = ["tv_simply", "web_safari", "mweb", "android_vr", "tv", "web_embedded"]
 WARP = "socks5://127.0.0.1:40000"     # Cloudflare WARP proxy started by start.sh
+# vimeo.com/123456 or vimeo.com/123456/abcdef1234 (unlisted link with its hash)
+VIMEO_RE = re.compile(r"^https?://(?:www\.)?vimeo\.com/(\d+)(?:/([0-9a-f]{6,}))?/?(?:[?#].*)?$", re.I)
+VIMEO_PLAYER = "vimeo-player"         # marker in an attempt: use the player.vimeo.com link instead
 
 
 def warp_up():
@@ -470,7 +473,13 @@ class RetryRun:
         self.cookie_copy = "/tmp/ck/" + uuid.uuid4().hex + ".txt"
         ck, warp = cookies_on(), warp_up()
         # each attempt: (proxy, player client, use cookies, saved info file or None)
-        if not YT_RE.match(url or ""):
+        vm = VIMEO_RE.match(url or "")
+        if vm:
+            # Vimeo: yt-dlp now reads normal vimeo.com links through an API that needs a logged-in account,
+            # but the embed player page (player.vimeo.com) still works without one. Try it first.
+            self.vimeo_player = "https://player.vimeo.com/video/" + vm.group(1) + ("?h=" + vm.group(2) if vm.group(2) else "")
+            self.attempts = [(None, VIMEO_PLAYER, False, None), (None, None, ck, None)]
+        elif not YT_RE.match(url or ""):
             self.attempts = [(None, None, ck, None)]
         else:
             # YouTube: signed-in cookies first (most reliable), then Cloudflare WARP, then direct.
@@ -496,6 +505,10 @@ class RetryRun:
         cmd = list(self.cmd)
         if info_path:
             cmd = cmd[:cmd.index("--")] + ["--load-info-json", info_path, "--"]
+        elif client == VIMEO_PLAYER:
+            cmd[-1] = self.vimeo_player          # the link is always the last item, after "--"
+        if client == VIMEO_PLAYER:
+            client = None
         extra = (["--proxy", proxy] if proxy else []) + (["--extractor-args", "youtube:player_client=" + client] if client else [])
         if use_cookies:
             try:   # private copy per run: yt-dlp rewrites the file and the secret file is read-only
@@ -513,7 +526,7 @@ class RetryRun:
         while True:
             rc = self.cur.wait()
             a = self.attempts[i]
-            retry = a[3] or YT_BLOCK_RE.search(read_text(self.err))
+            retry = a[3] or a[1] == VIMEO_PLAYER or YT_BLOCK_RE.search(read_text(self.err))
             if rc == 0 or self.killed or i + 1 >= len(self.attempts) or not retry:
                 try:
                     os.remove(self.cookie_copy)
