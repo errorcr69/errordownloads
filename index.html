@@ -1603,15 +1603,22 @@
       if (!w || !h) { e.style.filter = ''; lw = lh = 0; return; }   // hidden for now
       if (Math.abs(w - lw) < 4 && Math.abs(h - lh) < 4) return;
       lw = w; lh = h;
-      // one curve, the same way for every line: the middle of each line rises, its ends drop (like a domed TV screen),
-      // so all text and all box edges bend together in the same direction
-      const arc = Math.min(18, 6 + w * .018);
-      const S = 2 * arc + 4, mx = 34, my = 24, N = 48;
+      // Bulging out like the curved TV glass behind it: the middle comes OUT toward you. The sides bow outwards, the
+      // top edge bows up, the bottom edge bows down, and the text lines curve away from the middle (lines in the
+      // upper half bow up, lines in the lower half bow down), just like the picture on the screen.
+      // A single line of text can't bulge on its own, so it bows the way the screen pushes it where it sits:
+      // up near the top of the page (the title and the line under it), down at the bottom (the footer).
+      const thin = e.matches('h1, p, footer, .msg, #error, #note');
+      const top = e.getBoundingClientRect().top + scrollY, dir = e.matches('footer') || top > innerHeight * .5 ? -1 : 1;
+      const bx = thin ? 0 : Math.min(20, w * .028), by = thin ? 0 : Math.min(16, h * .05);
+      const arc = thin ? Math.min(14, 5 + w * .012) : 0;
+      const S = 2 * (bx + by + arc) + 4, mx = 34, my = 24, N = 48;
       const [n, x] = mk(); n.width = n.height = N;
       const img = x.createImageData(N, N), d = img.data, cl = v => Math.max(0, Math.min(255, v));
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-        const X = -mx + (w + 2 * mx) * (i + .5) / N, u = 2 * X / w - 1;
-        const dx = 0, dy = arc * (.45 - Math.min(1.2, u * u));
+        const X = -mx + (w + 2 * mx) * (i + .5) / N, Y = -my + (h + 2 * my) * (j + .5) / N, u = 2 * X / w - 1, v = 2 * Y / h - 1;
+        const dx = -bx * u * (1 - Math.min(1, v * v));
+        const dy = -by * v * (1 - Math.min(1, u * u)) + dir * arc * (.45 - Math.min(1.2, u * u));
         const k = (j * N + i) * 4; d[k] = cl(128 + 255 * dx / S); d[k + 1] = cl(128 + 255 * dy / S); d[k + 2] = 128; d[k + 3] = 255;
       }
       x.putImageData(img, 0, 0); const url = n.toDataURL();
