@@ -1401,16 +1401,17 @@
   // sometimes a whisper flashes. Rare (every 14-30 s), short, and never a strobe.
   const dark = document.getElementById('cg-dark'), eyes = dark.querySelector('.eyes'), whisper = dark.querySelector('.whisper');
   const WHISPERS = ['I SEE YOU', "IT'S STILL HERE", "DON'T LOOK BEHIND YOU", 'SIGNAL LOST', 'WHO IS WATCHING?', 'NOT ALONE'];
-  function blackout() {
+  function blackout(entry) {
     if (!document.hidden && !busy()) {
-      const roll = Math.random(), showWord = roll < .55, showEyes = !showWord && roll < .9;
+      // the welcome one (right when someone opens the site) always shows both the eyes and a whisper
+      const roll = Math.random(), showWord = entry === true || roll < .55, showEyes = entry === true || (!showWord && roll < .9);
       eyes.style.opacity = showEyes ? R(.55, .95).toFixed(2) : '0';
       if (showEyes) eyes.style.transform = 'translate3d(' + (R(.1, .8) * innerWidth | 0) + 'px,' + (R(.15, .75) * innerHeight | 0) + 'px,0) scale(' + R(.8, 1.4).toFixed(2) + ')';
       whisper.textContent = showWord ? WHISPERS[Math.random() * WHISPERS.length | 0] : '';
       whisper.style.opacity = showWord ? '1' : '0';
       dark.classList.add('on');
       if (window.cgSound) cgSound.creep();
-      const len = showEyes ? R(450, 750) : showWord ? R(550, 850) : R(110, 200);   // long enough to read
+      const len = entry === true ? R(1000, 1300) : showEyes ? R(450, 750) : showWord ? R(550, 850) : R(110, 200);   // long enough to read
       // one flicker back to light half-way, like a dying bulb
       setTimeout(() => dark.classList.remove('on'), len * .45);
       setTimeout(() => dark.classList.add('on'), len * .55);
@@ -1423,7 +1424,8 @@
   setTimeout(burst, 900);
   // Runs for everyone (the owner's choice), also when the device asks for less motion: it only fades,
   // nothing slides around. Those devices just get it less often.
-  setTimeout(blackout, R(5000, 8000));
+  // The first one comes as soon as someone opens the site, right after the title glitch.
+  setTimeout(() => blackout(true), 1700);
 })();
 </script>
 
