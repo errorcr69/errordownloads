@@ -1357,7 +1357,7 @@
 
   <section id="chat" class="glass">
     <div class="sp-head">
-      <div class="sp-title">✨ Ask AI<small>Ask anything, or attach photos, PDFs, files, audio or video</small></div>
+      <div class="sp-title">✨ Ask Claude AI — free<small>Ask anything, or attach photos, PDFs or text files</small></div>
       <button type="button" class="ghost" id="ch-clear" title="Start a new chat">New chat</button>
     </div>
     <div id="ch-log" aria-live="polite">
@@ -2640,7 +2640,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   else verdict.textContent = 'Tap "Start test" to check your speed (uses up to about 75 MB of data).';
 })();
 
-// ======================= AI chat (answers come from Google Gemini through our server) =======================
+// ======================= AI chat (answers come from Claude through our server) =======================
 (() => {
   const box = $('ch-log'), form = $('ch-form'), inp = $('ch-in'), send = $('ch-send'), tips = $('ch-tips');
   const tray = $('ch-files'), picker = $('ch-file'), mic = $('ch-mic'), web = $('ch-web'), chat = $('chat');
