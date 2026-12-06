@@ -696,7 +696,8 @@ def quality_args(o):
         sort.append("hdr:sdr")
         if has_aq:
             sort.append("abr:" + o["aq"])
-        return ["-f", "bv*/b" if o["mute"] else "bv*+ba/b", "--merge-output-format", "mkv", "-S", ",".join(sort)]
+        f = "bv*/b" if o["mute"] else "bv*+ba[acodec^=mp4a]/bv*+ba/b" if o.get("tv") else "bv*+ba/b"
+        return ["-f", f, "--merge-output-format", "mkv", "-S", ",".join(sort)]
     if re.fullmatch(r"\d{1,3}", o["fps"]):
         sort.append("fps:" + o["fps"])
     if o["hdr"] == "sdr":
@@ -709,6 +710,9 @@ def quality_args(o):
         vf += "[ext=webm]"
         af = "[ext=webm]"
     vf += CODEC_FILTERS.get(o["vc"], "")
+    if o.get("tv"):                     # TV / USB: at most 1080p, and AAC sound (never Opus)
+        vf += "[height<=1080]"
+        af = "[acodec^=mp4a]"
     with_audio = "" if o["mute"] else "+ba" + af
     choices = []
     if o["hdr"] == "hdr":
@@ -993,10 +997,18 @@ def start_download(qs, ip=""):
         "hdr": pick(qs, "hdr", r"sdr|hdr", "best"),
         "conv": qs.get("conv") == "1",
         "mute": qs.get("mute") == "1",
+        "tv": qs.get("tv") == "1",
     }
     is_video = o["q"] != "audio" and o["fmt"] not in ("mp3", "m4a")
     if not is_video:
         o["conv"] = False
+        o["tv"] = False
+    if o["tv"]:
+        # Old TVs playing from a USB stick (e.g. 2012-2013 Sony Bravia) only play MP4 with H.264 video up to
+        # 1080p and AAC sound. YouTube's best is often VP9/AV1 + Opus, which such a TV can't play.
+        o.update(fmt="mp4", vc="h264", hdr="sdr")
+        if not o["q"].isdigit() or int(o["q"]) > 1080:
+            o["q"] = "1080"
     if o["fmt"] == "webm" and o["vc"] in ("h264", "h265"):
         o["vc"] = "vp9"
     # Long videos (2-4 hours are many GB) don't fit on the small free server: send them straight through.
@@ -1065,6 +1077,11 @@ def stream_plan(info, o):
     both = [f for f in fmts if _vc(f) != "none" and _ac(f) != "none"]
     cap = int(o["q"]) if o["q"].isdigit() else 99999
     audio_only = o["q"] == "audio" or o["fmt"] in ("mp3", "m4a")
+    if o.get("tv"):   # TV / USB: only H.264 video and AAC sound (see start_download)
+        vids = [f for f in vids if _vc(f).startswith(("avc1", "h264"))] or vids
+        auds = [f for f in auds if _ac(f).startswith("mp4a")] or auds
+        both = [f for f in both if _vc(f).startswith(("avc1", "h264")) and _ac(f).startswith("mp4a")] or both
+        cap = min(cap, 1080)
 
     def vpref(f):
         v = _vc(f)
