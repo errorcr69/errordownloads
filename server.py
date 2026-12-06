@@ -82,7 +82,7 @@ h2{color:#00fff9;font-size:19px;margin:28px 0 6px}a{color:#00fff9}p,li{color:#cf
 PRIVACY = _page("Privacy Policy", """
 <p>errordownloads is a free tool. There are no accounts and no ads, and we don't sell or share your data.</p>
 <h2>What the server keeps</h2>
-<ul><li><b>Server logs:</b> your IP address, browser name, the links you look up or download, and the first part of chat
+<ul><li><b>Server logs:</b> your IP address, approximate country, language setting, the site that linked you here, browser and device name, the links you look up or download, and the first part of chat
 messages, with the time. They help stop abuse and fix problems, and are kept for a short time (a few days at most).</li>
 <li><b>Downloaded files:</b> stored on the server only so you can save them, and deleted automatically after about an hour
 (sooner when space is low). Long videos are sent straight to you and never stored.</li>
@@ -265,6 +265,62 @@ def track(ip, kind, detail=""):
         if os.environ.get("GMAIL_APP_PASSWORD"):
             mail_queue.append(row)
             del mail_queue[:-1000]
+        if NTFY_TOPIC:
+            queue_alert(ip, kind, detail)
+
+
+# ---------- phone alerts through ntfy (free app, no account) ----------
+# Set in Render -> Environment:  NTFY_TOPIC = your secret channel name (subscribe to it in the ntfy app)
+# Optional: NTFY_ALL = 1 to also get alerts for bots (Facebook link previews, uptime pings)
+NTFY_TOPIC = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("NTFY_TOPIC", ""))[:64]
+NTFY_ALL = os.environ.get("NTFY_ALL", "") == "1"
+BOT_UA = re.compile(r"bot|crawl|spider|facebookexternalhit|Go-http-client|curl|python|Claude-User|HeadlessChrome|preview", re.I)
+bot_ips = {}          # ip -> time we saw it identify as a bot
+last_seen = {}        # ip -> last time it did anything
+alert_queue = []
+
+
+def queue_alert(ip, kind, detail):
+    # called with visit_lock held
+    now = time.time()
+    if kind == "visit" and BOT_UA.search(detail):
+        bot_ips[ip] = now
+    if not NTFY_ALL and now - bot_ips.get(ip, 0) < 86400:
+        return
+    new = now - last_seen.get(ip, 0) > 6 * 3600
+    last_seen[ip] = now
+    if len(last_seen) > 5000:
+        for k in sorted(last_seen, key=last_seen.get)[:1000]:
+            last_seen.pop(k, None)
+    if kind == "visit":
+        if not new:
+            return                     # a returning visitor reloading the page: no alert
+        line = "\U0001F440 New visitor %s - %s" % (ip, re.sub(r"Mozilla/5\.0 |AppleWebKit.*", "", detail)[:130].strip())
+    else:
+        icon = {"lookup": "\U0001F50E", "download": "\U00002B07", "playlist": "\U0001F4DA", "chat": "\U0001F4AC", "speedtest": "\U000026A1"}.get(kind, "*")
+        line = "%s %s %s - %s" % (icon, kind, ip, detail[:120])
+    alert_queue.append(line)
+    del alert_queue[:-60]
+
+
+def phone_alerts():
+    import urllib.request
+    while True:
+        time.sleep(20)                 # group events from the last 20 seconds into one notification
+        if not NTFY_TOPIC:
+            continue
+        with visit_lock:
+            lines, alert_queue[:] = list(alert_queue), []
+        if not lines:
+            continue
+        title = "errordownloads: " + (lines[0].split(" ")[1] + " " + lines[0].split(" ")[2] if len(lines) == 1 else "%d new events" % len(lines))
+        try:
+            req = urllib.request.Request("https://ntfy.sh/" + NTFY_TOPIC, data="\n".join(lines)[:3800].encode("utf-8"), method="POST",
+                                         headers={"Title": title.encode("ascii", "ignore").decode(), "Tags": "globe_with_meridians",
+                                                  "Click": SITE_URL + "/"})
+            urllib.request.urlopen(req, timeout=15).read()
+        except Exception as e:
+            log("phone alert failed:", e)
 
 
 def mail_digest():
@@ -1646,7 +1702,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 if self.command == "GET":
-                    track(ip, "visit", self.headers.get("User-Agent", "")[:160])
+                    # country (from Cloudflare), language, the site they came from, then the browser/device
+                    ref = urllib.parse.urlsplit(self.headers.get("Referer", "")).netloc
+                    extra = [self.headers.get("CF-IPCountry", ""), self.headers.get("Accept-Language", "").split(",")[0],
+                             ("from " + ref) if ref and ref not in SITE_URL else ""]
+                    track(ip, "visit", " | ".join([x[:40] for x in extra if x] + [self.headers.get("User-Agent", "")[:160]]))
                 # Cloudflare marks the tag as "weak" (W/...) when it compresses the page, so ignore that prefix
                 if INDEX_ETAG in [t.strip().replace("W/", "", 1) for t in self.headers.get("If-None-Match", "").split(",")]:
                     # the browser already has this exact page: nothing to send
@@ -1715,7 +1775,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sstatus":
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"on" if GEMINI_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode(), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"on" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode(), "text/plain")
             return self.send_json(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -1731,6 +1791,7 @@ if __name__ == "__main__":
     threading.Thread(target=housekeeping, daemon=True).start()
     threading.Thread(target=stay_awake, daemon=True).start()
     threading.Thread(target=mail_digest, daemon=True).start()
+    threading.Thread(target=phone_alerts, daemon=True).start()
     srv =ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     log("errordownloads running on port", PORT)
