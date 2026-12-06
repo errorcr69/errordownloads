@@ -727,11 +727,39 @@
 
   function canvasScene(build) {
     const scale = lite ? Math.min(devicePixelRatio || 1, .8) : Math.min(devicePixelRatio || 1, 1.25);
-    const W = Math.round(innerWidth * scale), H = Math.round(innerHeight * scale);
+    const W = Math.max(2, Math.round(innerWidth * scale)), H = Math.max(2, Math.round(innerHeight * scale));   // never 0 (a hidden frame)
     const c = document.createElement('canvas'); c.className = 'live'; c.width = W; c.height = H;
-    const s = { canvas: c, ...build(c.getContext('2d'), W, H) };
+    const x = c.getContext('2d'), s = { canvas: c, ...build(x, W, H) }, d0 = s.draw;
+    s.draw = t => { d0(t); const k = peepK(t); if (k > .01) peephole(x, c, W, H, k); };
     s.draw(performance.now() / 1000);
     return s;
+  }
+  // The "camera switch" glitch also bends the wallpaper like a door peephole (fisheye): the middle swells
+  // out, everything curves towards the edges, and a dark round rim closes in. window.edPeepAt = start time (ms).
+  window.edPeepAt = -1e9;
+  function peepK(t) {
+    const age = t - window.edPeepAt / 1000;
+    if (age < 0 || age > 1.3) return 0;
+    const k = age < .15 ? age / .15 : age < .7 ? 1 : 1 - (age - .7) / .6;
+    return k * (.85 + .15 * Math.random());   // a little wobble, like a shaky lens
+  }
+  let peepC = null, peepX = null;
+  function peephole(ctx, c, W, H, k) {
+    if (!peepC || peepC.width !== W || peepC.height !== H) [peepC, peepX] = off(W, H);
+    peepX.clearRect(0, 0, W, H); peepX.drawImage(c, 0, 0);
+    const cx = W / 2, cy = H / 2, R0 = Math.hypot(W, H) / 2, rings = lite ? 6 : 10;
+    ctx.save();
+    // rings from the outside in, each one magnified a bit more than the last -> a bulging lens
+    for (let i = 0; i < rings; i++) {
+      const f = 1 - i / rings, m = 1 + k * 1.9 * Math.pow(1 - f, 1.3);
+      ctx.beginPath(); ctx.arc(cx, cy, R0 * f, 0, TAU); ctx.clip();
+      ctx.drawImage(peepC, cx - cx * m, cy - cy * m, W * m, H * m);
+    }
+    ctx.restore();
+    // the dark round rim of the peephole
+    const rIn = Math.min(W, H) * (.6 - .18 * k), g = ctx.createRadialGradient(cx, cy, rIn, cx, cy, Math.max(Math.min(W, H) * .62, Math.max(W, H) * .5));
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.4, 'rgba(0,0,0,' + (.85 * k).toFixed(2) + ')'); g.addColorStop(1, 'rgba(0,0,0,' + (.97 * k).toFixed(2) + ')');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
 
   // ---------- shared painting helpers ----------
@@ -970,48 +998,125 @@
   }
 
   // ---------- 5: retro-future city: huge blocky towers in a warm amber haze, a great clock tower far away,
-  // and flying cars gliding in traffic lanes between the towers (near lanes big and fast, far ones small and slow) ----------
+  // flying cars darting about all over the sky in every direction, and a light rain ----------
   function skyLanes(ctx, W, H) {
     const h = R(18, 38);
     const [bg, b] = off(W, H), [fg, f] = off(W, H);
     let g = b.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, hsl(h + 10, 55, 20)); g.addColorStop(.45, hsl(h, 75, 46)); g.addColorStop(.75, hsl(h + 15, 85, 64)); g.addColorStop(1, hsl(h + 5, 60, 38));
+    g.addColorStop(0, hsl(h + 10, 45, 16)); g.addColorStop(.45, hsl(h, 70, 40)); g.addColorStop(.75, hsl(h + 15, 80, 58)); g.addColorStop(1, hsl(h + 5, 55, 32));
     b.fillStyle = g; b.fillRect(0, 0, W, H);
-    glow(b, W * R(.3, .7), H * .62, 0, Math.max(W, H) * .55, hsl(h + 20, 100, 75, .45));
-    // one retro tower: a block with a stepped crown, concrete bands and rows of warm windows
-    function tower(c, x, w, top, body, winA, far) {
+    glow(b, W * R(.3, .7), H * .62, 0, Math.max(W, H) * .55, hsl(h + 20, 100, 75, .4));
+    stars(b, W, H * .25, 60);
+    // long soft cloud bands drifting across the sky
+    for (let i = 0; i < 9; i++) {
+      b.fillStyle = hsl(h + 10, 60, R(55, 78), R(.05, .12));
+      b.beginPath(); b.ellipse(R(-W * .1, W * 1.1), H * R(.04, .42), W * R(.15, .4), H * R(.008, .025), 0, 0, TAU); b.fill();
+    }
+    const blinks = [];   // little red lights on the antennas, blinking in draw
+    const switchers = [];   // windows whose lights go on and off
+    // one retro tower: a block with a stepped crown, ribs, concrete bands, rows of warm (and a few cool) windows,
+    // whole lit floors, an antenna, and on the near ones a glowing sign and a landing ledge
+    function tower(c, x, w, top, body, winA, far, front) {
       c.fillStyle = body; c.fillRect(x, top, w, H - top);
       const steps = 1 + (Math.random() * 3 | 0);
       for (let i = 1; i <= steps; i++) { const sw = w * (1 - i * .22); c.fillRect(x + (w - sw) / 2, top - i * w * .12, sw, w * .12 + 1); }
+      const roof = top - steps * w * .12;
+      c.fillStyle = far ? 'rgba(255,220,170,.06)' : 'rgba(255,210,150,.13)'; c.fillRect(x, top, Math.max(1, w * .04), H - top);   // lit edge
+      if (!far) { c.fillStyle = 'rgba(255,230,200,.045)'; for (let rx = x + w * .2; rx < x + w - 2; rx += w * R(.18, .3)) c.fillRect(rx, top, Math.max(1, w * .03), H - top); }
       c.fillStyle = far ? 'rgba(255,230,190,.07)' : 'rgba(255,220,170,.09)';
       for (let y = top + 10; y < H; y += R(26, 44)) c.fillRect(x, y, w, 2);
-      const p = new Path2D(), sx = far ? 6 : 8, sy = far ? 7 : 10;
-      for (let wy = top + 8; wy < H - 6; wy += sy) for (let wx = x + 4; wx < x + w - 4; wx += sx) if (Math.random() < winA) p.rect(wx, wy, far ? 2 : 3, far ? 3 : 4);
-      c.fillStyle = far ? hsl(h + 20, 90, 82, .35) : hsl(h + 25, 95, 70, .7); c.fill(p);
+      const warm = new Path2D(), cool = new Path2D(), sx = far ? 6 : 8, sy = far ? 7 : 10;
+      for (let wy = top + 8; wy < H - 6; wy += sy) {
+        const lit = Math.random() < .05;   // now and then a whole floor is lit
+        for (let wx = x + 4; wx < x + w - 4; wx += sx) if (lit || Math.random() < winA) (Math.random() < .14 ? cool : warm).rect(wx, wy, far ? 2 : 3, far ? 3 : 4);
+      }
+      if (!far && !front) for (let k = 0; k < 2; k++) {   // a couple of windows that switch on and off in draw
+        const wx = x + 4 + ((Math.random() * Math.max(1, (w - 8) / sx)) | 0) * sx, wy = top + 8 + ((Math.random() * Math.max(1, (H - top - 20) / sy)) | 0) * sy;
+        if (switchers.length < 40) switchers.push({ x: wx, y: wy, ph: R(0, 60), per: R(6, 18) });
+      }
+      c.fillStyle = far ? hsl(h + 20, 90, 82, .35) : hsl(h + 25, 95, 70, .7); c.fill(warm);
+      c.fillStyle = far ? hsl(h + 180, 60, 80, .25) : hsl(h + 180, 70, 78, .5); c.fill(cool);
+      if (Math.random() < (far ? .45 : .8)) {   // antenna with a blinking light
+        const ah = w * R(.3, .9) * (far ? .6 : 1), ax = x + w / 2;
+        c.fillStyle = body; c.fillRect(ax - 1, roof - ah, 2, ah);
+        if (w > 40 && !far) { c.fillRect(ax - w * .12, roof - ah * .45, w * .24, 2); }
+        blinks.push({ x: ax, y: roof - ah, ph: R(0, TAU), far, front });
+      }
+      if (!far && w > 28 && Math.random() < .45) {   // a glowing sign on the tower
+        const vert = Math.random() < .5, sh0 = h + pick([180, 320, 40]), col = hsl(sh0, 100, 67);
+        const sw = vert ? Math.max(5, w * .14) : w * .66, sh = vert ? w * R(.6, 1.2) : Math.max(6, w * .14);
+        const sxp = vert ? x + w * R(.1, .75) : x + (w - sw) / 2, syp = top + R(16, Math.max(20, H * .12));
+        glow(c, sxp + sw / 2, syp + sh / 2, 0, Math.max(sw, sh) * 1.1, hsl(sh0, 100, 67, .35));
+        c.fillStyle = col; c.globalAlpha = .85; c.fillRect(sxp, syp, sw, sh); c.globalAlpha = 1;
+        c.fillStyle = 'rgba(0,0,0,.35)'; for (let k = 1; k < 4; k++) vert ? c.fillRect(sxp, syp + sh * k / 4, sw, 1) : c.fillRect(sxp + sw * k / 4, syp, 1, sh);
+      }
+      if (!far && Math.random() < .4) {   // a landing ledge sticking out, with little lights along it
+        const ly = top + R(H * .08, H * .3), lh = Math.max(2, w * .04);
+        c.fillStyle = body; c.fillRect(x - w * .12, ly, w * 1.24, lh);
+        c.fillStyle = hsl(h + 30, 100, 80, .7); for (let lx = x - w * .1; lx < x + w * 1.1; lx += w * .15) c.fillRect(lx, ly - 1, 2, 2);
+      }
     }
+    // the farthest towers: thin pale shapes in the haze, then the far layer
+    for (let x = -10; x < W;) { const w = R(W * .02, W * .05); b.fillStyle = hsl(h + 15, 45, 62, .22); b.fillRect(x, H * R(.3, .5), w, H); x += w + R(2, 10); }
     for (let x = -20; x < W;) { const w = R(W * .04, W * .09); tower(b, x, w, H * R(.2, .46), hsl(h + 15, 35, 55, .5), .25, true); x += w + R(4, 18); }
     // the great clock tower in the distance (its hands turn in draw)
     const cx = W * R(.38, .62), cw = Math.max(40, W * .09), ct = H * .13, cr = cw * .38, cy = ct + cw * .55;
     tower(b, cx - cw / 2, cw, ct, hsl(h + 200, 18, 27), .3, false);
     glow(b, cx, cy, cr * .8, cr * 2.6, hsl(h + 30, 100, 80, .45));
+    b.fillStyle = hsl(h + 200, 25, 16); b.beginPath(); b.arc(cx, cy, cr * 1.12, 0, TAU); b.fill();   // the clock's dark rim
+    const spireY = ct - cw * .36 - cw * .9;   // a tall spire on the clock tower with a beacon on top (it pulses in draw)
+    b.fillStyle = hsl(h + 200, 18, 27); b.beginPath(); b.moveTo(cx - cw * .08, ct - cw * .36); b.lineTo(cx, spireY); b.lineTo(cx + cw * .08, ct - cw * .36); b.fill();
     b.fillStyle = hsl(h + 35, 90, 86); b.beginPath(); b.arc(cx, cy, cr, 0, TAU); b.fill();
     b.strokeStyle = hsl(h + 200, 30, 20); b.lineWidth = Math.max(1, cr * .06);
-    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; b.beginPath(); b.moveTo(cx + Math.cos(a) * cr * .78, cy + Math.sin(a) * cr * .78); b.lineTo(cx + Math.cos(a) * cr * .93, cy + Math.sin(a) * cr * .93); b.stroke(); }
-    for (let x = -30; x < W;) { const w = R(W * .05, W * .11); if (Math.abs(x + w / 2 - cx) > cw * 1.1) tower(b, x, w, H * R(.36, .64), hsl(h + 195, 22, 18), .4, false); x += w + R(10, 40); }
+    for (let i = 0; i < 60; i++) {
+      const a = i / 60 * TAU, r0 = i % 5 ? .88 : .76; b.lineWidth = Math.max(i % 5 ? .5 : 1, cr * (i % 5 ? .02 : .06));
+      b.beginPath(); b.moveTo(cx + Math.cos(a) * cr * r0, cy + Math.sin(a) * cr * r0); b.lineTo(cx + Math.cos(a) * cr * .93, cy + Math.sin(a) * cr * .93); b.stroke();
+    }
+    const mids = [];
+    for (let x = -30; x < W;) { const w = R(W * .05, W * .11); if (Math.abs(x + w / 2 - cx) > cw * 1.1) { const top = H * R(.36, .64); tower(b, x, w, top, hsl(h + 195, 22, 18), .4, false); mids.push({ x, w, top }); } x += w + R(10, 40); }
+    // sky bridges joining neighbouring towers, with a row of lit windows
+    for (let i = 0; i + 1 < mids.length; i++) {
+      if (Math.random() > .5) continue;
+      const A = mids[i], B = mids[i + 1], y = Math.max(A.top, B.top) + R(20, H * .15), bh = Math.max(4, H * .012);
+      b.fillStyle = hsl(h + 195, 22, 15); b.fillRect(A.x + A.w, y, B.x - A.x - A.w, bh);
+      b.fillStyle = hsl(h + 25, 95, 72, .6); for (let x = A.x + A.w + 3; x < B.x - 3; x += 6) b.fillRect(x, y + bh * .35, 3, bh * .3);
+    }
     g = b.createLinearGradient(0, H * .7, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, hsl(h + 15, 70, 60, .35));
     b.fillStyle = g; b.fillRect(0, H * .7, W, H * .3);                                   // warm haze at the bottom
     // two huge dark towers right in front, drawn over the cars for depth
-    tower(f, -W * .03, W * .14, H * .2, hsl(h + 200, 25, 8), .3, false);
-    tower(f, W * .9, W * .14, H * .28, hsl(h + 200, 25, 8), .3, false);
-    // light sprites (made once, so each car's lights are a cheap drawImage)
+    tower(f, -W * .03, W * .14, H * .2, hsl(h + 200, 25, 8), .3, false, true);
+    tower(f, W * .9, W * .14, H * .28, hsl(h + 200, 25, 8), .3, false, true);
+    // light sprites (made once, so lights are cheap drawImage calls)
     const dot = (col, r) => { const [c, x] = off(r * 2, r * 2); glow(x, r, r, 0, r, col); return c; };
-    const red = dot('rgba(255,60,50,.85)', 16), white = dot('rgba(255,240,205,.8)', 20);
+    const red = dot('rgba(255,60,50,.85)', 16), white = dot('rgba(255,240,205,.8)', 20), under = dot('rgba(120,220,255,.5)', 24);
+    const beacon = dot(hsl(h + 30, 100, 80, .9), 40), fog = dot(hsl(h + 15, 60, 78, .16), 64);
+    // a headlight beam, drawn once: a soft cone that fades out ahead of the car
+    const [beam, bx] = off(64, 24); { const lg = bx.createLinearGradient(0, 0, 64, 0); lg.addColorStop(0, 'rgba(255,240,205,.35)'); lg.addColorStop(1, 'rgba(255,240,205,0)');
+      bx.fillStyle = lg; bx.beginPath(); bx.moveTo(0, 10); bx.lineTo(64, 0); bx.lineTo(64, 24); bx.lineTo(0, 14); bx.fill(); }
+    // low fog drifting slowly along the bottom of the city
+    const wisps = Array.from({ length: lite ? 5 : 9 }, () => ({ x: R(0, W), y: H * R(.72, .98), r: W * R(.12, .25), v: R(4, 12) * (Math.random() < .5 ? 1 : -1) }));
     const sc = Math.max(.85, Math.min(1.4, W / 1100));
-    const lanes = [.3, .41, .5, .6, .72].map((y, i) => ({ y: H * y, s: (.45 + i * .22) * sc, dir: i % 2 ? 1 : -1, v: (25 + i * 30) * sc }));
-    const cars = [];
-    for (const L of lanes) for (let k = 4 + (Math.random() * 4 | 0); k > 0; k--)
-      cars.push({ L, x: R(0, W), off: R(-6, 6) * L.s, v: L.v * R(.8, 1.25), ph: R(0, TAU), c: pick([hsl(h + 190, 35, 72), hsl(h + 10, 25, 86), hsl(h + 200, 25, 42)]) });
-    const canopy = hsl(h + 200, 40, 14);
+    // searchlights sweeping the sky from below
+    const beamL = H * 1.1, beamG = ctx.createLinearGradient(0, 0, 0, -beamL);
+    beamG.addColorStop(0, 'rgba(255,235,190,.16)'); beamG.addColorStop(1, 'rgba(255,235,190,0)');
+    const beams = [0, 1].map(i => ({ x: W * (i ? R(.6, .85) : R(.15, .4)), a: i ? .3 : -.3, ph: R(0, TAU), sp: R(.15, .3) }));
+    // an airship drifting slowly far away, with a glowing billboard on its side
+    const ship = { x: R(0, W), y: H * R(.1, .2), s: R(.7, 1) * sc, v: R(6, 12) * sc, col: pick([hsl(h + 180, 100, 66), hsl(h + 320, 100, 68)]) };
+    // flying cars wander freely all over the sky: each one drifts, turns and banks on its own, in any direction
+    const cars = Array.from({ length: lite ? 8 : 12 }, () => {
+      const s = R(.4, 1.3) * sc;
+      return { x: R(0, W), y: R(H * .05, H * .92), s, a: R(0, TAU), v: (35 + 85 * s) * R(.8, 1.2), turn: 0,
+               c: pick([hsl(h + 190, 35, 72), hsl(h + 10, 25, 86), hsl(h + 200, 25, 42), hsl(h + 340, 45, 55)]) };
+    }).sort((p, q) => p.s - q.s);
+    const canopy = hsl(h + 200, 40, 14), glass = hsl(h + 190, 60, 70, .55);
+    // rain in two layers: fine far drops, and fewer longer ones close up; drops that land make a tiny splash
+    const drops = Array.from({ length: lite ? 70 : 140 }, (_, i) => { const near = i % 5 === 0; return { x: R(0, W), y: R(0, H), l: near ? R(18, 28) : R(8, 16), v: near ? R(700, 850) : R(420, 600), near }; });
+    const splashes = [];
+    const winOn = hsl(h + 25, 95, 70, .75);
+    const blink = (L, t) => {
+      for (const q of L) { const on = Math.sin(t * 2.4 + q.ph) > .55; if (!on) continue; const r = q.far ? 4 : 7; ctx.drawImage(red, q.x - r, q.y - r, r * 2, r * 2); }
+    };
+    const blinkBack = blinks.filter(q => !q.front), blinkFront = blinks.filter(q => q.front);
     let lastT = 0;
     return {
       hue: h + 10,
@@ -1023,23 +1128,82 @@
           ctx.lineWidth = Math.max(1.5, cr * wd); ctx.beginPath(); ctx.moveTo(cx, cy);
           ctx.lineTo(cx + Math.sin(a) * cr * l, cy - Math.cos(a) * cr * l); ctx.stroke();
         });
-        ctx.fillStyle = hsl(h + 30, 100, 88, .05);
-        for (const L of lanes) ctx.fillRect(0, L.y - 1, W, 2);                        // faint glowing lane lines
+        // windows going on and off
+        for (const q of switchers) { ctx.fillStyle = ((t + q.ph) % q.per) < q.per * .55 ? winOn : 'rgba(8,10,20,.9)'; ctx.fillRect(q.x, q.y, 3, 4); }
+        ctx.globalCompositeOperation = 'lighter';
+        { const br = cw * (.35 + .15 * Math.sin(t * 2)); ctx.globalAlpha = .6 + .4 * Math.sin(t * 2); ctx.drawImage(beacon, cx - br, spireY - br, br * 2, br * 2); ctx.globalAlpha = 1; }
+        for (const B of beams) {
+          ctx.save(); ctx.translate(B.x, H); ctx.rotate(B.a + Math.sin(t * B.sp + B.ph) * .45);
+          ctx.fillStyle = beamG; ctx.beginPath(); ctx.moveTo(-3, 0); ctx.lineTo(-beamL * .09, -beamL); ctx.lineTo(beamL * .09, -beamL); ctx.lineTo(3, 0); ctx.fill();
+          ctx.restore();
+        }
+        blink(blinkBack, t);
+        ctx.globalCompositeOperation = 'source-over';
+        // the airship
+        ship.x += ship.v * dt; if (ship.x > W + 120 * ship.s) ship.x = -120 * ship.s;
+        { const s = ship.s, x = ship.x, y = ship.y + Math.sin(t * .4) * 3;
+          ctx.fillStyle = hsl(h + 200, 25, 20); ctx.beginPath(); ctx.ellipse(x, y, 70 * s, 18 * s, 0, 0, TAU); ctx.fill();
+          ctx.fillRect(x - 18 * s, y + 15 * s, 36 * s, 7 * s);                                         // gondola
+          ctx.beginPath(); ctx.moveTo(x - 62 * s, y); ctx.lineTo(x - 80 * s, y - 14 * s); ctx.lineTo(x - 74 * s, y); ctx.fill();   // tail fin
+          ctx.globalAlpha = .55 + .35 * (Math.sin(t * 3) > -.8 ? 1 : 0); ctx.fillStyle = ship.col;
+          ctx.fillRect(x - 32 * s, y - 6 * s, 64 * s, 12 * s); ctx.globalAlpha = 1;
+          ctx.fillStyle = 'rgba(0,0,0,.4)'; for (let k = 1; k < 8; k++) ctx.fillRect(x - 32 * s + k * 8 * s, y - 6 * s, 1, 12 * s);
+          if (Math.sin(t * 2 + 1) > .6) ctx.drawImage(red, x + 64 * s - 5, y - 5, 10, 10);
+        }
         for (const p of cars) {
-          const L = p.L, len = 34 * L.s, ht = 9 * L.s;
-          p.x += L.dir * p.v * dt;
+          p.turn = Math.max(-1.4, Math.min(1.4, p.turn + R(-3, 3) * dt));
+          p.a += p.turn * dt;
+          let vx = Math.cos(p.a) * p.v, vy = Math.sin(p.a) * p.v * .45;
+          if ((p.y < H * .04 && vy < 0) || (p.y > H * .94 && vy > 0)) { p.a = -p.a; vy = -vy; }
+          p.x += vx * dt; p.y += vy * dt;
           if (p.x > W + 60) p.x = -60; else if (p.x < -60) p.x = W + 60;
-          const y = L.y + p.off + Math.sin(t * 1.3 + p.ph) * 1.5 * L.s;
-          ctx.globalAlpha = .92; ctx.fillStyle = p.c;
-          ctx.beginPath(); ctx.ellipse(p.x, y, len / 2, ht / 2, 0, 0, TAU); ctx.fill();
-          ctx.fillStyle = canopy; ctx.fillRect(p.x - len * .15, y - ht * .75, len * .3, ht * .4);
+          const dir = vx >= 0 ? 1 : -1, len = 34 * p.s, ht = 9 * p.s, tilt = Math.max(-.5, Math.min(.5, Math.atan(vy / (Math.abs(vx) + 1)) * dir));
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(tilt); ctx.scale(dir, 1);   // drawn facing right, flipped if going left
+          ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .7;
+          ctx.drawImage(under, -len * .45, ht * .1, len * .9, ht * 1.4);                               // glow underneath
+          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = .25; ctx.fillStyle = 'rgb(255,80,60)';
+          ctx.fillRect(-len * 1.6, -ht * .08, len * 1.1, Math.max(1, ht * .16));                         // a faint light trail
+          ctx.globalAlpha = .95; ctx.fillStyle = p.c;
+          ctx.beginPath(); ctx.ellipse(0, 0, len / 2, ht / 2, 0, 0, TAU); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(-len * .38, -ht * .2); ctx.lineTo(-len * .55, -ht * .95); ctx.lineTo(-len * .25, -ht * .3); ctx.fill();   // tail fin
+          ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(-len * .45, ht * .1, len * .9, Math.max(1, ht * .12));                          // side stripe
+          ctx.fillStyle = canopy; ctx.beginPath(); ctx.ellipse(len * .05, -ht * .35, len * .2, ht * .32, 0, Math.PI, TAU); ctx.fill();   // cockpit
+          ctx.fillStyle = glass; ctx.beginPath(); ctx.ellipse(len * .1, -ht * .42, len * .1, ht * .15, 0, Math.PI, TAU); ctx.fill();
           ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'lighter';
-          const tr = 7 * L.s, hr = 9 * L.s;
-          ctx.drawImage(red, p.x - L.dir * len / 2 - tr, y - tr, tr * 2, tr * 2);
-          ctx.drawImage(white, p.x + L.dir * len / 2 - hr, y - hr, hr * 2, hr * 2);
-          ctx.globalCompositeOperation = 'source-over';
+          const tr = 7 * p.s, hr = 9 * p.s;
+          ctx.drawImage(beam, len / 2, -ht * .8, len * 1.8, ht * 1.6);                                   // headlight beam
+          ctx.drawImage(red, -len / 2 - tr, -tr, tr * 2, tr * 2);
+          ctx.drawImage(white, len / 2 - hr, -hr, hr * 2, hr * 2);
+          ctx.globalCompositeOperation = 'source-over'; ctx.restore();
+        }
+        // low fog drifting along the bottom
+        ctx.globalAlpha = 1;
+        for (const w of wisps) {
+          w.x += w.v * dt; if (w.x > W + w.r) w.x = -w.r; else if (w.x < -w.r) w.x = W + w.r;
+          ctx.drawImage(fog, w.x - w.r, w.y - w.r * .35, w.r * 2, w.r * .7);
         }
         ctx.drawImage(fg, 0, 0);
+        ctx.globalCompositeOperation = 'lighter'; blink(blinkFront, t); ctx.globalCompositeOperation = 'source-over';
+        // a light rain over everything (far drops fine and faint, near ones longer and brighter)
+        for (const near of [false, true]) {
+          ctx.strokeStyle = near ? 'rgba(215,225,245,.38)' : 'rgba(200,210,235,.24)'; ctx.lineWidth = near ? 1.4 : 1; ctx.beginPath();
+          for (const d of drops) {
+            if (d.near !== near) continue;
+            d.y += d.v * dt; d.x -= d.v * dt * .12;
+            if (d.y > H) {
+              if (splashes.length < 24) splashes.push({ x: d.x, y: H - R(2, H * .06), life: 0 });
+              d.y = -d.l; d.x = R(0, W * 1.1);
+            }
+            ctx.moveTo(d.x, d.y); ctx.lineTo(d.x + d.l * .12, d.y - d.l);
+          }
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(220,230,250,.35)'; ctx.lineWidth = 1; ctx.beginPath();
+        for (let i = splashes.length - 1; i >= 0; i--) {
+          const s = splashes[i]; s.life += dt * 4; if (s.life >= 1) { splashes.splice(i, 1); continue; }
+          const r = 2 + s.life * 6; ctx.moveTo(s.x + r, s.y); ctx.ellipse(s.x, s.y, r, r * .3, 0, 0, TAU);
+        }
+        ctx.stroke();
       }
     };
   }
@@ -1103,7 +1267,9 @@
     window.fxWeather = /^(snow|rain|none)$/.test(forced || '') ? forced : pick(['none', 'rain', 'snow', 'none', 'rain', 'snow']);
     const p = prepared && prepared.w === innerWidth && prepared.h === innerHeight && prepared.kind !== current ? prepared : build(pickKind());
     prepared = null;
+    const first = !current;
     show(p);
+    if (!first && window.tvChange) tvChange();   // switching "cameras": the big glitch + a new CAM number
   }
   // Preview a given wallpaper from the browser console, e.g. edWallpaper('harbor')
   window.edWallpaper = k => showLive(SCENES[k] ? k : 'synthwave');
@@ -1794,6 +1960,18 @@
     setTimeout(() => body.classList.remove('tv-warp'), 950);
   }
   window.tvScare = scare;
+  // every wallpaper change: the picture tears with the big glitch, like switching to another camera, and the
+  // camera number changes
+  let cam = 2;
+  window.tvChange = () => {
+    let n; do { n = 1 + (Math.random() * 9 | 0); } while (n === cam); cam = n;
+    if (ov) return;   // a scare is already running
+    big = Math.max(big, 26);
+    if (!calm) window.edPeepAt = performance.now();   // the wallpaper bends like a peephole while it glitches (not for reduced motion)
+    if (window.cgSound) cgSound.tear();
+    body.classList.remove('tv-warp'); void body.offsetWidth; body.classList.add('tv-warp');
+    setTimeout(() => body.classList.remove('tv-warp'), 950);
+  };
   window.tvSide = () => {};   // the person was removed (kept so old calls don't break)
   // His face: pale and gaunt in the static, hollow black eye sockets, black tears, wet black hair hanging down,
   // and a smile far too wide for it (cut up into the cheeks). r = half the face height.
@@ -1938,7 +2116,7 @@
     const ds = MON[now.getMonth()] + '.' + p2(now.getDate()) + ' ' + now.getFullYear();
     if ((Date.now() / 600 | 0) % 2) { c.fillStyle = '#ff2a2a'; c.beginPath(); c.arc(mx + fs * .4, my + fs * .5, fs * .38, 0, 7); c.fill(); }
     put(ov && big % 5 < 3 ? 'HELP' : 'REC', mx + fs * 1.1, my, 'left');
-    put(ov && big % 4 < 2 ? 'BEHIND' : 'CAM 2', W - mx, my, 'right');
+    put(ov && big % 4 < 2 ? 'BEHIND' : big > 14 && t % 4 < 2 ? 'CAM -' : 'CAM ' + cam, W - mx, my, 'right');
     put('PLAY ▶', mx, my + fs * 1.6, 'left');
     put(ts, mx, H - my - fs, 'left');
     put(ds, W - mx, H - my - fs, 'right');
