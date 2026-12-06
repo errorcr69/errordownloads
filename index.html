@@ -1034,7 +1034,7 @@
   window.edWallpaper = k => showLive(SCENES[k] ? k : 'synthwave');
   // Rebuild at the new size when the window width changes (phone rotation, resizing)
   let lastW = innerWidth, rz;
-  addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (Math.abs(innerWidth - lastW) > 40) { lastW = innerWidth; showLive(current); } }, 400); });
+  addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (Math.abs(innerWidth - lastW) > 40) { lastW = innerWidth; if (!document.hidden) { try { showLive(current || pickKind()); } catch (e) { console.warn(e); } } } }, 400); });
   let timer, prepTimer;
   function tick() {
     clearTimeout(timer); clearTimeout(prepTimer);
@@ -1043,6 +1043,8 @@
     prepTimer = setTimeout(() => idle(prepare), CHANGE_MS - 4000);
   }
   tick();
+  // Opened in a background tab: draw the first wallpaper as soon as the tab is shown, not up to 15 s later
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !current) tick(); });
 })();
 
 // ======================= Particles floating freely in the air =======================
