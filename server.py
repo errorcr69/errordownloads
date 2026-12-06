@@ -526,7 +526,9 @@ class RetryRun:
         while True:
             rc = self.cur.wait()
             a = self.attempts[i]
-            retry = a[3] or a[1] == VIMEO_PLAYER or YT_BLOCK_RE.search(read_text(self.err))
+            err = read_text(self.err)
+            # a DRM-locked Vimeo video can't be saved any other way either, so keep that clear error
+            retry = a[3] or (a[1] == VIMEO_PLAYER and "DRM protected" not in err) or YT_BLOCK_RE.search(err)
             if rc == 0 or self.killed or i + 1 >= len(self.attempts) or not retry:
                 try:
                     os.remove(self.cookie_copy)
@@ -639,6 +641,8 @@ def last_error(text):
         return "This format isn't available for this video. Try MP4 or MKV, or a different resolution."
     if "Sign in to confirm" in line or "not a bot" in line:
         return "YouTube is busy blocking our server for this video right now. Please try again in a minute or two."
+    if "DRM protected" in line:
+        return "This video is copy-protected (DRM) by the site, so it can't be downloaded. Other videos will still work."
     line = re.sub(r"^ERROR:\s*", "", line)
     line = re.sub(r"^\[[^\]]+\]\s*", "", line)
     return line[:300] + ("..." if len(line) > 300 else "")
