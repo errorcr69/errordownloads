@@ -368,6 +368,7 @@
 <div class="cg-pulse" aria-hidden="true"></div>
 <div class="cg-dark" id="cg-dark" aria-hidden="true"><b class="eyes"></b><b class="whisper"></b></div>
 <canvas id="tv" aria-hidden="true"></canvas>
+<canvas id="tvfig" aria-hidden="true"></canvas>
 <div id="tv-frame" aria-hidden="true"></div>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute">
   <!-- old-TV bend for the big title and the whispers: a smooth rolling sideways wave -->
@@ -383,6 +384,10 @@
      so the city wallpaper shows under it. The big title waves like an old picture tube; normal text stays sharp,
      and only during a scare does the whole page bend and swell out for a moment (a GPU move, so no lag). ===== */
   #tv { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 58; pointer-events: none; }
+  /* the figure lives here: behind all the writing and boxes, in front of the wallpaper. He can't come out
+     of the page (except his hands on the glass in the jumpscare, drawn on the camera layer above) */
+  #tvfig { position: fixed; inset: -30px; width: calc(100% + 60px); height: calc(100% + 60px); z-index: 0; pointer-events: none; }
+  main { position: relative; z-index: 1; }
   #tv-frame { position: fixed; inset: -1px; z-index: 64; pointer-events: none; border-radius: 34px / 26px;
               box-shadow: 0 0 0 60px #000, inset 0 0 110px 18px rgba(0,0,0,.55); }
   .tvb { filter: url(#tvwave); }
@@ -392,7 +397,7 @@
      box together, drawn once (so no lag). On top, the block sways and leans on the graphics chip, and swells as it
      passes the middle of the screen. The long selector only beats the blocks' own fade-in rules. */
   .tvx.tvx.tvx:is(#tv-none, *) { animation: tv-sway-box 3.4s ease-in-out var(--tvd, 0s) infinite alternate !important; }
-  @keyframes tv-sway-box { from { translate: -8px 0; transform: skewX(2.5deg); } to { translate: 8px 0; transform: skewX(-2.5deg); } }
+  @keyframes tv-sway-box { from { translate: -6px 0; } to { translate: 6px 0; } }
   @supports (animation-timeline: view()) {
     .tvx.tvx.tvx:is(#tv-none, *) { animation: tv-sway-box 3.4s ease-in-out var(--tvd, 0s) infinite alternate, tv-glass-box linear both !important;
                                    animation-timeline: auto, view() !important; }
@@ -1537,13 +1542,17 @@
   const busy = () => { const p = document.getElementById('progress'); return p && !p.classList.contains('hidden'); };
   const out = document.getElementById('tv'), z = out.getContext('2d');
   const mk = () => { const e = document.createElement('canvas'); return [e, e.getContext('2d')]; };
-  const [cc, c] = mk(), [mc, m] = mk();
+  let [cc, c] = mk();
+  const [mc, m] = mk();
+  const fo = document.getElementById('tvfig'), fz = fo.getContext('2d');   // the figure's own layer, behind the page
   const RES = lite ? .34 : .5, SL = lite ? 3 : 2, FPS = lite ? 15 : 30;
   let W = 1, H = 1;
   function size() {
-    W = out.width = cc.width = mc.width = Math.max(1, innerWidth * RES | 0);
-    H = out.height = cc.height = mc.height = Math.max(1, innerHeight * RES | 0);
+    W = out.width = cc.width = mc.width = fo.width = Math.max(1, innerWidth * RES | 0);
+    H = out.height = cc.height = mc.height = fo.height = Math.max(1, innerHeight * RES | 0);
   }
+  // draw something on the figure's layer (behind the writing) instead of the camera layer
+  const onFig = fn => { const keep = c; c = fz; try { fn(); } finally { c = keep; } };
   size(); addEventListener('resize', size);
 
   // made once: noise tiles, scanlines and the two maps that bend the page text
@@ -1586,7 +1595,7 @@
     im.setAttribute('preserveAspectRatio', 'none'); im.setAttribute('result', 'm');
     dm.setAttribute('in', 'SourceGraphic'); dm.setAttribute('in2', 'm'); dm.setAttribute('xChannelSelector', 'R'); dm.setAttribute('yChannelSelector', 'G');
     f.append(im, dm); svgHost.appendChild(f);
-    const thin = e.matches('p, footer, .msg, #error, #note'), rec = [dm, 0];
+    const rec = [dm, 0];
     bends.push(rec);
     let lw = 0, lh = 0;
     const fit = () => {
@@ -1594,15 +1603,15 @@
       if (!w || !h) { e.style.filter = ''; lw = lh = 0; return; }   // hidden for now
       if (Math.abs(w - lw) < 4 && Math.abs(h - lh) < 4) return;
       lw = w; lh = h;
-      const bx = thin ? 0 : Math.min(22, w * .03), wv = thin ? 0 : Math.min(6, w * .01);
-      const by = thin ? 0 : Math.min(12, h * .045), arc = thin ? Math.min(10, 4 + h * .12) : 0;
-      const S = 2 * (bx + wv + by + arc) + 4, mx = 34, my = 18, N = 48;
+      // one curve, the same way for every line: the middle of each line rises, its ends drop (like a domed TV screen),
+      // so all text and all box edges bend together in the same direction
+      const arc = Math.min(18, 6 + w * .018);
+      const S = 2 * arc + 4, mx = 34, my = 24, N = 48;
       const [n, x] = mk(); n.width = n.height = N;
       const img = x.createImageData(N, N), d = img.data, cl = v => Math.max(0, Math.min(255, v));
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-        const X = -mx + (w + 2 * mx) * (i + .5) / N, Y = -my + (h + 2 * my) * (j + .5) / N, u = 2 * X / w - 1, v = 2 * Y / h - 1;
-        const dx = -bx * u * (1 - Math.min(1, v * v)) + wv * Math.sin(2 * Math.PI * 1.5 * Y / h + .7);
-        const dy = -by * v * (1 - Math.min(1, u * u)) + arc * (Math.min(1.2, u * u) - .45);
+        const X = -mx + (w + 2 * mx) * (i + .5) / N, u = 2 * X / w - 1;
+        const dx = 0, dy = arc * (.45 - Math.min(1.2, u * u));
         const k = (j * N + i) * 4; d[k] = cl(128 + 255 * dx / S); d[k + 1] = cl(128 + 255 * dy / S); d[k + 2] = 128; d[k + 3] = 255;
       }
       x.putImageData(img, 0, 0); const url = n.toDataURL();
@@ -1621,10 +1630,35 @@
   const phase = e => e.style.setProperty('--tvd', (-((e.getBoundingClientRect().top + scrollY) % 420) / 420 * 5.2).toFixed(2) + 's');
   function mark() {
     for (const e of root.children)
-      if (!e.classList.contains('tvx') && !/^(H1|SCRIPT|STYLE|TEMPLATE)$/.test(e.tagName)) { phase(e); e.classList.add('tvx'); bendBlock(e); }
+      if (!e.classList.contains('tvx') && !/^(SCRIPT|STYLE|TEMPLATE)$/.test(e.tagName)) { phase(e); e.classList.add('tvx'); bendBlock(e); }
   }
   new MutationObserver(mark).observe(root, { childList: true });   // a block added later bends too
   mark();
+
+  // A little 3D world (computers with a mouse only, never touch screens): move the mouse and you look around it a
+  // bit. The boxes turn in 3D toward where you look, he (on the layer behind them) slides the other way so you see
+  // a little past the boxes, and the wallpaper is furthest back. You can't move, only look.
+  const canTilt = matchMedia('(hover: hover) and (pointer: fine)').matches && !lite;
+  let mX = 0, mY = 0, mouseOn = false;
+  if (canTilt) {
+    addEventListener('mousemove', e => { mX = e.clientX / innerWidth * 2 - 1; mY = e.clientY / innerHeight * 2 - 1; mouseOn = true; }, { passive: true });
+    document.addEventListener('mouseleave', () => { mX = mY = 0; mouseOn = false; });
+    root.style.perspective = '1100px';
+    let sx = 0, sy = 0, lastK = '';
+    const tilt = () => {
+      requestAnimationFrame(tilt);
+      sx += (mX - sx) * .08; sy += (mY - sy) * .08;
+      const k = sx.toFixed(3) + '|' + sy.toFixed(3) + '|' + (scrollY | 0);
+      if (k === lastK || document.hidden) return;
+      lastK = k;
+      root.style.perspectiveOrigin = '50% ' + (scrollY + innerHeight / 2 - root.offsetTop | 0) + 'px';
+      const ang = Math.hypot(sx, sy) * 8;
+      const rot = ang > .05 ? (-sy).toFixed(3) + ' ' + sx.toFixed(3) + ' 0 ' + ang.toFixed(2) + 'deg' : '';
+      for (const e of root.children) if (e.classList.contains('tvx')) e.style.rotate = rot;
+      fo.style.translate = (-sx * 26).toFixed(1) + 'px ' + (-sy * 18).toFixed(1) + 'px';
+    };
+    tilt();
+  }
 
   const MSG = ['WANNA DOWNLOAD A VIDEO?', 'PASTE THE LINK...', 'I WILL KEEP A COPY', 'YOUR VIDEO IS READY. ARE YOU?',
                'DOWNLOAD ME', 'HE IS IN THE ROOM', 'DO NOT REWIND', 'STOP WATCHING', 'BEHIND YOU'];
@@ -1633,7 +1667,8 @@
   const MON = ['JAN','FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
   let t = 0, band = 0, big = 0, fig = 0, freeze = 0, fx = .1, word = '', ov = false, last = 0, wy = 0, ws = '', ty = 0, tMoved = false, tStep = 0;
   // the figure's visit: FIG frames long; peek = a split-second glimpse; then maybe a quiet pause and the jumpscare
-  const FIG = 120, JT = 40;
+  const FIG = 120, JT = 40, SIDE = 75;
+  let side = 0, sideL = true, sideY = 0, figDrawn = false, look = 0;   // side = his look in from the edge
   let peek = false, wantJump = false, quietWait = 0, jmp = 0, scares = 0, fx0 = .1, zoomNow = 0, grinned = false;
   function scare(say, forceJump) {
     if (document.hidden || busy() || fig > 0 || quietWait > 0 || jmp > 0) return;
@@ -1649,6 +1684,7 @@
     setTimeout(() => body.classList.remove('tv-warp'), 950);
   }
   window.tvScare = scare;
+  window.tvSide = left => { side = SIDE; sideL = left !== false; sideY = H * .45; };   // his look from the side, on demand
   // His face: pale and gaunt in the static, hollow black eye sockets, black tears, wet black hair hanging down,
   // and a smile far too wide for it (cut up into the cheeks). r = half the face height.
   // smile 0..1: the mouth spreads and the pupils appear; open 0..1: the mouth opens
@@ -1726,7 +1762,7 @@
     c.beginPath(); c.moveTo(cx - 48 * s, by); c.quadraticCurveTo(cx - 44 * s, by - 92 * s, cx, neck);
     c.quadraticCurveTo(cx + 44 * s, by - 92 * s, cx + 48 * s, by); c.fill();
     c.translate(cx, neck); c.rotate(tilt); c.translate(-cx, -neck);   // the head bends over to one side
-    face(cx, by - 120 * s, 22 * s, smile, smile * .8, 0);
+    face(cx, by - 120 * s, 22 * s, smile, smile * .8, look);
     if (smile < .3) { c.fillStyle = 'rgba(0,0,0,' + (.55 - smile).toFixed(2) + ')'; c.beginPath(); c.ellipse(cx, by - 120 * s, 16 * s, 22 * s, 0, 0, 7); c.fill(); }
     c.restore();
   }
@@ -1831,9 +1867,25 @@
       if (big === 12 && Math.random() < .5) freeze = 22;
       out.style.transform = 'translateY(' + R(-1, 1) * (big > 20 ? 14 : 4) + 'px)';
     } else if (ov) { ov = false; out.style.transform = ''; }
+    // he lives behind the writing, on his own layer (cleared only when something was drawn on it)
+    if (figDrawn) { fz.clearRect(0, 0, W, H); figDrawn = false; }
+    look += ((mouseOn ? mX : 0) - look) * .2;   // his eyes follow your mouse
+    if (side > 0) {
+      // a look from the side: his head leans in from the edge of the screen, behind the boxes, stares, slips away
+      side = Math.max(0, side - (lite ? 2 : 1));
+      const p = (SIDE - side) / SIDE, e = p < .2 ? p / .2 : p > .8 ? (1 - p) / .2 : 1, ee = e * e * (3 - 2 * e);
+      const r = H * .2, sx = sideL ? -r * .9 + r * 1.2 * ee : W + r * .9 - r * 1.2 * ee;
+      onFig(() => {
+        c.save(); c.globalAlpha = .92; c.translate(sx, sideY); c.rotate(sideL ? .42 : -.42); c.translate(-sx, -sideY);
+        face(sx, sideY, r, Math.min(1, p * 2.2) * .7, .25, (sideL ? .8 : -.8) * .5 + look * .5);
+        c.restore();
+      });
+      figDrawn = true;
+    }
     if (fig > 0) {
       fig = Math.max(0, fig - (lite ? 2 : 1));   // phones draw half as often, so his visit takes the same time
-      if (peek) figure(R(.4, .8), 0, 0, 0);
+      figDrawn = true;
+      if (peek) onFig(() => figure(R(.4, .8), 0, 0, 0));
       else {
         // flickers in at the side -> walks straight to the middle while the camera zooms in on him -> bends his head
         // and stares at you -> the grin spreads -> flickers away
@@ -1843,7 +1895,7 @@
         const tilt = (fx0 < .5 ? 1 : -1) * .38 * ease((age - 46) / 22);
         const smile = ease((age - 62) / 26);
         const a = age < 14 ? R(.1, .85) : fig > 12 ? .9 : Math.random() < .5 ? .7 : 0;
-        figure(a, tilt, smile, come);
+        onFig(() => figure(a, tilt, smile, come));
         if (smile > 0 && !grinned) { grinned = true; if (window.cgSound) cgSound.grin(); }   // the grin has a sound
         if (fig === 0) zoomNow = 0;
         if (fig === 0 && wantJump) { wantJump = false; quietWait = lite ? 9 : 18; }   // he's gone... silence...
@@ -1858,6 +1910,9 @@
       }
     }
     else if (!quiet && !jmp && Math.random() < .002) { fx = Math.random() < .5 ? R(.06, .2) : R(.8, .94); fig = 8; peek = true; }   // was that someone?
+    else if (!quiet && !jmp && !side && Math.random() < (lite ? .003 : .0015)) {   // now and then he looks in from the side
+      side = SIDE; sideL = Math.random() < .5; sideY = H * R(.3, .62);
+    }
     if (jmp > 0) {
       // the jumpscare: his face rushes at you -> both hands slam onto the glass (bang, cracks) -> they press and
       // slide down, he can't get through -> cut to black
