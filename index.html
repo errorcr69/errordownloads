@@ -376,6 +376,12 @@
     <feTile in="m" result="t"/>
     <feDisplacementMap id="tvw-d" in="SourceGraphic" in2="t" scale="4" xChannelSelector="R" yChannelSelector="G"/>
   </filter>
+  <!-- the same bend for all other text: a smooth, still wave (drawn once, so no lag); it only moves during a scare -->
+  <filter id="tvtext" x="-3%" y="-10%" width="106%" height="120%" color-interpolation-filters="sRGB">
+    <feImage id="tvt-img" x="0" y="0" width="4096" height="96" preserveAspectRatio="none" result="m"/>
+    <feTile in="m" result="t"/>
+    <feDisplacementMap id="tvt-d" in="SourceGraphic" in2="t" scale="4" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
 </svg>
 <style>
   /* ===== Found camera: the page looks like an old camcorder tape on a curved TV. The camera layer is see-through,
@@ -385,6 +391,7 @@
   #tv-frame { position: fixed; inset: -1px; z-index: 64; pointer-events: none; border-radius: 34px / 26px;
               box-shadow: 0 0 0 60px #000, inset 0 0 110px 18px rgba(0,0,0,.55); }
   .tvb { filter: url(#tvwave); }
+  .tvt { filter: url(#tvtext); }
   body.tv-warp main { animation: tv-warp .9s steps(1, end) both !important; }
   @keyframes tv-warp {
     0%   { transform: scale(1.035, 1.02) skewX(-2.5deg) translateX(10px); }
@@ -1430,14 +1437,16 @@
   // The lights dip: the screen goes almost black for a moment; sometimes red eyes look out of the dark,
   // sometimes a whisper flashes. Rare (every 14-30 s), short, and never a strobe.
   const dark = document.getElementById('cg-dark'), eyes = dark.querySelector('.eyes'), whisper = dark.querySelector('.whisper');
-  const WHISPERS = ['I SEE YOU', "IT'S STILL HERE", "DON'T LOOK BEHIND YOU", 'SIGNAL LOST', 'WHO IS WATCHING?', 'NOT ALONE'];
+  const WHISPERS = ['WANNA DOWNLOAD A VIDEO?', 'I SEE YOU', 'DOWNLOAD ME', "IT'S STILL HERE", 'PASTE THE LINK...',
+                    "DON'T LOOK BEHIND YOU", 'I WILL KEEP A COPY', 'WHO IS WATCHING?', 'NOT ALONE'];
   function blackout(entry) {
     if (!document.hidden && !busy()) {
       // the welcome one (right when someone opens the site) always shows both the eyes and a whisper
       const roll = Math.random(), showWord = entry === true || roll < .55, showEyes = entry === true || (!showWord && roll < .9);
       eyes.style.opacity = showEyes ? R(.55, .95).toFixed(2) : '0';
       if (showEyes) eyes.style.transform = 'translate3d(' + (R(.1, .8) * innerWidth | 0) + 'px,' + (R(.15, .75) * innerHeight | 0) + 'px,0) scale(' + R(.8, 1.4).toFixed(2) + ')';
-      whisper.textContent = showWord ? WHISPERS[Math.random() * WHISPERS.length | 0] : '';
+      // the welcome blackout always asks the same thing
+      whisper.textContent = showWord ? (entry === true ? WHISPERS[0] : WHISPERS[Math.random() * WHISPERS.length | 0]) : '';
       whisper.style.opacity = showWord ? '1' : '0';
       dark.classList.add('on');
       if (window.cgSound) cgSound.creep();
@@ -1499,17 +1508,46 @@
   const wImg = $('tvw-img'), wD = $('tvw-d');
   wImg.setAttribute('href', waveMap); wImg.setAttributeNS(XL, 'xlink:href', waveMap);
 
-  // only the big title and the whispers wave; all other text stays sharp and readable (and the page stays light)
+  // the big title and the whispers: a rolling wave
   document.querySelectorAll('h1 span, .cg-dark .whisper').forEach(e => e.classList.add('tvb'));
   const body = document.body;
+  // all other text: the same kind of bend, smooth and still (one short wave per ~96 px, letters stay whole)
+  const textMap = (() => {
+    const [n, x] = mk(); n.width = 2; n.height = 96;
+    const im = x.createImageData(2, 96), d = im.data;
+    for (let y = 0; y < 96; y++) {
+      const v = .8 * Math.sin(2 * Math.PI * y / 96) + .2 * Math.sin(2 * Math.PI * 2 * y / 96 + 1);
+      for (let k = 0; k < 2; k++) { const i = (y * 2 + k) * 4; d[i] = 128 + 127 * v | 0; d[i + 1] = 128; d[i + 2] = 128; d[i + 3] = 255; }
+    }
+    x.putImageData(im, 0, 0); return n.toDataURL();
+  })();
+  const tImg = $('tvt-img'), tD = $('tvt-d');
+  tImg.setAttribute('href', textMap); tImg.setAttributeNS(XL, 'xlink:href', textMap);
+  const root = document.querySelector('main');
+  const hasText = e => {
+    const t = e.tagName;
+    if (t === 'INPUT') return !['file', 'hidden', 'checkbox', 'radio', 'range'].includes(e.type);
+    if (t === 'TEXTAREA' || t === 'SELECT') return true;
+    if (t === 'SCRIPT' || t === 'STYLE' || t === 'OPTION' || t === 'svg' || t === 'H1') return false;
+    for (const n of e.childNodes) if (n.nodeType === 3 && n.textContent.trim()) return true;
+    return false;
+  };
+  function mark() {
+    for (const e of root.querySelectorAll('*'))
+      if (!e.closest('.tvt, .tvb, h1') && hasText(e)) e.classList.add('tvt');
+  }
+  let mt = 0;   // new text (results, chat replies) gets the bend too
+  new MutationObserver(() => { if (!mt) mt = setTimeout(() => { mt = 0; mark(); }, 500); }).observe(root, { childList: true, subtree: true });
+  mark();
 
-  const MSG = ['HE IS IN THE ROOM', 'DO NOT REWIND', 'YOU WERE NOT ALONE', 'STOP WATCHING', 'IT FOUND THE TAPE', 'BEHIND YOU'];
+  const MSG = ['WANNA DOWNLOAD A VIDEO?', 'PASTE THE LINK...', 'I WILL KEEP A COPY', 'YOUR VIDEO IS READY. ARE YOU?',
+               'DOWNLOAD ME', 'HE IS IN THE ROOM', 'DO NOT REWIND', 'STOP WATCHING', 'BEHIND YOU'];
   const t0 = Date.now();
-  let t = 0, band = 0, big = 0, fig = 0, freeze = 0, fx = .1, word = '', ov = false, last = 0, wy = 0, ws = '';
-  function scare() {
+  let t = 0, band = 0, big = 0, fig = 0, freeze = 0, fx = .1, word = '', ov = false, last = 0, wy = 0, ws = '', ty = 0, tMoved = false;
+  function scare(say) {
     if (document.hidden || busy()) return;
     fx = Math.random() < .5 ? R(.06, .2) : R(.8, .94); fig = 70; big = 32; ov = true;
-    word = MSG[Math.random() * MSG.length | 0];
+    word = typeof say === 'string' ? say : MSG[Math.random() * MSG.length | 0];
     if (window.cgSound) cgSound.creep();
     // the whole page bends and swells out like curved TV glass for a moment
     body.classList.remove('tv-warp'); void body.offsetWidth; body.classList.add('tv-warp');
@@ -1545,8 +1583,9 @@
     put(ts, mx, H - my - fs, 'left');
     put('NOV.14 1998', W - mx, H - my - fs, 'right');
     if (ov && big % 6 < 4) {
-      c.textAlign = 'center'; c.font = Math.max(10, H * .04) + 'px "Courier New", monospace';
-      c.fillStyle = '#ff2030'; c.fillText(word.split('').join(' '), W / 2, H * .62);
+      const spaced = word.split('').join(' ');   // smaller font for long lines so they fit on phones too
+      c.textAlign = 'center'; c.font = Math.max(7, Math.min(H * .04, W * 1.5 / spaced.length)) + 'px "Courier New", monospace';
+      c.fillStyle = '#ff2030'; c.fillText(spaced, W / 2, H * .62);
     }
   }
   function frame(now) {
@@ -1562,6 +1601,9 @@
       const w2 = big ? String(R(14, 30) | 0) : '4';
       if (w2 !== ws) wD.setAttribute('scale', ws = w2);
     }
+    // all other text: still most of the time; during a scare its wave rolls and goes wild (computers only)
+    if (big && !lite) { ty = (ty + 7) % 96; tImg.setAttribute('y', String(-ty)); tD.setAttribute('scale', String(R(8, 16) | 0)); tMoved = true; }
+    else if (tMoved) { tMoved = false; tImg.setAttribute('y', '0'); tD.setAttribute('scale', '4'); }
     // camera layer: static, curved scanlines, a rolling tracking band, the camera text
     c.clearRect(0, 0, W, H);
     c.save(); c.globalAlpha = big ? .2 : quiet ? .035 : .06; c.fillStyle = noise[t % 3];
@@ -1597,7 +1639,8 @@
   }
   requestAnimationFrame(frame);
   // the first scare comes right when someone opens the site, then every 20-40 s (never during a download)
-  setTimeout(scare, 1300);
+  // (it says "PASTE THE LINK...", then the lights go out and a whisper asks "WANNA DOWNLOAD A VIDEO?")
+  setTimeout(() => scare('PASTE THE LINK...'), 1300);
   (function loop() { setTimeout(() => { scare(); loop(); }, calm ? R(30000, 55000) : R(20000, 40000)); })();
 })();
 </script>
