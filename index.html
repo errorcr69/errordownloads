@@ -1249,6 +1249,7 @@
   .cg-rgb { display: none; }
   body::after { opacity: .018; }
   #scene .scan { opacity: .18; }
+  .cg-dark .eyes { display: none !important; }   /* no person, no eyes: only the glitch */
 </style>
 <main>
   <h1><span data-text="errordownloads">errordownloads</span></h1>
@@ -1706,16 +1707,18 @@
     scares++;
     // the jumpscare: always on the second visit (so everyone meets it once), then on about 1 in 3, never on the first
     wantJump = forceJump === true || scares === 2 || (scares > 2 && Math.random() < .35);
-    fx = fx0 = Math.random() < .5 ? R(.06, .2) : R(.8, .94); fig = FIG; peek = false; grinned = false; big = 32; ov = true;
+    // no person any more: just the glitch, a distant scream now and then, and sometimes the big scream-glitch after
+    big = 32; ov = true;
+    if (wantJump) quietWait = lite ? 45 : 90;
     emo = EMO[Math.random() * EMO.length | 0]; msgT = 96;
     word = typeof say === 'string' ? say : MSG[Math.random() * MSG.length | 0];
-    if (window.cgSound) cgSound.creep();
+    if (window.cgSound) { cgSound.creep(); if (!wantJump && Math.random() < .6) setTimeout(() => cgSound.scream(false), 350); }
     // the whole page bends and swells out like curved TV glass for a moment
     body.classList.remove('tv-warp'); void body.offsetWidth; body.classList.add('tv-warp');
     setTimeout(() => body.classList.remove('tv-warp'), 950);
   }
   window.tvScare = scare;
-  window.tvSide = left => { side = SIDE; sideL = left !== false; sideY = H * .45; };   // his look from the side, on demand
+  window.tvSide = () => {};   // the person was removed (kept so old calls don't break)
   // His face: pale and gaunt in the static, hollow black eye sockets, black tears, wet black hair hanging down,
   // and a smile far too wide for it (cut up into the cheeks). r = half the face height.
   // smile 0..1: the mouth spreads and the pupils appear; open 0..1: the mouth opens
@@ -1933,29 +1936,20 @@
       }
     }
     else if (quietWait > 0) {
-      if (--quietWait === 0) {   // ...out of nowhere: the face, huge, with a scream
-        jmp = JT;
-        if (window.cgSound) cgSound.jump();
+      if (--quietWait === 0) {   // ...out of nowhere: the screen rips apart with a scream
+        jmp = JT; big = 30; ov = true;
+        if (window.cgSound) { cgSound.jump(); cgSound.scream(true); }
         body.classList.remove('tv-warp'); void body.offsetWidth; body.classList.add('tv-warp');
         setTimeout(() => body.classList.remove('tv-warp'), 950);
       }
     }
-    else if (!quiet && !jmp && Math.random() < .002) { fx = Math.random() < .5 ? R(.06, .2) : R(.8, .94); fig = 8; peek = true; }   // was that someone?
-    else if (!quiet && !jmp && !side && Math.random() < (lite ? .003 : .0015)) {   // now and then he looks in from the side
-      side = SIDE; sideL = Math.random() < .5; sideY = H * R(.3, .62);
-    }
     if (jmp > 0) {
-      // the jumpscare: his face rushes at you -> both hands slam onto the glass (bang, cracks) -> they press and
-      // slide down, he can't get through -> cut to black
+      // the scream-glitch: the picture rips apart in white and blood-red bars with a scream -> cut to black
       const age = JT - jmp;
-      jumpFace(Math.min(1, age / 7));
-      if (age >= 7) {
-        const press = Math.min(1, (age - 7) / 3), slide = Math.max(0, age - 13) * H * .005, sz = H * .36 * (1 + .25 * (1 - press));
-        const L = [W * .26, H * .6 + slide], Rt = [W * .74, H * .58 + slide];
-        if (!cracks.length) { makeCracks([[W * .26, H * .6], [W * .74, H * .58]]); if (window.cgSound) cgSound.bang(); }
-        hand(L[0], L[1], sz, 1, press); hand(Rt[0], Rt[1], sz, -1, press);
-        c.strokeStyle = 'rgba(235,245,255,.8)'; c.lineWidth = Math.max(1, H * .003);
-        for (const seg of cracks) { c.beginPath(); seg.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); }
+      if (age < 3 || Math.random() < .12) { c.fillStyle = Math.random() < .5 ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.85)'; c.fillRect(0, 0, W, H); }
+      for (let k = 0; k < 16; k++) {
+        c.fillStyle = Math.random() < .55 ? 'rgba(255,255,255,' + R(.08, .4).toFixed(2) + ')' : 'rgba(255,0,40,' + R(.1, .45).toFixed(2) + ')';
+        c.fillRect(R(-W * .2, W * .2), R(0, H), W, R(2, H * .07));
       }
       if (age > JT - 6) { c.fillStyle = 'rgba(0,0,0,' + ((age - (JT - 6)) / 6).toFixed(2) + ')'; c.fillRect(0, 0, W, H); }
       const sh = age < 12 ? 14 : 5;
@@ -3010,7 +3004,9 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     if (started) return;
     started = true;
     if (!ctx()) return;
-    if (on && !sessionStorage.getItem('ed-intro')) { sessionStorage.setItem('ed-intro', '1'); intro(); }
+    let seen = false;
+    try { seen = !!sessionStorage.getItem('ed-intro'); sessionStorage.setItem('ed-intro', '1'); } catch (e) {}   // storage can be blocked
+    if (on && !seen) intro();
   }
   ['pointerdown', 'keydown', 'touchend'].forEach(ev => addEventListener(ev, first, { passive: true, capture: true }));
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('button, .chip, a.btn, summary')) tick(); });
@@ -3068,7 +3064,49 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     hp.type = 'highpass'; hp.frequency.value = 3000; env(g, t + .01, .001, .7, .12);
     n.connect(hp).connect(g).connect(master); n.start(t); n.stop(t + .2);
   }
-  window.cgSound = { tear, blip, tick, creep, jump, grin, bang };
+  // A human-like scream, made from scratch: a raw, distorted voice that shoots up in pitch, shakes, and breaks
+  // down, shaped into an "aaah" by three vocal resonances, with breath on top. near = right in your ear;
+  // otherwise it is far away (muffled, quieter, with an echo down a hallway).
+  let crush = null;
+  function scream(near) {
+    if (!ready()) return;
+    const t = ac.currentTime, dur = near ? 1.7 : 1.2 + Math.random() * .7;
+    const out = ac.createGain(); out.gain.value = near ? 1 : .32;
+    if (near) out.connect(master);
+    else {
+      const lp = ac.createBiquadFilter(), dl = ac.createDelay(1), fb = ac.createGain();
+      lp.type = 'lowpass'; lp.frequency.value = 1700; dl.delayTime.value = .19; fb.gain.value = .32;
+      out.connect(lp); lp.connect(master); lp.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(master);
+      setTimeout(() => { fb.disconnect(); dl.disconnect(); }, (dur + 3) * 1000);   // let the echo die, then free it
+    }
+    const base = (near ? 560 : 470) * (.85 + Math.random() * .35);
+    const o = ac.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(base * .7, t); o.frequency.exponentialRampToValueAtTime(base * 1.3, t + .16);
+    o.frequency.exponentialRampToValueAtTime(base * 1.12, t + dur * .6); o.frequency.exponentialRampToValueAtTime(base * .5, t + dur);
+    const vib = ac.createOscillator(), vg = ac.createGain();            // the voice shakes
+    vib.frequency.value = 6 + Math.random() * 3; vg.gain.value = base * .045; vib.connect(vg).connect(o.frequency);
+    const jn = noise(), jlp = ac.createBiquadFilter(), jg = ac.createGain();   // and cracks
+    jn.loop = true; jlp.type = 'lowpass'; jlp.frequency.value = 45; jg.gain.value = base * .07; jn.connect(jlp).connect(jg).connect(o.frequency);
+    if (!crush) { crush = new Float32Array(1024); for (let i = 0; i < 1024; i++) crush[i] = Math.tanh((i / 511.5 - 1) * 3.2); }
+    const sh = ac.createWaveShaper(); sh.curve = crush; o.connect(sh);
+    const voice = ac.createGain();
+    [[850, 6, 1], [1250, 8, .7], [2900, 10, .35]].forEach(([f, q, a]) => {   // "aaah"
+      const bp = ac.createBiquadFilter(), g = ac.createGain();
+      bp.type = 'bandpass'; bp.frequency.value = f * (.95 + Math.random() * .1); bp.Q.value = q; g.gain.value = a * 2.2;
+      sh.connect(bp).connect(g).connect(voice);
+    });
+    const ve = ac.createGain(); voice.connect(ve).connect(out);
+    ve.gain.setValueAtTime(.0001, t); ve.gain.exponentialRampToValueAtTime(.5, t + .06);
+    ve.gain.setValueAtTime(.5, t + dur * .7); ve.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    const n = noise(), nb = ac.createBiquadFilter(), ng = ac.createGain();    // breath
+    n.loop = true; nb.type = 'bandpass'; nb.frequency.value = 2500; nb.Q.value = .8; env(ng, t, .05, .12, dur);
+    n.connect(nb).connect(ng).connect(out);
+    o.start(t); vib.start(t); jn.start(t); n.start(t, Math.random() * .3);
+    [o, vib, jn, n].forEach(s => s.stop(t + dur + .05));
+  }
+  // and now and then, with nothing on screen at all, a scream far away
+  setInterval(() => { if (Math.random() < .12) scream(false); }, 45000);
+  window.cgSound = { tear, blip, tick, creep, jump, grin, bang, scream };
 })();
 
 // ======================= Batch & playlist downloads =======================
