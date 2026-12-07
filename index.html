@@ -362,14 +362,13 @@
 <canvas id="fx"></canvas>
 <a id="credit" class="hidden" target="_blank" rel="noopener"></a>
 <div class="cg-noise" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-<div class="cg-pulse" aria-hidden="true"></div>
-<style>
-  /* ===== A soft blood-red heartbeat at the edges now and then (only its opacity changes, so no lag) ===== */
-  .cg-pulse { position: fixed; inset: 0; z-index: 56; pointer-events: none; opacity: 0; will-change: opacity;
-              background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(150,0,18,.55) 100%);
-              animation: cg-heart 7s ease-in-out infinite; }
-  @keyframes cg-heart { 0%, 70%, 100% { opacity: 0; } 74% { opacity: .55; } 78% { opacity: .1; } 82% { opacity: .45; } 90% { opacity: 0; } }
-</style>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <!-- Liquid Glass lens: gently bends what's seen through the glass, like thick curved glass -->
+  <filter id="lens" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".007 .011" numOctaves="2" seed="7" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="28" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
 <style>
   /* Retro city wallpapers: animated canvas scenes, a slow zoom-settle when a new one fades in, soft vignette and faint scanlines */
   /* Each wallpaper fades in softly, then drifts very slowly closer for its whole 15 seconds (runs on the GPU, no lag) */
@@ -1327,7 +1326,7 @@
 </style>
 <style id="calm">
   /* Easier to read: brighter text with a dark outline, more solid boxes, and every effect toned down a little
-     (smaller sway, twitch, swell and noise). The scary look stays, it just doesn't fight the words. */
+     (smaller twitch and noise). The glitch look stays, it just doesn't fight the words. */
   :root { --cg-text: #f7f7fb; --cg-muted: #cdcddc; --muted: #cdcddc; }
   main p, main li, main label, main summary, .hint, .label, .row, .sub, footer, #sg-status, .ch-msg {
     text-shadow: 0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.7); }
@@ -1336,6 +1335,111 @@
   .faq-h { text-shadow: .5px 0 var(--cg-m), -.5px 0 var(--cg-c), 0 1px 2px #000; }
   .meta h2 { text-shadow: -.5px 0 rgba(0,255,249,.6), .5px 0 rgba(255,0,193,.6), 0 1px 2px #000; }
   .cg-noise { opacity: .55; }
+</style>
+<style id="liquid">
+  /* =================== Apple Liquid Glass (iOS 26 / macOS Tahoe style) ===================
+     The site's own panels, buttons, fields and toggle use Apple's Liquid Glass material over the live city:
+     blur 20 + saturate 180% + brightness 1.1, a very light white tint, a lens that bends what's behind the glass
+     (computers that keep up only, see the "living glass" script), a 1px specular rim bright at the top-left,
+     inner light, soft layered shadows, a light that follows the pointer, and a tint that adapts to what's behind
+     (darker over bright scenes so words stay readable, brighter over dark ones). Concentric corners (32px outside,
+     16px inside), pill buttons, 44px tap targets, SF type in sentence case, springy presses. The glitches stay. */
+  @property --lg-tint { syntax: '<number>'; inherits: true; initial-value: .34; }
+  @property --lg-hi { syntax: '<number>'; inherits: true; initial-value: .16; }
+  :root {
+    --lg-spring: cubic-bezier(.34,1.56,.64,1); --lg-r: 32px; --lg-ri: 16px;
+    --cg-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    --cg-head: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+    --cg-muted: rgba(255,255,255,.7); --muted: rgba(255,255,255,.7);
+  }
+  body { font-family: var(--cg-ui); font-size: 17px; line-height: 1.47; letter-spacing: -.01em; }
+  main { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); }
+  h1 { font-family: var(--cg-head); font-weight: 700; letter-spacing: -.03em; }
+  .faq-h, .sp-title, .meta h2 { font-family: var(--cg-head); font-weight: 700; letter-spacing: -.02em; text-transform: none; }
+
+  /* ---------- the material ---------- */
+  .glass {
+    background:
+      radial-gradient(60% 90% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,calc(var(--lg-hi) + .04)), transparent 62%),
+      linear-gradient(135deg, rgba(255,255,255,.20), rgba(255,255,255,.05)),
+      rgba(8,10,26,var(--lg-tint));
+    -webkit-backdrop-filter: blur(20px) saturate(180%) brightness(1.1);
+    backdrop-filter: blur(20px) saturate(180%) brightness(1.1);
+    border: 0; border-radius: var(--lg-r);
+    box-shadow: 0 20px 50px rgba(0,0,30,.35), 0 2px 8px rgba(0,0,30,.25),
+                inset 0 1px 0 rgba(255,255,255,.8), inset 0 -1px 0 rgba(255,255,255,.15), inset 0 0 30px rgba(255,255,255,.08);
+    transition: box-shadow .35s ease, scale .4s var(--lg-spring), --lg-glow .8s ease, --lx .8s ease, --ly .8s ease,
+                --lg-tint 1.2s ease, --lg-hi 1.2s ease;
+  }
+  /* the lens: what's behind the glass bends like looking through thick glass (Chromium computers only; the
+     script turns it off again if the computer can't keep the page smooth) */
+  html.lg-lens .glass { backdrop-filter: url(#lens) blur(20px) saturate(180%) brightness(1.1); }
+  .glass:hover, .glass:focus-within {
+    box-shadow: 0 24px 60px rgba(0,0,30,.4), 0 2px 10px rgba(0,0,30,.28),
+                inset 0 1px 0 rgba(255,255,255,.9), inset 0 -1px 0 rgba(255,255,255,.2), inset 0 0 34px rgba(255,255,255,.12);
+  }
+  /* specular rim: 1px, bright white at the top-left fading to clear at the bottom-right (still flickers now and then) */
+  .glass::before { background: linear-gradient(135deg, rgba(255,255,255,.95), rgba(255,255,255,.35) 25%, rgba(255,255,255,.06) 60%, transparent); }
+  form, #form { border-radius: 999px; }
+  #form.glass { --lg-r: 999px; }
+
+  /* ---------- inner surfaces: concentric corners (32px outside - 16px padding = 16px inside) ---------- */
+  .group, .sp-cell { border-radius: var(--lg-ri); background: rgba(255,255,255,.06); border: 0;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 .5px rgba(255,255,255,.14); }
+  .group:hover, .sp-cell:hover { background: rgba(255,255,255,.09); box-shadow: inset 0 1px 0 rgba(255,255,255,.24), inset 0 0 0 .5px rgba(255,255,255,.22); }
+  .sp-cell.live { box-shadow: inset 0 1px 0 rgba(255,255,255,.24), inset 0 0 0 1px rgba(10,132,255,.6), 0 0 20px -8px #0A84FF; }
+  .ch-msg { border-radius: 20px; }
+  .ch-msg.ai { background: rgba(255,255,255,.08); box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 0 0 .5px rgba(255,255,255,.12); }
+  .ch-msg.me { background: rgba(10,132,255,.55); box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
+  #b-in, #sg-form textarea { border-radius: var(--lg-ri); }
+  #b-in, #sg-form input, #sg-form textarea, #ch-form { background: rgba(255,255,255,.07); border: 0;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 0 .5px rgba(255,255,255,.16); }
+  #sg-form input { border-radius: 999px; min-height: 44px; }
+  #ch-form { border-radius: 26px; }
+  .meta img { border-radius: var(--lg-ri); }
+  .tag, .msg, .ch-file, .ch-src a { border-radius: 999px; }
+  .msg { border-radius: var(--lg-ri); }
+
+  /* ---------- text: sentence case, secondary at ~70% white ---------- */
+  .group-title, .sp-lbl, .sp-title small, button, .btn, .chip { text-transform: none; letter-spacing: -.01em; }
+  .group-title, .sp-lbl { font-family: var(--cg-ui); font-size: 13px; font-weight: 600; color: rgba(255,255,255,.7); }
+  .label, .hint, .row, footer, #sp-verdict, .sp-title small { color: rgba(255,255,255,.7); }
+
+  /* ---------- buttons: glass pills, 44px tall, springy press that brightens ---------- */
+  button, .btn { font-family: var(--cg-ui); font-weight: 600; font-size: 16px; min-height: 44px; border-radius: 999px; white-space: nowrap;
+    transition: scale .3s var(--lg-spring), filter .2s ease, background .25s ease, box-shadow .25s ease, opacity .2s; }
+  button:active, .btn:active { transform: none; scale: .96; filter: brightness(1.18); }
+  .chip, select, .time { min-height: 44px; }
+  .ch-acts button, .ch-ico, .ch-file button { min-height: 0; }
+  #snd { width: 44px; height: 44px; border-radius: 50%; }
+  input, select, textarea { font-size: 17px; }
+
+  /* ---------- iOS switch: green when on, springy knob ---------- */
+  .ch-toggle { min-height: 44px; font-size: 15px; }
+  .ch-toggle input { width: 51px; height: 31px; border-radius: 999px; background: rgba(120,120,128,.36);
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.12); transition: background .25s ease; }
+  .ch-toggle input::after { top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff;
+    box-shadow: 0 3px 8px rgba(0,0,0,.15), 0 3px 1px rgba(0,0,0,.06), inset 0 1px 0 #fff;
+    transition: transform .35s var(--lg-spring), width .25s var(--lg-spring); }
+  .ch-toggle input:active::after { width: 33px; }
+  .ch-toggle input:checked { background: #30D158; }
+  .ch-toggle input:checked::after { transform: translateX(20px); }
+  .ch-toggle input:checked:active::after { transform: translateX(14px); }
+
+  /* ---------- focus rings you can see ---------- */
+  :focus-visible { outline: 3px solid rgba(10,132,255,.95); outline-offset: 3px; }
+  #form:focus-within { box-shadow: 0 0 0 3px rgba(10,132,255,.75), 0 20px 50px rgba(0,0,30,.35), inset 0 1px 0 rgba(255,255,255,.8); }
+  #url:focus-visible, #ch-in:focus-visible { outline: 0; }
+
+  /* ---------- no glass support: a solid see-through fill instead ---------- */
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass { background: linear-gradient(135deg, rgba(255,255,255,.12), rgba(255,255,255,.03)), rgba(20,22,40,.88); }
+  }
+  /* ---------- less motion asked for: no springs or swelling ---------- */
+  @media (prefers-reduced-motion: reduce) {
+    .glass, button, .btn, .ch-toggle input::after { transition: none !important; }
+    .glass:hover, .glass:active, button:active, .btn:active { scale: none; }
+  }
 </style>
 <main>
   <h1><span data-text="errordownloads">errordownloads</span></h1>
@@ -1605,12 +1709,18 @@
       if (r.bottom < 0 || r.top > H || !r.width) continue;
       const x0 = Math.max(0, Math.floor(r.left / W * 32)), x1 = Math.min(31, Math.floor(r.right / W * 32));
       const y0 = Math.max(0, Math.floor(r.top / H * 18)), y1 = Math.min(17, Math.floor(r.bottom / H * 18));
-      let best = -1, bi = 0, bx = 0, by = 0;
+      let best = -1, bi = 0, bx = 0, by = 0, sum = 0, cnt = 0;
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
         const i = (y * 32 + x) * 4, l = d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11;
+        sum += l; cnt++;
         if (l > best) { best = l; bi = i; bx = x; by = y; }
       }
       if (best < 0) continue;
+      // the glass adapts to what's behind it: over a bright scene it tints darker (words stay readable) and its
+      // highlight is subtler; over a dark scene the tint lightens and the highlight gets brighter
+      const avg = sum / cnt / 255;
+      set(g, '--lg-tint', (.26 + avg * .42).toFixed(2));
+      set(g, '--lg-hi', (.22 - avg * .14).toFixed(2));
       // brighter light behind -> stronger glow; colours are lifted a little so the glow reads as light, not mud
       const a = Math.max(0, Math.min(.42, (best - 70) / 240));
       const lift = c => Math.min(255, Math.round(c * 1.25 + 25));
@@ -1622,6 +1732,27 @@
   }
   setInterval(sample, 300);
   setTimeout(sample, 600);
+  // 4. the Liquid Glass lens (glass that bends what's behind it). Only Chromium browsers on computers can draw it,
+  //    and it is the heaviest part, so it is switched on, the page is watched for 3 seconds, and it is switched off
+  //    again if the page drops below ~45 frames a second. Phones never get it.
+  const desk = matchMedia('(hover: hover) and (pointer: fine) and (min-width: 821px)').matches;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (desk && !calm && navigator.userAgentData && CSS.supports('backdrop-filter', 'url(#lens) blur(2px)')) {
+    const root = document.documentElement;
+    setTimeout(() => {
+      root.classList.add('lg-lens');
+      const gaps = []; let last = 0;
+      const tick = t => {
+        if (last) gaps.push(t - last);
+        last = t;
+        if (gaps.length < 150 && !document.hidden) { requestAnimationFrame(tick); return; }
+        if (gaps.length < 60) return;   // tab was hidden: keep it on, nothing to judge
+        gaps.sort((a, b) => a - b);
+        if (gaps[gaps.length >> 1] > 22) root.classList.remove('lg-lens');   // too slow: plain glass instead
+      };
+      requestAnimationFrame(tick);
+    }, 2500);
+  }
 })();
 </script>
 <script>
@@ -2651,103 +2782,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   }
   ['pointerdown', 'keydown', 'touchend'].forEach(ev => addEventListener(ev, first, { passive: true, capture: true }));
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('button, .chip, a.btn, summary')) tick(); });
-  function grin() {          // he smiles: two clashing tones sliding slowly down, and a breath getting closer
-    if (!ready()) return;
-    const t = ac.currentTime;
-    [740, 784].forEach(f => {
-      const o = ac.createOscillator(), g = ac.createGain();
-      o.type = 'sine'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f / 2.2, t + 2);
-      g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.12, t + .6); g.gain.exponentialRampToValueAtTime(.0001, t + 2.2);
-      o.connect(g).connect(master); o.start(t); o.stop(t + 2.3);
-    });
-    const n = noise(), bp = ac.createBiquadFilter(), g = ac.createGain();
-    bp.type = 'bandpass'; bp.Q.value = 2; bp.frequency.setValueAtTime(600, t); bp.frequency.exponentialRampToValueAtTime(1800, t + 1.4);
-    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.3, t + 1.3); g.gain.exponentialRampToValueAtTime(.0001, t + 1.6);
-    n.connect(bp).connect(g).connect(master); n.start(t, Math.random() * .3); n.stop(t + 1.7);
-  }
-  function creep() {         // the lights dip: a deep, slow thud and a breathy hiss, like something is in the room
-    if (!ready()) return;
-    const t = ac.currentTime;
-    const o = ac.createOscillator(), og = ac.createGain();
-    o.type = 'sine'; o.frequency.setValueAtTime(62, t); o.frequency.exponentialRampToValueAtTime(31, t + .7);
-    env(og, t, .01, .5, .8);
-    o.connect(og).connect(master); o.start(t); o.stop(t + .9);
-    const n = noise(), bp = ac.createBiquadFilter(), g = ac.createGain();
-    bp.type = 'bandpass'; bp.Q.value = 1.2; bp.frequency.setValueAtTime(1400, t); bp.frequency.exponentialRampToValueAtTime(500, t + .6);
-    env(g, t + .05, .18, .07, .45);
-    n.connect(bp).connect(g).connect(master); n.start(t, Math.random() * .5); n.stop(t + .75);
-  }
-  function jump() {          // the jumpscare: a loud screeching sting over a hard, deep hit
-    if (!ready()) return;
-    const t = ac.currentTime;
-    const n = noise(), hp = ac.createBiquadFilter(), g = ac.createGain();
-    hp.type = 'highpass'; hp.frequency.value = 1200; env(g, t, .002, .9, .55);
-    n.connect(hp).connect(g).connect(master); n.start(t); n.stop(t + .6);
-    [466, 494, 523, 988].forEach(f => {   // clashing notes that slide up: a scream-like screech
-      const s = ac.createOscillator(), sg = ac.createGain();
-      s.type = 'sawtooth'; s.frequency.setValueAtTime(f, t); s.frequency.exponentialRampToValueAtTime(f * 1.5, t + .5);
-      env(sg, t, .004, .12, .6);
-      s.connect(sg).connect(master); s.start(t); s.stop(t + .65);
-    });
-    const o = ac.createOscillator(), og = ac.createGain();
-    o.type = 'sine'; o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(28, t + .5);
-    env(og, t, .003, 1, .6);
-    o.connect(og).connect(master); o.start(t); o.stop(t + .7);
-  }
-  function bang() {          // his hands slam onto the glass: a heavy thump and a sharp crack
-    if (!ready()) return;
-    const t = ac.currentTime;
-    const o = ac.createOscillator(), og = ac.createGain();
-    o.type = 'sine'; o.frequency.setValueAtTime(75, t); o.frequency.exponentialRampToValueAtTime(35, t + .25);
-    env(og, t, .002, 1, .35);
-    o.connect(og).connect(master); o.start(t); o.stop(t + .45);
-    const n = noise(), hp = ac.createBiquadFilter(), g = ac.createGain();
-    hp.type = 'highpass'; hp.frequency.value = 3000; env(g, t + .01, .001, .7, .12);
-    n.connect(hp).connect(g).connect(master); n.start(t); n.stop(t + .2);
-  }
-  // A human-like scream, made from scratch: a raw, distorted voice that shoots up in pitch, shakes, and breaks
-  // down, shaped into an "aaah" by three vocal resonances, with breath on top. near = right in your ear;
-  // otherwise it is far away (muffled, quieter, with an echo down a hallway).
-  let crush = null;
-  function scream(near) {
-    if (!ready()) return;
-    const t = ac.currentTime, dur = near ? 1.7 : 1.2 + Math.random() * .7;
-    const out = ac.createGain(); out.gain.value = near ? 1 : .32;
-    if (near) out.connect(master);
-    else {
-      const lp = ac.createBiquadFilter(), dl = ac.createDelay(1), fb = ac.createGain();
-      lp.type = 'lowpass'; lp.frequency.value = 1700; dl.delayTime.value = .19; fb.gain.value = .32;
-      out.connect(lp); lp.connect(master); lp.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(master);
-      setTimeout(() => { fb.disconnect(); dl.disconnect(); }, (dur + 3) * 1000);   // let the echo die, then free it
-    }
-    const base = (near ? 560 : 470) * (.85 + Math.random() * .35);
-    const o = ac.createOscillator(); o.type = 'sawtooth';
-    o.frequency.setValueAtTime(base * .7, t); o.frequency.exponentialRampToValueAtTime(base * 1.3, t + .16);
-    o.frequency.exponentialRampToValueAtTime(base * 1.12, t + dur * .6); o.frequency.exponentialRampToValueAtTime(base * .5, t + dur);
-    const vib = ac.createOscillator(), vg = ac.createGain();            // the voice shakes
-    vib.frequency.value = 6 + Math.random() * 3; vg.gain.value = base * .045; vib.connect(vg).connect(o.frequency);
-    const jn = noise(), jlp = ac.createBiquadFilter(), jg = ac.createGain();   // and cracks
-    jn.loop = true; jlp.type = 'lowpass'; jlp.frequency.value = 45; jg.gain.value = base * .07; jn.connect(jlp).connect(jg).connect(o.frequency);
-    if (!crush) { crush = new Float32Array(1024); for (let i = 0; i < 1024; i++) crush[i] = Math.tanh((i / 511.5 - 1) * 3.2); }
-    const sh = ac.createWaveShaper(); sh.curve = crush; o.connect(sh);
-    const voice = ac.createGain();
-    [[850, 6, 1], [1250, 8, .7], [2900, 10, .35]].forEach(([f, q, a]) => {   // "aaah"
-      const bp = ac.createBiquadFilter(), g = ac.createGain();
-      bp.type = 'bandpass'; bp.frequency.value = f * (.95 + Math.random() * .1); bp.Q.value = q; g.gain.value = a * 2.2;
-      sh.connect(bp).connect(g).connect(voice);
-    });
-    const ve = ac.createGain(); voice.connect(ve).connect(out);
-    ve.gain.setValueAtTime(.0001, t); ve.gain.exponentialRampToValueAtTime(.5, t + .06);
-    ve.gain.setValueAtTime(.5, t + dur * .7); ve.gain.exponentialRampToValueAtTime(.0001, t + dur);
-    const n = noise(), nb = ac.createBiquadFilter(), ng = ac.createGain();    // breath
-    n.loop = true; nb.type = 'bandpass'; nb.frequency.value = 2500; nb.Q.value = .8; env(ng, t, .05, .12, dur);
-    n.connect(nb).connect(ng).connect(out);
-    o.start(t); vib.start(t); jn.start(t); n.start(t, Math.random() * .3);
-    [o, vib, jn, n].forEach(s => s.stop(t + dur + .05));
-  }
-  // and now and then, with nothing on screen at all, a scream far away
-  setInterval(() => { if (Math.random() < .12) scream(false); }, 45000);
-  window.cgSound = { tear, blip, tick, creep, jump, grin, bang, scream };
+  window.cgSound = { tear, blip, tick };
 })();
 
 // ======================= Batch & playlist downloads =======================
