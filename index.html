@@ -362,82 +362,13 @@
 <canvas id="fx"></canvas>
 <a id="credit" class="hidden" target="_blank" rel="noopener"></a>
 <div class="cg-noise" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-<div class="cg-grain" id="cg-grain" aria-hidden="true"></div>
-<div class="cg-rgb" aria-hidden="true"></div>
-<div class="cg-tear" id="cg-tear" aria-hidden="true"></div>
 <div class="cg-pulse" aria-hidden="true"></div>
-<div class="cg-dark" id="cg-dark" aria-hidden="true"><b class="eyes"></b><b class="whisper"></b></div>
-<canvas id="tv" aria-hidden="true"></canvas>
-<canvas id="tvfig" aria-hidden="true"></canvas>
-<div id="tv-frame" aria-hidden="true"></div>
-<svg width="0" height="0" aria-hidden="true" style="position:absolute">
-  <!-- old-TV bend for the big title and the whispers: a smooth rolling sideways wave -->
-  <filter id="tvwave" x="-6%" y="-30%" width="112%" height="160%" color-interpolation-filters="sRGB">
-    <feImage id="tvw-img" x="0" y="0" width="4096" height="64" preserveAspectRatio="none" result="m"/>
-    <feTile in="m" result="t"/>
-    <feDisplacementMap id="tvw-d" in="SourceGraphic" in2="t" scale="4" xChannelSelector="R" yChannelSelector="G"/>
-  </filter>
-  <!-- every block on the page gets its own curved-glass bend, made to its size by the script (see bendBlock) -->
-</svg>
 <style>
-  /* ===== Found camera: the page looks like an old camcorder tape on a curved TV. The camera layer is see-through,
-     so the city wallpaper shows under it. The big title waves like an old picture tube; normal text stays sharp,
-     and only during a scare does the whole page bend and swell out for a moment (a GPU move, so no lag). ===== */
-  #tv { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 58; pointer-events: none; }
-  /* the figure lives here: behind all the writing and boxes, in front of the wallpaper. He can't come out
-     of the page (except his hands on the glass in the jumpscare, drawn on the camera layer above) */
-  #tvfig { position: fixed; inset: -30px; width: calc(100% + 60px); height: calc(100% + 60px); z-index: 0; pointer-events: none; }
-  main { position: relative; z-index: 1; }
-  #tv-frame { position: fixed; inset: -1px; z-index: 64; pointer-events: none; border-radius: 34px / 26px;
-              box-shadow: 0 0 0 60px #000, inset 0 0 110px 18px rgba(0,0,0,.55); }
-  .tvb { filter: url(#tvwave); }
-  /* Every block on the page (the link box, the options panel after a link is pasted, batch, speed test, chat, Q&A,
-     suggestion box, the line under the title and the footer) is bent like the picture on curved TV glass: its edges
-     bow out, its text lines curve, and a soft wave runs through it. The whole block bends as one picture, text and
-     box together, drawn once (so no lag). On top, the block sways and leans on the graphics chip, and swells as it
-     passes the middle of the screen. The long selector only beats the blocks' own fade-in rules. */
-  .tvx.tvx.tvx:is(#tv-none, *) { animation: tv-sway-box 3.4s ease-in-out var(--tvd, 0s) infinite alternate !important; }
-  @keyframes tv-sway-box { from { translate: -6px 0; } to { translate: 6px 0; } }
-  @supports (animation-timeline: view()) {
-    .tvx.tvx.tvx:is(#tv-none, *) { animation: tv-sway-box 3.4s ease-in-out var(--tvd, 0s) infinite alternate, tv-glass-box linear both !important;
-                                   animation-timeline: auto, view() !important; }
-    @keyframes tv-glass-box {
-      0%   { scale: .95 .93; }
-      50%  { scale: 1.025 1.015; }
-      100% { scale: .95 .93; }
-    }
-  }
-  body.tv-warp main { animation: tv-warp .9s steps(1, end) both !important; }
-  @keyframes tv-warp {
-    0%   { transform: scale(1.035, 1.02) skewX(-2.5deg) translateX(10px); }
-    12%  { transform: scale(1.05, 1.03) skewX(3deg) translateX(-14px); }
-    24%  { transform: scale(1.02, 1.01) skewX(-1.5deg) translateX(6px); }
-    36%  { transform: scale(1.06, 1.035) skewX(2deg) translateX(-8px); }
-    50%  { transform: scale(1.03, 1.02) skewX(-3deg) translateX(12px); }
-    64%  { transform: scale(1.045, 1.025) skewX(1deg) translateX(-4px); }
-    78%  { transform: scale(1.015, 1.01) skewX(-1deg) translateX(3px); }
-    90%, 100% { transform: none; }
-  }
-</style>
-<style>
-  /* ===== A little scary: blood-red heartbeat at the edges, and now and then the lights dip, red eyes
-     look out of the dark and a whisper flashes. Only opacity and movement change (no lag). Rare and short,
-     never a strobe, and off for people who ask their device for less motion. ===== */
+  /* ===== A soft blood-red heartbeat at the edges now and then (only its opacity changes, so no lag) ===== */
   .cg-pulse { position: fixed; inset: 0; z-index: 56; pointer-events: none; opacity: 0; will-change: opacity;
               background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(150,0,18,.55) 100%);
               animation: cg-heart 7s ease-in-out infinite; }
   @keyframes cg-heart { 0%, 70%, 100% { opacity: 0; } 74% { opacity: .55; } 78% { opacity: .1; } 82% { opacity: .45; } 90% { opacity: 0; } }
-  .cg-dark { position: fixed; inset: 0; z-index: 62; pointer-events: none; opacity: 0; visibility: hidden; will-change: opacity;
-             background: radial-gradient(ellipse at 50% 50%, rgba(25,0,4,.82), rgba(0,0,0,.96) 70%); }
-  .cg-dark.on { opacity: 1; visibility: visible; }
-  .cg-dark .eyes { position: absolute; left: 0; top: 0; width: 96px; height: 22px; opacity: 0; will-change: transform, opacity; }
-  .cg-dark .eyes::before, .cg-dark .eyes::after { content: ""; position: absolute; top: 4px; width: 26px; height: 12px; border-radius: 50%;
-      background: radial-gradient(ellipse at 50% 55%, #fff2f2 0 12%, #ff1a2e 26%, rgba(255,0,30,.45) 52%, transparent 72%);
-      transform: rotate(-8deg); }
-  .cg-dark .eyes::before { left: 8px; } .cg-dark .eyes::after { right: 8px; transform: rotate(8deg); }
-  .cg-dark .whisper { position: absolute; left: 0; right: 0; top: 46%; text-align: center; opacity: 0; letter-spacing: .32em;
-      font: 400 clamp(18px, 4.6vw, 42px) var(--cg-head); color: #ff1a2e; transform: skewX(-9deg);
-      text-shadow: 3px 0 rgba(0,255,249,.7), -3px 0 rgba(255,0,193,.7), 0 0 22px rgba(255,0,40,.9); }
 </style>
 <style>
   /* Retro city wallpapers: animated canvas scenes, a slow zoom-settle when a new one fades in, soft vignette and faint scanlines */
@@ -447,32 +378,24 @@
   @keyframes wpdrift { from { transform: scale(1.05); } to { transform: scale(1); } }
   #scene canvas.live { position: absolute; inset: 0; width: 100%; height: 100%; }
   #scene .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 42%, rgba(2,3,10,.72) 100%); }
-  #scene .scan { position: absolute; inset: 0; opacity: .28; background: repeating-linear-gradient(0deg, rgba(0,0,0,.35) 0 1px, transparent 1px 3px); }
+  #scene .scan { display: none; }   /* no old-TV scanlines */
 </style>
 <style id="lite">
   /* Phones and tablets: the same glitch look, minus the effects that overload phone graphics chips
      (Samsung Internet could freeze or stop scrolling). No whole-page filters, no live blur behind panels. */
   @media (pointer: coarse), (max-width: 820px) {
     html, body { overscroll-behavior-y: auto; touch-action: pan-x pan-y; }
-    main { animation-name: cg-mjit-lite !important; }
-    body.cg-shake main { filter: none !important; }
-    body.cg-shake #scene { filter: none !important; }
     .glass, .msg, #credit, form, .ch-msg, .tag, .chip, button {
       -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-    .glass { background: linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.02)), rgba(12,12,22,.86) !important; }
-    .glass::after { display: none; }
+    .glass { background: radial-gradient(120% 120% at 20% 0%, rgba(255,255,255,.12), transparent 50%), linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 40%), rgba(12,14,28,.74) !important; }
     #scene .blob { filter: blur(40px); }
     #scene .layer { will-change: auto; animation: none; }
   }
-  @keyframes cg-mjit-lite {
-    0% { transform: none; } 11% { transform: translateX(-2px); } 13% { transform: none; }
-    46% { transform: translateX(2px); } 48% { transform: translateX(-2px); } 50% { transform: none; } }
 </style>
 <style id="cyber">
   /* =================== Cyberpunk "RGB Split / Digital Shift" theme ===================
-     The main title glitches non-stop, the page twitches every couple of seconds and the whole screen tears now
-     and then. Hover effects, images and borders glitch too. The owner chose to keep this running for everyone;
-     people with "reduce motion" only get fewer screen tears. */
+     The "errordownloads" word glitches all the time, buttons glitch when hovered or tapped, and thin colour
+     bars flicker across the screen now and then. Nothing else moves or bends. Panels are liquid glass. */
   :root {
     --cg-bg: #0a0a0f; --cg-c: #00fff9; --cg-m: #ff00c1; --cg-text: #f0f0f5; --cg-muted: #a9a9bb;
     --cg-ui: "Chakra Petch", "Segoe UI", system-ui, sans-serif; --cg-head: Audiowide, "Chakra Petch", system-ui, sans-serif;
@@ -482,32 +405,22 @@
   }
   body { background: var(--cg-bg); color: var(--cg-text); letter-spacing: 0; }
   ::selection { background: var(--cg-m); color: #fff; }
-  /* faint CRT scanlines over the whole page */
-  body::after { content: ""; position: fixed; inset: 0; z-index: 60; pointer-events: none; opacity: .03;
-                background: repeating-linear-gradient(0deg, #fff 0 1px, transparent 1px 3px); }
 
-  /* ---------- headings: constant, gentle RGB split with a slice pulse every ~3.5 s ---------- */
+  /* ---------- headings: a steady cyan/magenta edge; only the big "errordownloads" word glitches ---------- */
   h1 { font-family: var(--cg-head); font-weight: 400; letter-spacing: .02em; }
   h1 span, .meta h2 { position: relative; display: inline-block; color: var(--cg-text);
     text-shadow: -1px 0 rgba(0,255,249,.7), 1px 0 rgba(255,0,193,.7), 0 0 18px rgba(0,255,249,.25); }
-  .meta h2 { display: block; font-family: var(--cg-ui); font-weight: 700; animation: cg-head 3.9s steps(1) infinite; }
-  h1 span::before, h1 span::after, .meta h2::before, .meta h2::after {
+  .meta h2 { display: block; font-family: var(--cg-ui); font-weight: 700; }
+  h1 span::before, h1 span::after {
     content: attr(data-text); position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none;
-    text-shadow: none; -webkit-text-fill-color: currentColor; opacity: 0; }
-  .meta h2::before { color: var(--cg-c); animation: cg-slice-a 3.6s steps(1) infinite; }
-  .meta h2::after  { color: var(--cg-m); animation: cg-slice-b 3.6s steps(1) infinite; }
+    text-shadow: none; -webkit-text-fill-color: currentColor; }
 
-  /* the main title glitches non-stop: it twitches, flickers, and slices of it jump out in cyan and magenta */
+  /* the word "errordownloads" is always glitchy: cyan and magenta slices of it keep jumping out sideways
+     (only the slices move, the word itself stays put), plus a letter-scramble burst every few seconds (script) */
   h1 span { background: none; -webkit-text-fill-color: currentColor; filter: none; color: #fff;
-            text-shadow: 2px 0 var(--cg-m), -2px 0 var(--cg-c), 0 0 18px rgba(0,255,249,.35);
-            animation: cg-jit 2.6s steps(1) infinite, cg-flick 4.3s steps(1) infinite; }
-  h1 span::before { opacity: 1; color: var(--cg-c); animation: cg-sl1 2s steps(1) infinite; }
-  h1 span::after  { opacity: 1; color: var(--cg-m); animation: cg-sl2 1.7s steps(1) infinite; }
-  @keyframes cg-jit {
-    0% { transform: none; } 8% { transform: translate(-2px, 1px); } 10% { transform: none; }
-    31% { transform: skewX(-6deg); } 33% { transform: none; } 52% { transform: translate(3px, 0); } 54% { transform: translate(-1px, -1px); }
-    56% { transform: none; } 77% { transform: skewX(4deg) translateX(-2px); } 79% { transform: none; } 93% { transform: translate(1px, 1px); } 95% { transform: none; } }
-  @keyframes cg-flick { 0% { opacity: 1; } 41% { opacity: .55; } 42% { opacity: 1; } 43% { opacity: .75; } 44% { opacity: 1; } 87% { opacity: .6; } 88% { opacity: 1; } }
+            text-shadow: 2px 0 var(--cg-m), -2px 0 var(--cg-c), 0 0 18px rgba(0,255,249,.35); animation: none; }
+  h1 span::before { color: var(--cg-c); will-change: clip-path, transform; animation: cg-sl1 2s steps(1) infinite; }
+  h1 span::after  { color: var(--cg-m); will-change: clip-path, transform; animation: cg-sl2 1.7s steps(1) infinite; }
   @keyframes cg-sl1 {
     0% { clip-path: inset(12% 0 70% 0); transform: translate(-6px, 0); } 9% { clip-path: inset(58% 0 22% 0); transform: translate(5px, 0); }
     18% { clip-path: inset(80% 0 4% 0); transform: translate(-3px, 0); } 27% { clip-path: inset(100% 0 0 0); }
@@ -521,105 +434,78 @@
     44% { clip-path: inset(86% 0 2% 0); transform: translate(-5px, 0); } 55% { clip-path: inset(100% 0 0 0); }
     66% { clip-path: inset(24% 0 60% 0); transform: translate(8px, 0); } 77% { clip-path: inset(52% 0 28% 0); transform: translate(-3px, 0); }
     88% { clip-path: inset(100% 0 0 0); } }
-  /* bigger random bursts on top (set by the script below) */
-  h1 span.on { animation: none; transform: skewX(var(--sk, 0deg)) translateX(var(--mx, 0px)); }
+  /* the scramble bursts: the word twitches and bigger slices jump out (placed by the script) */
+  h1 span.on { transform: skewX(var(--sk, 0deg)) translateX(var(--mx, 0px)); }
   h1 span.on::before { animation: none; clip-path: inset(var(--t1, 0) 0 var(--b1, 0) 0); transform: translateX(var(--x1, 0)); }
   h1 span.on::after  { animation: none; clip-path: inset(var(--t2, 0) 0 var(--b2, 0) 0); transform: translateX(var(--x2, 0)); }
-
-  /* ===== Glitch as a video effect, built only from movement and fades (done by the graphics chip, so no lag):
-     no filters or blend modes on the page, which made the browser redraw everything on each glitch. ===== */
-  /* the whole page twitches like a skipped video frame every couple of seconds */
-  main { animation: cg-mjit 3.4s steps(1) infinite; will-change: transform; }
-  @keyframes cg-mjit {
-    0% { transform: none; } 11% { transform: translate3d(-3px, 0, 0); } 13% { transform: none; }
-    46% { transform: translate3d(3px, 0, 0); } 48% { transform: translate3d(-2px, 1px, 0); } 50% { transform: none; } }
-  /* the RGB-split edge that used to be a filter: two thin coloured frames that flick on with the twitch */
-  .cg-rgb { position: fixed; inset: 0; z-index: 58; pointer-events: none; opacity: 0; will-change: opacity, transform;
-            background: linear-gradient(90deg, rgba(0,255,249,.10), transparent 7%, transparent 93%, rgba(255,0,193,.10));
-            animation: cg-rgbf 3.4s steps(1) infinite; }
-  @keyframes cg-rgbf { 0% { opacity: 0; } 11% { opacity: 1; transform: translate3d(-4px, 0, 0); } 13% { opacity: 0; }
-                       46% { opacity: 1; transform: translate3d(4px, 0, 0); } 50% { opacity: 0; } }
-  /* film grain over everything: a noise picture jumping around (transform only) */
-  .cg-grain { position: fixed; inset: -60px; z-index: 57; pointer-events: none; opacity: .055; will-change: transform;
-              background-size: 160px 160px; animation: cg-grain .5s steps(1) infinite; }
-  @keyframes cg-grain { 0% { transform: translate3d(0, 0, 0); } 20% { transform: translate3d(-37px, 21px, 0); }
-                        40% { transform: translate3d(23px, -44px, 0); } 60% { transform: translate3d(-11px, 52px, 0); }
-                        80% { transform: translate3d(48px, 9px, 0); } }
-  /* full-screen "video tear": noisy slices, a VHS tracking band and a colour flash, over a sideways jolt */
-  .cg-tear { position: fixed; inset: 0; z-index: 61; pointer-events: none; visibility: hidden; contain: strict; }
-  .cg-tear.on { visibility: visible; }
-  .cg-tear .sl { position: absolute; left: -40px; right: -40px; top: 0; will-change: transform; background-size: 160px 160px; }
-  .cg-tear .trk { position: absolute; left: 0; right: 0; top: 0; height: 9vh; opacity: .55; will-change: transform;
-                  background-size: 160px 160px; }
-  .cg-tear.on .trk { animation: cg-track .18s linear 1; }
-  @keyframes cg-track { from { transform: translate3d(0, -10vh, 0); } to { transform: translate3d(0, 100vh, 0); } }
-  .cg-tear .fl { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,255,249,.16), rgba(255,255,255,.05) 50%, rgba(255,0,193,.16)); }
-  .cg-tear .bk { position: absolute; left: 0; top: 0; will-change: transform; }
-  /* during a tear the page and the city jolt sideways and the picture dips, like a bad video frame */
-  body.cg-shake main { animation: none; transform: translate3d(var(--sx, 0), 0, 0) skewX(var(--sk2, 0deg)); }
-  body.cg-shake #scene { transform: translate3d(calc(var(--sx, 0px) * -1.5), 0, 0); opacity: .82; }
-  /* CRT roll: a faint bright band that slowly rolls down the screen */
-  .cg-noise::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 140px; opacity: .05;
-                      background: linear-gradient(180deg, transparent, #fff 50%, transparent); animation: cg-roll 7s linear infinite; }
-  @keyframes cg-roll { from { transform: translateY(-160px); } to { transform: translateY(110vh); } }
-  @keyframes cg-head {
-    0%, 85%, 100% { transform: none; text-shadow: -1px 0 rgba(0,255,249,.7), 1px 0 rgba(255,0,193,.7), 0 0 18px rgba(0,255,249,.25); }
-    87% { transform: translateX(-2px) skewX(-4deg); text-shadow: -3px 0 rgba(0,255,249,.9), 3px 0 rgba(255,0,193,.9); }
-    90% { transform: translateX(2px); text-shadow: 3px 0 rgba(0,255,249,.9), -3px 0 rgba(255,0,193,.9); }
-    93% { transform: none; text-shadow: -2px 0 rgba(0,255,249,.8), 2px 0 rgba(255,0,193,.8); } }
-  @keyframes cg-slice-a {
-    0%, 85%, 96%, 100% { opacity: 0; }
-    86% { opacity: .85; clip-path: inset(15% 0 60% 0); transform: translateX(-6px); }
-    89% { opacity: .85; clip-path: inset(62% 0 12% 0); transform: translateX(5px); }
-    92% { opacity: .85; clip-path: inset(38% 0 40% 0); transform: translateX(-3px); } }
-  @keyframes cg-slice-b {
-    0%, 85%, 96%, 100% { opacity: 0; }
-    87% { opacity: .85; clip-path: inset(70% 0 5% 0); transform: translateX(6px); }
-    90% { opacity: .85; clip-path: inset(8% 0 72% 0); transform: translateX(-5px); }
-    94% { opacity: .85; clip-path: inset(45% 0 30% 0); transform: translateX(3px); } }
   .sub { color: #b8b8ca; }
 
-  /* ---------- panels ---------- */
-  /* no live blur behind panels and chips: blurring the moving city on every frame was a main cause of lag
-     (the panels are ~88% solid, so it looks the same) */
-  .glass, .chip { backdrop-filter: none; -webkit-backdrop-filter: none; }
-  .glass { background: linear-gradient(180deg, rgba(16,16,26,.88), rgba(10,10,15,.86)); border-radius: 6px;
-    box-shadow: 0 22px 50px -22px rgba(0,0,0,.85), inset 3px 0 0 var(--cg-m), inset 0 0 0 1px rgba(0,255,249,.12); }
+  /* ---------- panels: liquid glass (iOS style) ----------
+     Clear glass over the city: a light blur with boosted colour, a dark tint so the words stay easy to read,
+     bright specular rims on the top-left and bottom-right, a glossy top sheen and a soft inner glow.
+     The neon rim keeps its failing-sign flicker. (Phones get the same look without the live blur, see #lite.) */
+  .glass, .chip { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .glass {
+    background:
+      radial-gradient(120% 120% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.13), transparent 50%),
+      linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.02) 40%, rgba(255,255,255,.04)),
+      rgba(10,12,24,.46);
+    -webkit-backdrop-filter: blur(16px) saturate(180%) brightness(1.05); backdrop-filter: blur(16px) saturate(180%) brightness(1.05);
+    border: 0; border-radius: 28px;
+    box-shadow: 0 24px 60px -22px rgba(0,0,0,.6), 0 4px 14px -6px rgba(0,0,0,.3),
+                inset 0 0 0 .5px rgba(255,255,255,.22),
+                inset 1.5px 1.5px 1px -1px rgba(255,255,255,.62), inset -1.5px -1.5px 1px -1px rgba(255,255,255,.3),
+                inset 0 0 28px -8px rgba(255,255,255,.14);
+  }
   .glass:hover, .glass:focus-within {
-    box-shadow: 0 22px 50px -22px rgba(0,0,0,.85), inset 3px 0 0 var(--cg-m), inset 0 0 0 1px rgba(0,255,249,.32), 0 0 30px -12px rgba(0,255,249,.45); }
-  /* neon border that flickers now and then, like a failing sign */
-  .glass::before { background: linear-gradient(135deg, var(--cg-c), transparent 30%, transparent 70%, var(--cg-m)); opacity: .75;
+    box-shadow: 0 28px 70px -22px rgba(0,0,0,.65), 0 0 46px -16px rgba(0,255,249,.55),
+                inset 0 0 0 .5px rgba(255,255,255,.28),
+                inset 1.5px 1.5px 1px -1px rgba(255,255,255,.75), inset -1.5px -1.5px 1px -1px rgba(255,255,255,.38),
+                inset 0 0 30px -8px rgba(255,255,255,.18);
+  }
+  /* specular rim: white where the light hits, neon cyan/magenta at the corners; it flickers now and then */
+  .glass::before { background: linear-gradient(135deg, rgba(255,255,255,.7), rgba(0,255,249,.35) 18%, transparent 42%,
+                   transparent 62%, rgba(255,0,193,.4) 84%, rgba(255,255,255,.45)); opacity: .9;
                    animation: cg-border 4.7s steps(1) infinite; }
-  .glass::after { background: none; }
-  @keyframes cg-border { 0%, 80%, 100% { opacity: .75; } 81% { opacity: .15; } 82% { opacity: .9; } 83% { opacity: .3; } 85% { opacity: .75; } }
-  form, #form { border-radius: 6px; }
+  .glass::after { background-image: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0) 34%); opacity: 1; }
+  @keyframes cg-border { 0%, 80%, 100% { opacity: .9; } 81% { opacity: .2; } 82% { opacity: 1; } 83% { opacity: .35; } 85% { opacity: .9; } }
+  form, #form { border-radius: 999px; }
   input, #ch-in { caret-color: var(--cg-c); }
-  input::placeholder, #ch-in::placeholder { color: rgba(240,240,245,.38); }
+  input::placeholder, #ch-in::placeholder { color: rgba(240,240,245,.45); }
 
-  /* ---------- buttons ---------- */
-  button { position: relative; overflow: hidden; border-radius: 0; font-family: var(--cg-ui); font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
-    color: var(--cg-bg); background: var(--cg-c); box-shadow: 0 0 16px -2px rgba(0,255,249,.45);
-    clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
-    transition: background .15s, color .15s, box-shadow .15s, opacity .2s; }
-  button:hover { background: var(--cg-m); color: #fff; filter: none; transform: none; box-shadow: 0 0 18px -2px rgba(255,0,193,.6); }
-  button:active { transform: translateY(1px); }
-  button.ghost, select, .time { background: rgba(0,0,0,.5); color: var(--cg-text); border-radius: 0; box-shadow: inset 0 0 0 1px rgba(0,255,249,.4); }
-  button.ghost:hover { background: rgba(0,255,249,.14); color: #fff; box-shadow: inset 0 0 0 1px var(--cg-c), 0 0 14px -4px rgba(0,255,249,.6); }
-  #dl { border-radius: 0; color: var(--cg-bg); background: linear-gradient(90deg, var(--cg-c), var(--cg-m)); }
-  #dl:hover { color: #fff; background: linear-gradient(90deg, var(--cg-m), var(--cg-c)); }
-  .chip { clip-path: none; border-radius: 2px; text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--cg-text);
-          background: rgba(0,0,0,.45); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
-  .chip:hover { background: rgba(0,255,249,.12); color: #fff; box-shadow: inset 0 0 0 1px var(--cg-c); transform: none; }
-  .chip.on, .chip.on:hover { background: var(--cg-c); color: var(--cg-bg); box-shadow: 0 0 14px -2px rgba(0,255,249,.6); }
-  .chip.on small { color: rgba(10,10,15,.72); }
-  .ch-acts button, .ch-ico, .ch-file button { clip-path: none; text-transform: none; letter-spacing: 0; }
+  /* ---------- buttons: tinted liquid-glass capsules in the neon colours ---------- */
+  button { position: relative; overflow: hidden; border-radius: 999px; clip-path: none; font-family: var(--cg-ui); font-weight: 700;
+    text-transform: uppercase; letter-spacing: .06em; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.45);
+    background: linear-gradient(180deg, rgba(255,255,255,.28), rgba(255,255,255,0) 55%),
+                linear-gradient(120deg, rgba(0,255,249,.62), rgba(255,0,193,.55));
+    box-shadow: 0 8px 22px -8px rgba(0,255,249,.6), inset 0 0 0 .5px rgba(255,255,255,.35),
+                inset 1.5px 1.5px 1px -1px rgba(255,255,255,.8), inset -1px -1px 1px -1px rgba(255,255,255,.45);
+    transition: background .2s, box-shadow .2s, opacity .2s; }
+  button:hover { filter: none; transform: none; box-shadow: 0 10px 26px -8px rgba(255,0,193,.65), inset 0 0 0 .5px rgba(255,255,255,.45),
+                 inset 1.5px 1.5px 1px -1px rgba(255,255,255,.9), inset -1px -1px 1px -1px rgba(255,255,255,.5); }
+  button:active { transform: scale(.96); }
+  button.ghost, select, .time { color: var(--cg-text); border-radius: 999px; text-shadow: none;
+    background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.04));
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.25), inset 1px 1px 1px -.5px rgba(255,255,255,.55), inset -1px -1px 1px -.5px rgba(255,255,255,.2),
+                inset 0 0 0 1px rgba(0,255,249,.25); }
+  button.ghost:hover { background: linear-gradient(180deg, rgba(0,255,249,.22), rgba(0,255,249,.06)); color: #fff;
+    box-shadow: inset 0 0 0 1px rgba(0,255,249,.6), inset 1px 1px 1px -.5px rgba(255,255,255,.6), 0 0 16px -4px rgba(0,255,249,.6); }
+  #dl { border-radius: 999px; color: #fff; background: linear-gradient(180deg, rgba(255,255,255,.28), rgba(255,255,255,0) 55%), linear-gradient(90deg, rgba(0,255,249,.75), rgba(255,0,193,.7)); }
+  #dl:hover { background: linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,0) 55%), linear-gradient(90deg, rgba(255,0,193,.75), rgba(0,255,249,.7)); }
+  .chip { border-radius: 999px; text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--cg-text); text-shadow: none;
+          background: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.03));
+          box-shadow: inset 0 0 0 .5px rgba(255,255,255,.22), inset 1px 1px 1px -.5px rgba(255,255,255,.5), inset -1px -1px 1px -.5px rgba(255,255,255,.16); }
+  .chip:hover { background: linear-gradient(180deg, rgba(0,255,249,.2), rgba(0,255,249,.05)); color: #fff; box-shadow: inset 0 0 0 1px rgba(0,255,249,.55); transform: none; }
+  .chip.on, .chip.on:hover { color: #fff; background: linear-gradient(180deg, rgba(255,255,255,.28), rgba(255,255,255,0) 55%), linear-gradient(120deg, rgba(0,255,249,.65), rgba(255,0,193,.5));
+          box-shadow: 0 0 16px -3px rgba(0,255,249,.6), inset 1px 1px 1px -.5px rgba(255,255,255,.8); }
+  .chip.on small { color: rgba(255,255,255,.8); }
+  .ch-acts button, .ch-ico, .ch-file button { text-transform: none; letter-spacing: 0; text-shadow: none; }
   .ch-acts button { color: var(--cg-muted); background: transparent; box-shadow: none; font-weight: 500; }
-  .ch-acts button:hover { color: var(--cg-c); background: rgba(0,255,249,.08); }
+  .ch-acts button:hover { color: var(--cg-c); background: rgba(0,255,249,.1); box-shadow: none; }
   .ch-ico { color: var(--cg-text); }
   .ch-file button { border-radius: 50%; }
-  #ch-send { clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); }
 
-  /* hover: a quick horizontal slice + RGB split (transform and pseudo-elements only, so nothing moves the layout) */
+  /* button hover: a quick horizontal slice + RGB split (transform and pseudo-elements only, so nothing moves the layout) */
   button::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 28%; pointer-events: none; opacity: 0;
     background: linear-gradient(90deg, transparent, rgba(0,255,249,.7), rgba(255,0,193,.7), transparent); mix-blend-mode: screen; }
   button:not(:disabled):hover { animation: cg-hover .32s steps(1) 1; }
@@ -633,17 +519,12 @@
   @keyframes cg-bar {
     0% { opacity: 1; top: 8%; transform: translateX(-25%); } 25% { top: 58%; transform: translateX(20%); height: 18%; }
     50% { top: 30%; transform: translateX(-8%); height: 12%; } 75% { top: 72%; transform: translateX(30%); } 100% { opacity: 0; } }
-  a:hover { color: var(--cg-c); animation: cg-link .28s steps(1) 1; }
-  @keyframes cg-link { 0% { text-shadow: 2px 0 var(--cg-m), -2px 0 var(--cg-c); } 50% { text-shadow: -2px 0 var(--cg-m), 2px 0 var(--cg-c); } 100% { text-shadow: none; } }
+  a:hover { color: var(--cg-c); }
 
   /* ---------- data cards ---------- */
   .group, .sp-cell { border-radius: 4px; background: rgba(255,255,255,.028); box-shadow: inset 2px 0 0 rgba(0,255,249,.55), inset 0 0 0 1px rgba(255,255,255,.07); }
   .group:hover, .sp-cell:hover { background: rgba(0,255,249,.035); box-shadow: inset 2px 0 0 var(--cg-c), inset 0 0 0 1px rgba(0,255,249,.22);
-                                 animation: cg-card .3s steps(1) 1; }
-  @keyframes cg-card {
-    0%   { box-shadow: -3px 0 0 var(--cg-c), 3px 0 0 var(--cg-m), inset 2px 0 0 var(--cg-c); }
-    33%  { box-shadow: 3px 0 0 var(--cg-c), -3px 0 0 var(--cg-m), inset 2px 0 0 var(--cg-c); }
-    66%  { box-shadow: -1px 0 0 var(--cg-c), 1px 0 0 var(--cg-m), inset 2px 0 0 var(--cg-c); } }
+                               }
   .sp-cell.live { box-shadow: inset 2px 0 0 var(--cg-m), inset 0 0 0 1px rgba(255,0,193,.5), 0 0 20px -8px var(--cg-m); }
   .group-title, .sp-lbl { font-family: var(--cg-ui); color: var(--cg-c); letter-spacing: .14em; }
   .label, .sp-title small, .hint, .row, #sp-verdict, footer { color: var(--cg-muted); }
@@ -657,15 +538,8 @@
   .msg.ok { background: rgba(0,255,249,.07); color: var(--ok); border: 1px solid rgba(61,255,176,.4); }
   .spinner { border-color: rgba(255,255,255,.3); border-top-color: var(--cg-c); }
 
-  /* ---------- images: neon RGB edge with a short digital flicker every few seconds ---------- */
-  .meta img { border-radius: 2px; box-shadow: -2px 0 0 rgba(0,255,249,.65), 2px 0 0 rgba(255,0,193,.65), 0 10px 28px -8px rgba(0,0,0,.7);
-              animation: cg-img 5.3s steps(1) infinite; }
-  @keyframes cg-img {
-    0%, 90%, 100% { filter: none; transform: none; clip-path: inset(0); }
-    91% { filter: saturate(1.8) hue-rotate(60deg); transform: translateX(3px); }
-    92% { clip-path: inset(0 0 38% 0); transform: translateX(-3px); }
-    93% { filter: contrast(1.4); clip-path: inset(55% 0 0 0); transform: none; }
-    94% { filter: none; clip-path: inset(0); } }
+  /* ---------- images: neon RGB edge (steady) ---------- */
+  .meta img { border-radius: 2px; box-shadow: -2px 0 0 rgba(0,255,249,.65), 2px 0 0 rgba(255,0,193,.65), 0 10px 28px -8px rgba(0,0,0,.7); }
 
   /* ---------- AI chat ---------- */
   .ch-msg { border-radius: 4px; }
@@ -681,18 +555,19 @@
   #chat.drop { box-shadow: inset 0 0 0 2px var(--cg-c); }
   #credit { border-radius: 2px; }
 
-  /* ---------- whole-screen glitch: thin colour bars flash across now and then (text underneath never moves) ---------- */
-  .cg-noise { position: fixed; inset: 0; z-index: 59; pointer-events: none; }
-  .cg-noise i { position: absolute; left: 0; right: 0; top: 0; opacity: 0; will-change: transform, opacity; animation: cg-nbar 2.8s steps(1) infinite; }
-  .cg-noise i:nth-child(1) { height: 3px;  background: rgba(0,255,249,.55); }
-  .cg-noise i:nth-child(2) { height: 10px; background: rgba(255,0,193,.25); animation-duration: 3.9s; animation-delay: -.8s; }
-  .cg-noise i:nth-child(3) { height: 5px;  background: rgba(0,255,249,.25); animation-duration: 4.7s; animation-delay: -1.9s; }
-  .cg-noise i:nth-child(4) { height: 22px; background: rgba(255,255,255,.06); animation-duration: 2.3s; animation-delay: -.3s; }
-  @keyframes cg-nbar {
-    0% { opacity: 0; } 18% { opacity: 1; transform: translate3d(-20px, 14vh, 0); } 21% { opacity: 0; }
-    52% { opacity: 1; transform: translate3d(15px, 66vh, 0); } 54% { opacity: 0; }
-    77% { opacity: 1; transform: translate3d(0, 37vh, 0); } 79% { opacity: 1; transform: translate3d(0, 41vh, 0); } 81% { opacity: 0; }
-    93% { opacity: 1; transform: translate3d(0, 88vh, 0); } 95% { opacity: 0; } }
+  /* ---------- the normal screen glitch: now and then a few thin colour bars flicker across for a split second ----------
+     (only opacity and position change, on the graphics chip, so it costs nothing; the page underneath never moves) */
+  .cg-noise { position: fixed; inset: 0; z-index: 59; pointer-events: none; overflow: hidden; }
+  .cg-noise i { position: absolute; left: 0; right: 0; top: 0; height: 2px; opacity: 0; will-change: transform, opacity;
+                animation: cg-flash 6.5s steps(1) infinite; }
+  .cg-noise i:nth-child(1) { height: 3px; background: rgba(0,255,249,.55); animation-duration: 5.3s; animation-delay: -1.2s; }
+  .cg-noise i:nth-child(2) { background: rgba(255,0,193,.45); }
+  .cg-noise i:nth-child(3) { height: 6px; background: rgba(255,0,193,.3); animation-duration: 8.3s; animation-delay: -2.7s; }
+  .cg-noise i:nth-child(4) { height: 12px; background: rgba(255,255,255,.07); animation-duration: 9.7s; animation-delay: -5.1s; }
+  @keyframes cg-flash {
+    0% { opacity: 0; } 40% { opacity: 1; transform: translate3d(-12px, 22vh, 0); } 41.5% { opacity: 0; }
+    42.5% { opacity: 1; transform: translate3d(8px, 24vh, 0); } 44% { opacity: 0; }
+    82% { opacity: 1; transform: translate3d(0, 71vh, 0); } 83.5% { opacity: 0; } }
 
   @media (max-width: 560px) { h1 { font-size: 31px; } }
 </style>
@@ -730,36 +605,8 @@
     const W = Math.max(2, Math.round(innerWidth * scale)), H = Math.max(2, Math.round(innerHeight * scale));   // never 0 (a hidden frame)
     const c = document.createElement('canvas'); c.className = 'live'; c.width = W; c.height = H;
     const x = c.getContext('2d'), s = { canvas: c, ...build(x, W, H) }, d0 = s.draw;
-    s.draw = t => { d0(t); const k = peepK(t); if (k > .01) peephole(x, c, W, H, k); };
     s.draw(performance.now() / 1000);
     return s;
-  }
-  // The "camera switch" glitch also bends the wallpaper like a door peephole (fisheye): the middle swells
-  // out, everything curves towards the edges, and a dark round rim closes in. window.edPeepAt = start time (ms).
-  window.edPeepAt = -1e9;
-  function peepK(t) {
-    const age = t - window.edPeepAt / 1000;
-    if (age < 0 || age > 1.3) return 0;
-    const k = age < .15 ? age / .15 : age < .7 ? 1 : 1 - (age - .7) / .6;
-    return k * (.85 + .15 * Math.random());   // a little wobble, like a shaky lens
-  }
-  let peepC = null, peepX = null;
-  function peephole(ctx, c, W, H, k) {
-    if (!peepC || peepC.width !== W || peepC.height !== H) [peepC, peepX] = off(W, H);
-    peepX.clearRect(0, 0, W, H); peepX.drawImage(c, 0, 0);
-    const cx = W / 2, cy = H / 2, R0 = Math.hypot(W, H) / 2, rings = lite ? 6 : 10;
-    ctx.save();
-    // rings from the outside in, each one magnified a bit more than the last -> a bulging lens
-    for (let i = 0; i < rings; i++) {
-      const f = 1 - i / rings, m = 1 + k * 1.9 * Math.pow(1 - f, 1.3);
-      ctx.beginPath(); ctx.arc(cx, cy, R0 * f, 0, TAU); ctx.clip();
-      ctx.drawImage(peepC, cx - cx * m, cy - cy * m, W * m, H * m);
-    }
-    ctx.restore();
-    // the dark round rim of the peephole
-    const rIn = Math.min(W, H) * (.6 - .18 * k), g = ctx.createRadialGradient(cx, cy, rIn, cx, cy, Math.max(Math.min(W, H) * .62, Math.max(W, H) * .5));
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.4, 'rgba(0,0,0,' + (.85 * k).toFixed(2) + ')'); g.addColorStop(1, 'rgba(0,0,0,' + (.97 * k).toFixed(2) + ')');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
 
   // ---------- shared painting helpers ----------
@@ -1477,20 +1324,9 @@
     text-shadow: 0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.7); }
   .sub { color: #dcdce8; }
   #faq details p { color: #d6d6e2; font-size: 15px; line-height: 1.6; }
-  .glass { background: linear-gradient(180deg, rgba(12,12,20,.94), rgba(8,8,13,.93)) !important; }
   .faq-h { text-shadow: .5px 0 var(--cg-m), -.5px 0 var(--cg-c), 0 1px 2px #000; }
   .meta h2 { text-shadow: -.5px 0 rgba(0,255,249,.6), .5px 0 rgba(255,0,193,.6), 0 1px 2px #000; }
-  @keyframes tv-sway-box { from { translate: -3px 0; } to { translate: 3px 0; } }
-  @keyframes tv-glass-box { 0% { scale: .975 .965; } 50% { scale: 1.012 1.008; } 100% { scale: .975 .965; } }
-  @keyframes cg-mjit { 0% { transform: none; } 11% { transform: translate3d(-1px, 0, 0); } 13% { transform: none; }
-                       46% { transform: translate3d(1px, 0, 0); } 48% { transform: none; } }
-  @keyframes cg-flick { 0% { opacity: 1; } 41% { opacity: .85; } 42% { opacity: 1; } 87% { opacity: .85; } 88% { opacity: 1; } }
   .cg-noise { opacity: .55; }
-  .cg-grain { opacity: .03; }
-  .cg-rgb { display: none; }
-  body::after { opacity: .018; }
-  #scene .scan { opacity: .18; }
-  .cg-dark .eyes { display: none !important; }   /* no person, no eyes: only the glitch */
 </style>
 <main>
   <h1><span data-text="errordownloads">errordownloads</span></h1>
@@ -1682,28 +1518,11 @@
   const t = document.getElementById('title');
   new MutationObserver(() => t.setAttribute('data-text', t.textContent)).observe(t, { childList: true, characterData: true, subtree: true });
 
-  // Big random glitch bursts on the main title, and now and then a whole-screen tear with a sideways jolt.
+  // The word "errordownloads" glitches: every few seconds a quick burst swaps letters for symbols and cyan/magenta
+  // slices of it jump sideways. Only the word glitches; nothing else on the page moves.
   const R = (a, b) => a + Math.random() * (b - a);
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // these people get fewer screen tears
-  const h = document.querySelector('h1 span'), tear = document.getElementById('cg-tear'), body = document.body;
-  // One small noise picture, made once and reused by the film grain and the tear (no per-frame drawing).
-  const NOISE = (() => {
-    const c = document.createElement('canvas'); c.width = c.height = 160;
-    const x = c.getContext('2d'), img = x.createImageData(160, 160), d = img.data;
-    for (let i = 0; i < d.length; i += 4) { const v = Math.random() * 255 | 0; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
-    x.putImageData(img, 0, 0);
-    return 'url(' + c.toDataURL('image/png') + ')';
-  })();
-  document.getElementById('cg-grain').style.backgroundImage = NOISE;
-  // The tear's pieces are made once; each tear only moves and recolours them.
-  const TINTS = ['rgba(0,255,249,.30)', 'rgba(255,0,193,.30)', 'rgba(255,255,255,.14)', 'rgba(220,0,25,.42)'];
-  const slices = [], blocks = [];
-  for (let i = 0; i < 6; i++) { const e = document.createElement('i'); e.className = 'sl'; tear.appendChild(e); slices.push(e); }
-  for (let i = 0; i < 4; i++) { const e = document.createElement('b'); e.className = 'bk'; tear.appendChild(e); blocks.push(e); }
-  const track = document.createElement('i'); track.className = 'trk';
-  track.style.backgroundImage = 'linear-gradient(180deg, transparent, rgba(255,255,255,.35) 45%, rgba(255,255,255,.35) 55%, transparent), ' + NOISE;
-  const flash = document.createElement('i'); flash.className = 'fl';
-  tear.append(track, flash);
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const h = document.querySelector('h1 span');
   const WORD = h.textContent, SYM = '!<>-_\\/[]{}=+*^?#01%&@$';
   // swap a few letters of the title for glitch symbols
   const scramble = k => {
@@ -1713,530 +1532,25 @@
   };
   const setWord = w => { h.textContent = w; h.setAttribute('data-text', w); };
   function burst() {
-    let n = 3 + (Math.random() * 7 | 0);
+    let n = 3 + (Math.random() * 6 | 0);
     const step = () => {
       if (n-- <= 0) { h.classList.remove('on'); setWord(WORD); return; }
-      const r = Math.random();   // now and then, for one frame, the title begs for help
-      setWord(r < .035 ? 'HELP ME' : r < .06 ? 'RUN' : r < .4 ? scramble(1 + (Math.random() * 2 | 0)) : WORD);
+      setWord(Math.random() < .5 ? scramble(1 + (Math.random() * 3 | 0)) : WORD);
       const s = h.style, a = R(0, 85), b = R(0, 85);
       s.setProperty('--t1', a + '%'); s.setProperty('--b1', Math.max(0, 100 - a - R(6, 30)) + '%');
       s.setProperty('--t2', b + '%'); s.setProperty('--b2', Math.max(0, 100 - b - R(6, 30)) + '%');
-      s.setProperty('--x1', R(-14, 14).toFixed(1) + 'px'); s.setProperty('--x2', R(-14, 14).toFixed(1) + 'px');
-      s.setProperty('--sk', (Math.random() < .3 ? R(-12, 12) : 0).toFixed(1) + 'deg');
-      s.setProperty('--mx', (Math.random() < .4 ? R(-4, 4) : 0).toFixed(1) + 'px');
+      s.setProperty('--x1', R(-12, 12).toFixed(1) + 'px'); s.setProperty('--x2', R(-12, 12).toFixed(1) + 'px');
+      s.setProperty('--sk', (Math.random() < .35 ? R(-10, 10) : 0).toFixed(1) + 'deg');
+      s.setProperty('--mx', (Math.random() < .45 ? R(-4, 4) : 0).toFixed(1) + 'px');
       h.classList.add('on');
-      setTimeout(step, R(35, 95));
+      setTimeout(step, R(40, 90));
     };
-    if (!document.hidden) {
-      step();
-      if (Math.random() < (calm ? .15 : .3)) screenTear();
-      else if (window.cgSound) cgSound.blip();   // small digital chirp with the title glitch
-    }
-    setTimeout(burst, R(2500, 6000));
+    if (!document.hidden) { step(); if (window.cgSound && Math.random() < .35) cgSound.blip(); }   // a chirp on some bursts, not every one
+    setTimeout(burst, calm ? R(4000, 8000) : R(1000, 2500));   // the title glitches the most, every 1-2.5 s
   }
-  function screenTear() {
-    if (window.cgSound) cgSound.tear();   // crackle + static to match the screen tear
-    const vh = innerHeight;
-    // noisy slices that slide sideways, like a corrupted video frame (moved, never redrawn)
-    const place = () => {
-      const n = 3 + (Math.random() * 4 | 0);
-      slices.forEach((e, i) => {
-        if (i >= n) { e.style.opacity = '0'; return; }
-        e.style.opacity = R(.5, .95).toFixed(2);
-        e.style.height = (R(2, 30) | 0) + 'px';
-        e.style.background = 'linear-gradient(' + TINTS[i % 4] + ',' + TINTS[i % 4] + '), ' + NOISE;
-        e.style.transform = 'translate3d(' + R(-40, 40).toFixed(0) + 'px,' + (R(0, vh) | 0) + 'px,0)';
-      });
-      const m = Math.random() * 4 | 0;
-      blocks.forEach((e, i) => {   // a few blocky "pixel" errors
-        if (i >= m) { e.style.opacity = '0'; return; }
-        e.style.cssText = 'width:' + (R(16, 140) | 0) + 'px;height:' + (R(6, 34) | 0) + 'px;opacity:' + R(.25, .55).toFixed(2) +
-          ';background:' + ['#00fff9', '#ff00c1', '#ffffff', '#3d3dff', '#d10019'][Math.random() * 5 | 0] +
-          ';transform:translate3d(' + (R(0, innerWidth - 60) | 0) + 'px,' + (R(0, vh - 20) | 0) + 'px,0)';
-      });
-    };
-    place();
-    flash.style.opacity = R(.4, 1).toFixed(2);
-    tear.classList.add('on'); body.classList.add('cg-shake');
-    body.style.setProperty('--sx', R(-6, 6).toFixed(1) + 'px');
-    body.style.setProperty('--sk2', (Math.random() < .3 ? R(-2, 2) : 0).toFixed(1) + 'deg');
-    setTimeout(() => { place(); flash.style.opacity = '0'; body.style.setProperty('--sx', R(-3, 3).toFixed(1) + 'px'); }, 60);
-    setTimeout(() => { tear.classList.remove('on'); body.classList.remove('cg-shake'); }, R(130, 200));
-  }
-  // The lights dip: the screen goes almost black for a moment; sometimes red eyes look out of the dark,
-  // sometimes a whisper flashes. Rare (every 14-30 s), short, and never a strobe.
-  const dark = document.getElementById('cg-dark'), eyes = dark.querySelector('.eyes'), whisper = dark.querySelector('.whisper');
-  const WHISPERS = ['WANNA DOWNLOAD A VIDEO?', 'I SEE YOU', 'DOWNLOAD ME', "IT'S STILL HERE", 'PASTE THE LINK...',
-                    "DON'T LOOK BEHIND YOU", 'I WILL KEEP A COPY', 'WHO IS WATCHING?', 'NOT ALONE'];
-  function blackout(entry) {
-    if (!document.hidden && !busy()) {
-      // the welcome one (right when someone opens the site) always shows both the eyes and a whisper
-      const roll = Math.random(), showWord = entry === true || roll < .55, showEyes = entry === true || (!showWord && roll < .9);
-      eyes.style.opacity = showEyes ? R(.55, .95).toFixed(2) : '0';
-      if (showEyes) eyes.style.transform = 'translate3d(' + (R(.1, .8) * innerWidth | 0) + 'px,' + (R(.15, .75) * innerHeight | 0) + 'px,0) scale(' + R(.8, 1.4).toFixed(2) + ')';
-      // the welcome blackout always asks the same thing
-      const em = ['💀', '👁️', '🩸', '🔪', '👻', '😈'][Math.random() * 6 | 0];   // a scary emoji on each side
-      whisper.textContent = showWord ? em + ' ' + (entry === true ? WHISPERS[0] : WHISPERS[Math.random() * WHISPERS.length | 0]) + ' ' + em : '';
-      whisper.style.opacity = showWord ? '1' : '0';
-      dark.classList.add('on');
-      if (window.cgSound) cgSound.creep();
-      const len = entry === true ? R(1000, 1300) : showEyes ? R(450, 750) : showWord ? R(550, 850) : R(110, 200);   // long enough to read
-      // one flicker back to light half-way, like a dying bulb
-      setTimeout(() => dark.classList.remove('on'), len * .45);
-      setTimeout(() => dark.classList.add('on'), len * .55);
-      setTimeout(() => { dark.classList.remove('on'); eyes.style.opacity = '0'; whisper.style.opacity = '0'; }, len);
-    }
-    setTimeout(blackout, calm ? R(22000, 40000) : R(12000, 24000));
-  }
-  // never in the middle of a download, so it can't hide the progress or a message
-  const busy = () => { const p = document.getElementById('progress'); return p && !p.classList.contains('hidden'); };
   setTimeout(burst, 900);
-  // Runs for everyone (the owner's choice), also when the device asks for less motion: it only fades,
-  // nothing slides around. Those devices just get it less often.
-  // The first one comes as soon as someone opens the site, right after the title glitch.
-  // (the found-camera scare comes first, at 1.3 s; the lights then go out right after it)
-  setTimeout(() => blackout(true), 2700);
 })();
 </script>
-<script>
-// Found camera: the whole site looks like an old camcorder tape on a curved TV. The camera layer is see-through, so the
-// city wallpaper stays visible. Now and then something stands in the static, the camera text breaks, the picture bulges.
-(() => {
-  const R = (a, b) => a + Math.random() * (b - a);
-  const lite = matchMedia('(pointer: coarse), (max-width: 820px)').matches;   // phones: lighter, so nothing freezes
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;          // these get scares less often
-  const busy = () => { const p = document.getElementById('progress'); return p && !p.classList.contains('hidden'); };
-  const out = document.getElementById('tv'), z = out.getContext('2d');
-  const mk = () => { const e = document.createElement('canvas'); return [e, e.getContext('2d')]; };
-  let [cc, c] = mk();
-  const [mc, m] = mk();
-  const fo = document.getElementById('tvfig'), fz = fo.getContext('2d');   // the figure's own layer, behind the page
-  const RES = lite ? .34 : .5, SL = lite ? 3 : 2, FPS = lite ? 15 : 30;
-  let W = 1, H = 1;
-  function size() {
-    W = out.width = cc.width = mc.width = fo.width = Math.max(1, innerWidth * RES | 0);
-    H = out.height = cc.height = mc.height = fo.height = Math.max(1, innerHeight * RES | 0);
-  }
-  // draw something on the figure's layer (behind the writing) instead of the camera layer
-  const onFig = fn => { const keep = c; c = fz; try { fn(); } finally { c = keep; } };
-  size(); addEventListener('resize', size);
-
-  // made once: noise tiles, scanlines and the two maps that bend the page text
-  const noise = [0, 1, 2].map(() => {
-    const [n, x] = mk(); n.width = n.height = 128;
-    const im = x.createImageData(128, 128), d = im.data;
-    for (let i = 0; i < d.length; i += 4) { const v = Math.random() * 255 | 0; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
-    x.putImageData(im, 0, 0); return c.createPattern(n, 'repeat');
-  });
-  const scan = (() => { const [n, x] = mk(); n.width = 2; n.height = 3; x.fillStyle = '#000'; x.fillRect(0, 0, 2, 1); return c.createPattern(n, 'repeat'); })();
-  const waveMap = (() => {   // the heading's bend: one S-curve per 64 px, so it shows clearly through the big letters
-    const [n, x] = mk(); n.width = 2; n.height = 64;
-    const im = x.createImageData(2, 64), d = im.data;
-    for (let y = 0; y < 64; y++) {
-      const v = .75 * Math.sin(2 * Math.PI * y / 64) + .25 * Math.sin(2 * Math.PI * 2 * y / 64 + 1);
-      for (let k = 0; k < 2; k++) { const i = (y * 2 + k) * 4; d[i] = 128 + 127 * v | 0; d[i + 1] = 128; d[i + 2] = 128; d[i + 3] = 255; }
-    }
-    x.putImageData(im, 0, 0); return n.toDataURL();
-  })();
-  const $ = id => document.getElementById(id), XL = 'http://www.w3.org/1999/xlink';
-  const wImg = $('tvw-img'), wD = $('tvw-d');
-  wImg.setAttribute('href', waveMap); wImg.setAttributeNS(XL, 'xlink:href', waveMap);
-
-  // the big title and the whispers: a rolling wave
-  document.querySelectorAll('h1 span, .cg-dark .whisper').forEach(e => e.classList.add('tvb'));
-  const body = document.body;
-  // Every block straight under the page body (the line under the title, the link box, the options panel after a
-  // link is pasted, batch, speed test, chat, Q&A, suggestion box, footer) bends like the picture on curved TV glass,
-  // box and text together as one picture. Each block gets its own bend, made in pixels for its size:
-  //  - boxes: the sides bow outwards, the text lines curve, and a soft S-wave runs down it like a worn tape
-  //  - thin lines (the line under the title, messages, the footer): the line arcs
-  // It is drawn once (and again only when the block changes size), so it doesn't lag.
-  const NS = 'http://www.w3.org/2000/svg', svgHost = $('tvwave').parentNode, root = document.querySelector('main');
-  const bends = [];   // [feDisplacementMap, normal strength]
-  let nBend = 0;
-  function bendBlock(e) {
-    const id = 'tvbend' + nBend++, f = document.createElementNS(NS, 'filter');
-    f.setAttribute('id', id); f.setAttribute('filterUnits', 'userSpaceOnUse'); f.setAttribute('color-interpolation-filters', 'sRGB');
-    const im = document.createElementNS(NS, 'feImage'), dm = document.createElementNS(NS, 'feDisplacementMap');
-    im.setAttribute('preserveAspectRatio', 'none'); im.setAttribute('result', 'm');
-    dm.setAttribute('in', 'SourceGraphic'); dm.setAttribute('in2', 'm'); dm.setAttribute('xChannelSelector', 'R'); dm.setAttribute('yChannelSelector', 'G');
-    f.append(im, dm); svgHost.appendChild(f);
-    const rec = [dm, 0];
-    bends.push(rec);
-    let lw = 0, lh = 0;
-    const fit = () => {
-      const w = e.offsetWidth, h = e.offsetHeight;
-      if (!w || !h) { e.style.filter = ''; lw = lh = 0; return; }   // hidden for now
-      if (Math.abs(w - lw) < 4 && Math.abs(h - lh) < 4) return;
-      lw = w; lh = h;
-      // Bulging out like the curved TV glass behind it: the middle comes OUT toward you. The sides bow outwards, the
-      // top edge bows up, the bottom edge bows down, and the text lines curve away from the middle (lines in the
-      // upper half bow up, lines in the lower half bow down), just like the picture on the screen.
-      // A single line of text can't bulge on its own, so it bows the way the screen pushes it where it sits:
-      // up near the top of the page (the title and the line under it), down at the bottom (the footer).
-      const thin = e.matches('h1, p, footer, .msg, #error, #note');
-      const top = e.getBoundingClientRect().top + scrollY, dir = e.matches('footer') || top > innerHeight * .5 ? -1 : 1;
-      // the top/bottom bow follows the width too, so a short wide box (the link box) curves as much as a tall one
-      const bx = thin ? 0 : Math.min(13, w * .018), by = thin ? 0 : Math.min(10, Math.max(h * .032, w * .012));
-      const arc = thin ? Math.min(9, 3 + w * .008) : 0;
-      const S = 2 * (bx + by + arc) + 4, mx = 34, my = 24, N = 96;   // finer map = smoother curve
-      const [n, x] = mk(); n.width = n.height = N;
-      const img = x.createImageData(N, N), d = img.data, cl = v => Math.max(0, Math.min(255, v));
-      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-        const X = -mx + (w + 2 * mx) * (i + .5) / N, Y = -my + (h + 2 * my) * (j + .5) / N, u = 2 * X / w - 1, v = 2 * Y / h - 1;
-        const dx = -bx * u * (1 - Math.min(1, v * v));
-        const dy = -by * v * (1 - Math.min(1, u * u)) + dir * arc * (.45 - Math.min(1.2, u * u));
-        const k = (j * N + i) * 4; d[k] = cl(128 + 255 * dx / S); d[k + 1] = cl(128 + 255 * dy / S); d[k + 2] = 128; d[k + 3] = 255;
-      }
-      x.putImageData(img, 0, 0); const url = n.toDataURL();
-      im.setAttribute('href', url); im.setAttributeNS(XL, 'xlink:href', url);
-      for (const [a, v] of [['x', -mx], ['y', -my], ['width', w + 2 * mx], ['height', h + 2 * my]]) { im.setAttribute(a, v); f.setAttribute(a, v); }
-      dm.setAttribute('scale', S.toFixed(1)); rec[1] = S;
-      e.style.filter = 'url(#' + id + ')';
-    };
-    fit();
-    new ResizeObserver(fit).observe(e);
-  }
-  // during a scare (computers only) every block's bend throbs much harder, a few times a second
-  let bendHard = false;
-  function bendAll(k) { for (const [dm, S] of bends) if (S) dm.setAttribute('scale', (S * k).toFixed(1)); }
-  // the lower it is, the later its sway: together they make one wave rolling down the page
-  const phase = e => e.style.setProperty('--tvd', (-((e.getBoundingClientRect().top + scrollY) % 420) / 420 * 5.2).toFixed(2) + 's');
-  function mark() {
-    for (const e of root.children)
-      if (!e.classList.contains('tvx') && !/^(SCRIPT|STYLE|TEMPLATE)$/.test(e.tagName)) { phase(e); e.classList.add('tvx'); bendBlock(e); }
-  }
-  new MutationObserver(mark).observe(root, { childList: true });   // a block added later bends too
-  mark();
-
-  // A little 3D world (computers with a mouse only, never touch screens): move the mouse and you look around it a
-  // bit. The boxes turn in 3D toward where you look, he (on the layer behind them) slides the other way so you see
-  // a little past the boxes, and the wallpaper is furthest back. You can't move, only look.
-  const canTilt = matchMedia('(hover: hover) and (pointer: fine)').matches && !lite;
-  let mX = 0, mY = 0, mouseOn = false;
-  if (canTilt) {
-    addEventListener('mousemove', e => { mX = e.clientX / innerWidth * 2 - 1; mY = e.clientY / innerHeight * 2 - 1; mouseOn = true; }, { passive: true });
-    document.addEventListener('mouseleave', () => { mX = mY = 0; mouseOn = false; });
-    root.style.perspective = '1100px';
-    let sx = 0, sy = 0, lastK = '';
-    const tilt = () => {
-      requestAnimationFrame(tilt);
-      sx += (mX - sx) * .08; sy += (mY - sy) * .08;
-      const k = sx.toFixed(3) + '|' + sy.toFixed(3) + '|' + (scrollY | 0);
-      if (k === lastK || document.hidden) return;
-      lastK = k;
-      root.style.perspectiveOrigin = '50% ' + (scrollY + innerHeight / 2 - root.offsetTop | 0) + 'px';
-      const ang = Math.hypot(sx, sy) * 5;
-      const rot = ang > .05 ? (-sy).toFixed(3) + ' ' + sx.toFixed(3) + ' 0 ' + ang.toFixed(2) + 'deg' : '';
-      for (const e of root.children) if (e.classList.contains('tvx')) e.style.rotate = rot;
-      fo.style.translate = (-sx * 26).toFixed(1) + 'px ' + (-sy * 18).toFixed(1) + 'px';
-    };
-    tilt();
-  }
-
-  const MSG = ['WANNA DOWNLOAD A VIDEO?', 'PASTE THE LINK...', 'I WILL KEEP A COPY', 'YOUR VIDEO IS READY. ARE YOU?',
-               'DOWNLOAD ME', 'HE IS IN THE ROOM', 'DO NOT REWIND', 'STOP WATCHING', 'BEHIND YOU'];
-  const EMO = ['💀', '👁️', '🩸', '🔪', '👻', '😈', '🕯️', '⚰️'];
-  let emo = '💀', msgT = 0;
-  const MON = ['JAN','FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  let t = 0, band = 0, big = 0, fig = 0, freeze = 0, fx = .1, word = '', ov = false, last = 0, wy = 0, ws = '', ty = 0, tMoved = false, tStep = 0;
-  // the figure's visit: FIG frames long; peek = a split-second glimpse; then maybe a quiet pause and the jumpscare
-  const FIG = 120, JT = 40, SIDE = 75;
-  let side = 0, sideL = true, sideY = 0, figDrawn = false, look = 0;   // side = his look in from the edge
-  let peek = false, wantJump = false, quietWait = 0, jmp = 0, scares = 0, fx0 = .1, zoomNow = 0, grinned = false;
-  function scare(say, forceJump) {
-    if (document.hidden || busy() || fig > 0 || quietWait > 0 || jmp > 0) return;
-    scares++;
-    // the jumpscare: always on the second visit (so everyone meets it once), then on about 1 in 3, never on the first
-    wantJump = forceJump === true || scares === 2 || (scares > 2 && Math.random() < .35);
-    // no person any more: just the glitch, a distant scream now and then, and sometimes the big scream-glitch after
-    big = 32; ov = true;
-    if (wantJump) quietWait = lite ? 45 : 90;
-    emo = EMO[Math.random() * EMO.length | 0]; msgT = 96;
-    word = typeof say === 'string' ? say : MSG[Math.random() * MSG.length | 0];
-    if (window.cgSound) { cgSound.creep(); if (!wantJump && Math.random() < .6) setTimeout(() => cgSound.scream(false), 350); }
-    // the whole page bends and swells out like curved TV glass for a moment
-    body.classList.remove('tv-warp'); void body.offsetWidth; body.classList.add('tv-warp');
-    setTimeout(() => body.classList.remove('tv-warp'), 950);
-  }
-  window.tvScare = scare;
-  // every wallpaper change: the picture tears with the big glitch, like switching to another camera, and the
-  // camera number changes
-  let cam = 2;
-  window.tvChange = () => {
-    let n; do { n = 1 + (Math.random() * 9 | 0); } while (n === cam); cam = n;
-    if (ov) return;   // a scare is already running
-    big = Math.max(big, 26);
-    if (!calm) window.edPeepAt = performance.now();   // the wallpaper bends like a peephole while it glitches (not for reduced motion)
-    if (window.cgSound) cgSound.tear();
-    body.classList.remove('tv-warp'); void body.offsetWidth; body.classList.add('tv-warp');
-    setTimeout(() => body.classList.remove('tv-warp'), 950);
-  };
-  window.tvSide = () => {};   // the person was removed (kept so old calls don't break)
-  // His face: pale and gaunt in the static, hollow black eye sockets, black tears, wet black hair hanging down,
-  // and a smile far too wide for it (cut up into the cheeks). r = half the face height.
-  // smile 0..1: the mouth spreads and the pupils appear; open 0..1: the mouth opens
-  const q = (a, b, c2, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c2;   // point on a curve
-  const rnd = i => { const v = Math.sin(i * 12.9898) * 43758.5453; return v - Math.floor(v); };   // steady "random"
-  function mouth(x, y, w, h, curl, r) {
-    const cy = y - curl, uy = y + h * .12, ly = y + h;
-    c.beginPath(); c.moveTo(x - w, cy); c.quadraticCurveTo(x, uy, x + w, cy); c.quadraticCurveTo(x, ly, x - w, cy); c.closePath();
-    c.fillStyle = '#090000'; c.fill();
-    if (h > r * .04) {   // crooked, uneven teeth (clipped inside the mouth)
-      c.save(); c.clip();
-      const N = 15, tw = 2 * w / N * .78;
-      for (let i = 0; i < N; i++) {
-        const t = (i + .5) / N, px = q(x - w, x, x + w, t), edge = 1 - Math.abs(t - .5) * 1.3;
-        const lu = h * (.28 + .3 * rnd(i)) * edge, ld = h * (.2 + .25 * rnd(i + 40)) * edge;
-        c.fillStyle = rnd(i + 7) < .2 ? '#6d6450' : '#b8ae96';
-        c.fillRect(px - tw / 2 + rnd(i + 3) * tw * .3, q(cy, uy, cy, t) - 1, tw, lu + 1);
-        if (rnd(i + 11) > .25) c.fillRect(px - tw / 2, q(cy, ly, cy, t) - ld, tw * .9, ld + 1);
-      }
-      c.restore();
-    }
-    // the cuts that carry the smile up into his cheeks
-    c.strokeStyle = 'rgba(40,0,0,.9)'; c.lineWidth = Math.max(.8, r * .022); c.lineCap = 'round';
-    for (const sd of [-1, 1]) {
-      c.beginPath(); c.moveTo(x + sd * w * .96, cy);
-      c.quadraticCurveTo(x + sd * (w + r * .1), cy - r * .02, x + sd * (w + r * .16), cy - r * .16); c.stroke();
-    }
-  }
-  function face(cx, cy, r, smile, open, look) {
-    c.fillStyle = '#000';
-    c.beginPath(); c.ellipse(cx, cy - r * .08, r * .92, r * 1.14, 0, 0, 7); c.fill();   // the head and hair behind
-    const g = c.createRadialGradient(cx, cy - r * .2, r * .08, cx, cy, r * .98);
-    g.addColorStop(0, '#cdc6b8'); g.addColorStop(.55, '#8a8378'); g.addColorStop(1, '#141210');
-    c.fillStyle = g; c.beginPath(); c.ellipse(cx, cy, r * .64, r * .94, 0, 0, 7); c.fill();
-    c.fillStyle = 'rgba(0,0,0,.45)';   // sunken cheeks
-    for (const sd of [-1, 1]) { c.beginPath(); c.ellipse(cx + sd * r * .4, cy + r * .2, r * .13, r * .3, sd * .2, 0, 7); c.fill(); }
-    // eye sockets: deep black holes, one bigger than the other
-    for (const [sd, k] of [[-1, 1.14], [1, .88]]) {
-      const ex = cx + sd * r * .26, ey = cy - r * .17 + (sd > 0 ? r * .03 : 0), rw = r * .16 * k, rh = r * .12 * k;
-      const eg = c.createRadialGradient(ex, ey, 0, ex, ey, rw * 1.7);
-      eg.addColorStop(0, '#000'); eg.addColorStop(.55, 'rgba(0,0,0,.96)'); eg.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = eg; c.beginPath(); c.ellipse(ex, ey, rw * 1.7, rh * 1.8, 0, 0, 7); c.fill();
-      c.strokeStyle = 'rgba(0,0,0,.85)'; c.lineWidth = Math.max(.8, r * .03); c.lineCap = 'round';   // black tears
-      c.beginPath(); c.moveTo(ex - rw * .25, ey + rh * .7);
-      c.quadraticCurveTo(ex - rw * .5, ey + r * .3, ex - rw * .3, ey + r * (.38 + .3 * k)); c.stroke();
-      if (smile > .3) {   // pinpoint white pupils, staring straight at you
-        c.fillStyle = 'rgba(255,250,240,' + Math.min(1, (smile - .3) * 2.5).toFixed(2) + ')';
-        c.beginPath(); c.arc(ex + (look || 0) * rw * .3, ey, Math.max(.7, r * .022 * k), 0, 7); c.fill();
-      }
-    }
-    c.fillStyle = 'rgba(0,0,0,.75)';   // a nose that is mostly just two holes
-    c.fillRect(cx - r * .065, cy + r * .1, r * .035, r * .05); c.fillRect(cx + r * .03, cy + r * .1, r * .035, r * .05);
-    mouth(cx, cy + r * .42, r * (.14 + .44 * smile), r * (.015 + .26 * open), r * .22 * smile, r);
-    // wet black hair hanging down over the sides of his face and the forehead
-    c.fillStyle = '#000';
-    for (const sd of [-1, 1]) {
-      c.beginPath(); c.moveTo(cx + sd * r * .12, cy - r * 1.12);
-      c.quadraticCurveTo(cx + sd * r * .62, cy - r * .55, cx + sd * r * .5, cy + r * 1.25);
-      c.lineTo(cx + sd * r * 1.02, cy + r * 1.25); c.lineTo(cx + sd * r * 1.02, cy - r * 1.12); c.fill();
-      for (let i = 0; i < 3; i++) {   // loose strands across the face
-        c.strokeStyle = '#000'; c.lineWidth = Math.max(.6, r * .02);
-        const sx = cx + sd * r * (.18 + i * .1);
-        c.beginPath(); c.moveTo(sx, cy - r * .9); c.quadraticCurveTo(sx + sd * r * .06, cy - r * .2, sx - sd * r * .03, cy + r * (.2 + rnd(i + sd) * .5)); c.stroke();
-      }
-    }
-    c.beginPath(); c.ellipse(cx, cy - r * .86, r * .62, r * .3, 0, 0, 7); c.fill();
-  }
-  // the figure standing in the static: a black body with that pale face; he can tilt his head and smile
-  function figure(a, tilt, smile, zf) {
-    if (a <= 0) return;
-    // zf 0 -> 1: the camera zooms in on him (he grows, and the view drops so his face ends up mid-screen)
-    zf = zf || 0;
-    const z = 1 + 1.5 * zf, s = H / 210 * z, cx = fx * W, by = H * (.97 + .95 * zf), neck = by - 98 * s;
-    c.save(); c.globalAlpha = a; c.fillStyle = '#000';
-    c.beginPath(); c.moveTo(cx - 48 * s, by); c.quadraticCurveTo(cx - 44 * s, by - 92 * s, cx, neck);
-    c.quadraticCurveTo(cx + 44 * s, by - 92 * s, cx + 48 * s, by); c.fill();
-    c.translate(cx, neck); c.rotate(tilt); c.translate(-cx, -neck);   // the head bends over to one side
-    face(cx, by - 120 * s, 22 * s, smile, smile * .8, look);
-    if (smile < .3) { c.fillStyle = 'rgba(0,0,0,' + (.55 - smile).toFixed(2) + ')'; c.beginPath(); c.ellipse(cx, by - 120 * s, 16 * s, 22 * s, 0, 0, 7); c.fill(); }
-    c.restore();
-  }
-  // the jumpscare: his face, huge, right in front of the screen, mouth wide open, the picture tearing
-  // g 0 -> 1: the face rushes up to the screen
-  function jumpFace(g) {
-    const cx = W / 2 + R(-W, W) * .02, cy = H * .5 + R(-H, H) * .02, r = H * (.34 + .5 * g);
-    c.save(); c.translate(cx, cy); c.scale(R(.94, 1.1), R(.96, 1.04)); c.translate(-cx, -cy);   // the picture stretches
-    face(cx, cy, r, 1, 1, R(-.3, .3));
-    c.restore();
-    const vg = c.createRadialGradient(cx, cy, r * .3, cx, cy, Math.max(W, H) * .75);   // dark all round, only the face lit
-    vg.addColorStop(0, 'rgba(40,0,4,.15)'); vg.addColorStop(.5, 'rgba(20,0,2,.6)'); vg.addColorStop(1, 'rgba(0,0,0,.95)');
-    c.fillStyle = vg; c.fillRect(0, 0, W, H);
-    for (let i = 0; i < 4; i++) {   // torn strips of picture, pulled sideways
-      const y = R(0, H) | 0, hh = R(3, H * .06) | 0;
-      c.drawImage(cc, 0, y, W, hh, R(-W, W) * .06, y, W, hh);
-    }
-  }
-  // his hand flat against the glass: long fingers spread, pale where the skin presses on the screen.
-  // flip = 1 for the hand on the left of the screen (thumb toward the middle), -1 for the right
-  function hand(x, y, sz, flip, press) {
-    c.save(); c.translate(x, y); c.scale(flip, 1); c.rotate(-.18);
-    const F = [[-.38, -.24, 1.0], [-.13, -.08, 1.25], [.12, .07, 1.28], [.36, .22, 1.05]];   // base x, angle, length
-    const parts = [[0, 0, .5, .58, 0]];   // the palm
-    for (const [bx, an, ln] of F) {
-      const L = .62 * ln * sz;
-      parts.push([bx * sz + Math.sin(an) * L / 2, -.45 * sz - Math.cos(an) * L / 2, .085, L / sz / 2, an]);
-    }
-    parts.push([.5 * sz + .18 * sz, -.12 * sz, .09, .3, 1.05]);   // the thumb
-    c.fillStyle = '#060405';
-    for (const [px, py, rw, rh, an] of parts) { c.beginPath(); c.ellipse(px, py, rw * sz, rh * sz, an, 0, 7); c.fill(); }
-    if (press > 0) {   // pressed against the glass: pale pads on the palm and the fingertips
-      c.fillStyle = 'rgba(190,170,160,' + (.32 * press).toFixed(2) + ')';
-      c.beginPath(); c.ellipse(0, .05 * sz, .3 * sz, .34 * sz, 0, 0, 7); c.fill();
-      for (const [bx, an, ln] of F) {
-        const L = .62 * ln * sz, tx = bx * sz + Math.sin(an) * L * .9, ty = -.45 * sz - Math.cos(an) * L * .9;
-        c.beginPath(); c.ellipse(tx, ty, .06 * sz, .09 * sz, an, 0, 7); c.fill();
-      }
-    }
-    c.restore();
-  }
-  let cracks = [];
-  function makeCracks(pts) {   // the glass cracks where the hands hit
-    cracks = [];
-    for (const [hx, hy] of pts) for (let i = 0; i < 6; i++) {
-      let x = hx, y = hy, a = R(0, 6.28); const seg = [[x, y]];
-      for (let k = 0; k < 6; k++) { a += R(-.6, .6); const L = R(.03, .08) * H; x += Math.cos(a) * L; y += Math.sin(a) * L; seg.push([x, y]); }
-      cracks.push(seg);
-    }
-  }
-  function osd() {   // the camcorder's on-screen text, in the site's neon colours
-    const fs = Math.max(8, H * .028), mx = W * .05, my = H * .06;
-    c.font = fs + 'px "Courier New", monospace'; c.textBaseline = 'top';
-    const put = (s, px, py, al) => {
-      c.textAlign = al;
-      c.fillStyle = 'rgba(255,0,193,.55)'; c.fillText(s, px + .8, py);
-      c.fillStyle = 'rgba(0,255,249,.55)'; c.fillText(s, px - .8, py);
-      c.fillStyle = '#eef6ff'; c.fillText(s, px, py);
-    };
-    // the visitor's real time and date, camcorder style (during a scare the clock jumps to 03:33:33)
-    const now = new Date(), p2 = v => String(v).padStart(2, '0'), hr = now.getHours();
-    const ts = ov ? 'AM 03:33:33' : (hr < 12 ? 'AM ' : 'PM ') + p2(hr % 12 || 12) + ':' + p2(now.getMinutes()) + ':' + p2(now.getSeconds());
-    const ds = MON[now.getMonth()] + '.' + p2(now.getDate()) + ' ' + now.getFullYear();
-    if ((Date.now() / 600 | 0) % 2) { c.fillStyle = '#ff2a2a'; c.beginPath(); c.arc(mx + fs * .4, my + fs * .5, fs * .38, 0, 7); c.fill(); }
-    put(ov && big % 5 < 3 ? 'HELP' : 'REC', mx + fs * 1.1, my, 'left');
-    put(ov && big % 4 < 2 ? 'BEHIND' : big > 14 && t % 4 < 2 ? 'CAM -' : 'CAM ' + cam, W - mx, my, 'right');
-    put('PLAY ▶', mx, my + fs * 1.6, 'left');
-    put(ts, mx, H - my - fs, 'left');
-    put(ds, W - mx, H - my - fs, 'right');
-    if (zoomNow > .03) put('ZOOM x' + (1 + 7 * zoomNow).toFixed(1), W - mx, my + fs * 1.6, 'right');   // the camera zooming in on him
-  }
-  function frame(now) {
-    requestAnimationFrame(frame);
-    if (now - last < 1000 / FPS) return;
-    last = now; t++;
-    if (freeze > 0) { freeze--; return; }   // the tape sticks for a moment
-    const quiet = busy();
-    // the big title: a slow rolling wave that goes wild during a scare
-    const pump = big ? .1 * Math.sin(t * .5) ** 2 + .03 : 0;
-    if (big || t % 3 === 0) {
-      wy = (wy + (big ? 5 : 1)) % 64; wImg.setAttribute('y', (-wy).toFixed(0));
-      const w2 = big ? String(R(18, 34) | 0) : '7';
-      if (w2 !== ws) wD.setAttribute('scale', ws = w2);
-    }
-    // all other text: still most of the time; during a scare its wave rolls and goes wild (computers only)
-    // the text bend rolls slowly down the page (computers only, a few steps a second so it never lags);
-    // during a scare it rolls fast and bends hard
-    // (the blocks' bend is drawn once; during a scare, on computers, it throbs much harder a few times a second)
-    if (big && !lite) { if (++tStep % 3 === 0) { bendAll(R(1.8, 3)); bendHard = true; } }
-    else if (bendHard) { bendHard = false; bendAll(1); }
-    // camera layer: static, curved scanlines, a rolling tracking band, the camera text
-    c.clearRect(0, 0, W, H);
-    c.save(); c.globalAlpha = big ? .2 : quiet ? .035 : .06; c.fillStyle = noise[t % 3];
-    c.translate(-R(0, 128), -R(0, 128)); c.fillRect(0, 0, W + 128, H + 128); c.restore();
-    c.globalAlpha = .12; c.fillStyle = scan; c.fillRect(0, 0, W, H); c.globalAlpha = 1;
-    band = (band + H * .004) % (H * 1.3); const by = band - H * .15, bh = H * .03;
-    c.fillStyle = 'rgba(255,255,255,.05)'; c.fillRect(0, by, W, bh);
-    for (let k = 0; k < 7; k++) { c.fillStyle = 'rgba(255,255,255,' + R(0, .35).toFixed(2) + ')'; c.fillRect(R(0, W), by + R(0, bh), R(4, W * .08), 1); }
-    if (big > 0) {
-      big--;
-      for (let k = 0; k < 5; k++) { c.fillStyle = 'rgba(255,255,255,.16)'; c.fillRect(0, R(0, H), W, R(1, 4)); }
-      if (big === 12 && Math.random() < .5) freeze = 22;
-      out.style.transform = 'translateY(' + R(-1, 1) * (big > 20 ? 14 : 4) + 'px)';
-    } else if (ov) { ov = false; out.style.transform = ''; }
-    // he lives behind the writing, on his own layer (cleared only when something was drawn on it)
-    if (figDrawn) { fz.clearRect(0, 0, W, H); figDrawn = false; }
-    look += ((mouseOn ? mX : 0) - look) * .2;   // his eyes follow your mouse
-    if (side > 0) {
-      // a look from the side: his head leans in from the edge of the screen, behind the boxes, stares, slips away
-      side = Math.max(0, side - (lite ? 2 : 1));
-      const p = (SIDE - side) / SIDE, e = p < .2 ? p / .2 : p > .8 ? (1 - p) / .2 : 1, ee = e * e * (3 - 2 * e);
-      const r = H * .2, sx = sideL ? -r * .9 + r * 1.2 * ee : W + r * .9 - r * 1.2 * ee;
-      onFig(() => {
-        c.save(); c.globalAlpha = .92; c.translate(sx, sideY); c.rotate(sideL ? .42 : -.42); c.translate(-sx, -sideY);
-        face(sx, sideY, r, Math.min(1, p * 2.2) * .7, .25, (sideL ? .8 : -.8) * .5 + look * .5);
-        c.restore();
-      });
-      figDrawn = true;
-    }
-    if (fig > 0) {
-      fig = Math.max(0, fig - (lite ? 2 : 1));   // phones draw half as often, so his visit takes the same time
-      figDrawn = true;
-      if (peek) onFig(() => figure(R(.4, .8), 0, 0, 0));
-      else {
-        // flickers in at the side -> walks straight to the middle while the camera zooms in on him -> bends his head
-        // and stares at you -> the grin spreads -> flickers away
-        const age = FIG - fig, ease = v => v <= 0 ? 0 : v >= 1 ? 1 : v * v * (3 - 2 * v);
-        const come = ease((age - 14) / 34);
-        fx = fx0 + (.5 - fx0) * come; zoomNow = come;
-        const tilt = (fx0 < .5 ? 1 : -1) * .38 * ease((age - 46) / 22);
-        const smile = ease((age - 62) / 26);
-        const a = age < 14 ? R(.1, .85) : fig > 12 ? .9 : Math.random() < .5 ? .7 : 0;
-        onFig(() => figure(a, tilt, smile, come));
-        if (smile > 0 && !grinned) { grinned = true; if (window.cgSound) cgSound.grin(); }   // the grin has a sound
-        if (fig === 0) zoomNow = 0;
-        if (fig === 0 && wantJump) { wantJump = false; quietWait = lite ? 9 : 18; }   // he's gone... silence...
-      }
-    }
-    else if (quietWait > 0) {
-      if (--quietWait === 0) {   // ...out of nowhere: the screen rips apart with a scream
-        jmp = JT; big = 30; ov = true;
-        if (window.cgSound) { cgSound.jump(); cgSound.scream(true); }
-        body.classList.remove('tv-warp'); void body.offsetWidth; body.classList.add('tv-warp');
-        setTimeout(() => body.classList.remove('tv-warp'), 950);
-      }
-    }
-    if (jmp > 0) {
-      // the scream-glitch: the picture rips apart in white and blood-red bars with a scream -> cut to black
-      const age = JT - jmp;
-      if (age < 3 || Math.random() < .12) { c.fillStyle = Math.random() < .5 ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.85)'; c.fillRect(0, 0, W, H); }
-      for (let k = 0; k < 16; k++) {
-        c.fillStyle = Math.random() < .55 ? 'rgba(255,255,255,' + R(.08, .4).toFixed(2) + ')' : 'rgba(255,0,40,' + R(.1, .45).toFixed(2) + ')';
-        c.fillRect(R(-W * .2, W * .2), R(0, H), W, R(2, H * .07));
-      }
-      if (age > JT - 6) { c.fillStyle = 'rgba(0,0,0,' + ((age - (JT - 6)) / 6).toFixed(2) + ')'; c.fillRect(0, 0, W, H); }
-      const sh = age < 12 ? 14 : 5;
-      out.style.transform = 'translate(' + R(-sh, sh) + 'px,' + R(-sh, sh) + 'px) scale(' + R(1.02, 1.06).toFixed(3) + ')';
-      jmp = Math.max(0, jmp - (lite ? 2 : 1));
-      if (jmp === 0) { out.style.transform = ''; cracks = []; }
-    }
-    osd();
-    if (msgT > 0) msgT = Math.max(0, msgT - (lite ? 2 : 1));
-    // old-TV bend: each line pushed sideways in waves (the bottom drags like a worn tape) ...
-    m.clearRect(0, 0, W, H);
-    const amp = W * (big ? .012 : .0025);
-    for (let r = 0; r < H; r += SL) {
-      let dx = Math.sin(r * 21 / H + t * .18) * amp + Math.sin(r * 7 / H - t * .1) * amp * .6;
-      if (r > H * .88) dx += (r - H * .88) * (big ? 1.4 : .4) * Math.sin(t * .6);
-      if (big && Math.random() < .04) dx += R(-W * .06, W * .06);
-      m.drawImage(cc, 0, r, W, SL, dx, r, W, SL);
-    }
-    // ... then the whole picture bulges out in the middle, like curved TV glass (more during a scare)
-    const k = .08 + pump * 1.4;
-    c.clearRect(0, 0, W, H);
-    for (let r = 0; r < H; r += SL) { const v = (r - H / 2) / (H / 2), w = W * (1 + k * (1 - v * v)); c.drawImage(mc, 0, r, W, SL, (W - w) / 2, r, w, SL); }
-    z.clearRect(0, 0, W, H);
-    for (let q = 0; q < W; q += SL) { const u = (q - W / 2) / (W / 2), h = H * (1 + k * (1 - u * u)); z.drawImage(cc, q, 0, SL, H, q, (H - h) / 2, SL, h); }
-  }
-  requestAnimationFrame(frame);
-  // the first scare comes right when someone opens the site, then every 20-40 s (never during a download)
-  // (it says "PASTE THE LINK...", then the lights go out and a whisper asks "WANNA DOWNLOAD A VIDEO?")
-  setTimeout(() => scare('PASTE THE LINK...'), 1300);
-  (function loop() { setTimeout(() => { scare(); loop(); }, calm ? R(30000, 55000) : R(20000, 40000)); })();
-})();
-</script>
-
 <script>
 const $ = id => document.getElementById(id);
 let busy = false, currentUrl = '';
