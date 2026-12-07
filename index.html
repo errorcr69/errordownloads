@@ -387,7 +387,7 @@
     html, body { overscroll-behavior-y: auto; touch-action: pan-x pan-y; }
     .glass, .msg, #credit, form, .ch-msg, .tag, .chip, button {
       -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-    .glass { background: radial-gradient(120% 120% at 20% 0%, rgba(255,255,255,.12), transparent 50%), linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 40%), rgba(12,14,28,.74) !important; }
+    .glass { background: radial-gradient(120% 120% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.12), transparent 50%), linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 40%), rgba(12,14,28,.74) !important; }
     #scene .blob { filter: blur(40px); }
     #scene .layer { will-change: auto; animation: none; }
   }
@@ -467,7 +467,19 @@
   .glass::before { background: linear-gradient(135deg, rgba(255,255,255,.7), rgba(0,255,249,.35) 18%, transparent 42%,
                    transparent 62%, rgba(255,0,193,.4) 84%, rgba(255,255,255,.45)); opacity: .9;
                    animation: cg-border 4.7s steps(1) infinite; }
-  .glass::after { background-image: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0) 34%); opacity: 1; }
+  /* living glass (set by the "living glass" script):
+     --gx/--gy  where the light shine sits: it follows the mouse (or the phone's tilt) across every panel at once
+     --lg-glow, --lx/--ly  the colour and spot of the brightest light behind the panel (a car, a searchlight, a sign),
+                           which glows softly inside the glass and drifts with it
+     hover/tap: the panel swells a touch on a spring and settles back (uses `scale`, so it never fights the fade-in) */
+  @property --lg-glow { syntax: '<color>'; inherits: true; initial-value: rgba(0,0,0,0); }
+  @property --lx { syntax: '<percentage>'; inherits: true; initial-value: 50%; }
+  @property --ly { syntax: '<percentage>'; inherits: true; initial-value: 100%; }
+  .glass { transition: box-shadow .5s ease, scale .7s var(--spring, cubic-bezier(.34,1.56,.64,1)), --lg-glow .8s ease, --lx .8s ease, --ly .8s ease; }
+  .glass:hover { scale: 1.005; }
+  .glass:active { scale: .997; transition-duration: .5s, .18s, .8s, .8s, .8s; }
+  .glass::after { background-image: radial-gradient(75% 85% at var(--lx) var(--ly), var(--lg-glow), transparent 72%),
+                                    linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0) 34%); opacity: 1; }
   @keyframes cg-border { 0%, 80%, 100% { opacity: .9; } 81% { opacity: .2; } 82% { opacity: 1; } 83% { opacity: .35; } 85% { opacity: .9; } }
   form, #form { border-radius: 999px; }
   input, #ch-in { caret-color: var(--cg-c); }
@@ -1191,10 +1203,7 @@
   });
   addEventListener('pointermove', e => {
     tx = (e.clientX / W - .5) * 2; ty = (e.clientY / H - .5) * 2;
-    // glass panels: the soft highlight follows the pointer
-    const g = e.target.closest && e.target.closest('.glass');
-    if (g) { const r = g.getBoundingClientRect(); g.style.setProperty('--gx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%'); g.style.setProperty('--gy', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%'); }
-  });
+  });   // (the glass shine that follows the pointer lives in the "living glass" script)
   addEventListener('deviceorientation', e => { if (e.gamma != null) { tx = Math.max(-1, Math.min(1, e.gamma / 30)); ty = Math.max(-1, Math.min(1, (e.beta - 40) / 30)); } });
   let last = performance.now();
   function frame(now) {
@@ -1549,6 +1558,70 @@
     setTimeout(burst, calm ? R(4000, 8000) : R(1000, 2500));   // the title glitches the most, every 1-2.5 s
   }
   setTimeout(burst, 900);
+})();
+</script>
+<script>
+// Living glass: the panels react to the moving city behind them, like real glass.
+//  1. One light source: the shine on every panel points towards the mouse (or follows the phone's tilt),
+//     so moving the mouse sweeps the light across all the glass at once.
+//  2. Every 0.3 s a tiny 32x18 copy of the wallpaper is read (one small read, no per-frame work) and each panel
+//     glows softly in the colour of the brightest light behind it (a car, a searchlight, a sign), at that spot.
+//  3. Hover/tap springiness is pure CSS (see "living glass" in the theme styles).
+(() => {
+  const panels = () => [...document.querySelectorAll('.glass')].filter(g => g.offsetParent !== null);
+  // 1. the shine follows one light source
+  let lx = innerWidth * .2, ly = 0, queued = false;
+  const shine = () => {
+    queued = false;
+    for (const g of panels()) {
+      const r = g.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) continue;
+      g.style.setProperty('--gx', ((lx - r.left) / r.width * 100).toFixed(1) + '%');
+      g.style.setProperty('--gy', ((ly - r.top) / r.height * 100).toFixed(1) + '%');
+    }
+  };
+  const aim = (x, y) => { lx = x; ly = y; if (!queued) { queued = true; requestAnimationFrame(shine); } };
+  addEventListener('pointermove', e => aim(e.clientX, e.clientY), { passive: true });
+  addEventListener('scroll', () => aim(lx, ly), { passive: true });
+  addEventListener('deviceorientation', e => {
+    if (e.gamma == null) return;
+    const tx = Math.max(-1, Math.min(1, e.gamma / 30)), ty = Math.max(-1, Math.min(1, (e.beta - 40) / 30));
+    aim(innerWidth * (.5 + tx * .6), innerHeight * (.3 + ty * .6));
+  }, { passive: true });
+  shine();
+  // 2. the glow of the lights behind each panel
+  const S = document.createElement('canvas'); S.width = 32; S.height = 18;
+  const sx = S.getContext('2d');
+  const set = (g, k, v) => { if (g.style.getPropertyValue(k) !== v) g.style.setProperty(k, v); };
+  function sample() {
+    if (document.hidden) return;
+    const live = document.querySelectorAll('#scene canvas.live'), src = live[live.length - 1];
+    if (!src || !src.width) return;
+    let d;
+    try { sx.drawImage(src, 0, 0, 32, 18); d = sx.getImageData(0, 0, 32, 18).data; } catch (e) { return; }
+    const W = innerWidth, H = innerHeight;
+    for (const g of panels()) {
+      const r = g.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > H || !r.width) continue;
+      const x0 = Math.max(0, Math.floor(r.left / W * 32)), x1 = Math.min(31, Math.floor(r.right / W * 32));
+      const y0 = Math.max(0, Math.floor(r.top / H * 18)), y1 = Math.min(17, Math.floor(r.bottom / H * 18));
+      let best = -1, bi = 0, bx = 0, by = 0;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = (y * 32 + x) * 4, l = d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11;
+        if (l > best) { best = l; bi = i; bx = x; by = y; }
+      }
+      if (best < 0) continue;
+      // brighter light behind -> stronger glow; colours are lifted a little so the glow reads as light, not mud
+      const a = Math.max(0, Math.min(.42, (best - 70) / 240));
+      const lift = c => Math.min(255, Math.round(c * 1.25 + 25));
+      const pct = v => Math.max(4, Math.min(96, Math.round(v))) + '%';   // keep the glow spot inside the panel
+      set(g, '--lg-glow', 'rgba(' + lift(d[bi]) + ',' + lift(d[bi + 1]) + ',' + lift(d[bi + 2]) + ',' + a.toFixed(2) + ')');
+      set(g, '--lx', pct(((bx + .5) / 32 * W - r.left) / r.width * 100));
+      set(g, '--ly', pct(((by + .5) / 18 * H - r.top) / r.height * 100));
+    }
+  }
+  setInterval(sample, 300);
+  setTimeout(sample, 600);
 })();
 </script>
 <script>
