@@ -25,6 +25,15 @@ publish() {
   [ -n "$NTFY_TOPIC" ] && curl -fsS -H "Title: ErrorDownloads is online" -H "Click: $url" -d "$url" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null || true
 }
 
+if [ -n "$CF_TUNNEL_TOKEN" ]; then
+  # Own domain: named Cloudflare tunnel (the address never changes).
+  [ -n "$PUBLIC_URL" ] && ( sleep 15; publish "$PUBLIC_URL" ) &
+  while true; do
+    cloudflared tunnel --no-autoupdate run --token "$CF_TUNNEL_TOKEN"
+    echo "tunnel stopped, restarting in 10s"; sleep 10
+  done
+fi
+
 while true; do
   log="$HOME/.edtunnel.log"; : > "$log"
   cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" > "$log" 2>&1 &
