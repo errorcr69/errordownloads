@@ -18,7 +18,11 @@ if [ ! -f "$CONF" ]; then
   read -r -s GH < /dev/tty; echo
   echo "Type your ntfy topic for 'server online' alerts, or press Enter to skip:"
   read -r NT < /dev/tty
-  printf 'GH_TOKEN=%s\nNTFY_TOPIC=%s\n' "$GH" "$NT" > "$CONF"; chmod 600 "$CONF"
+  echo "Own domain? Paste your Cloudflare tunnel token (nothing shows), or press Enter to skip:"
+  read -r -s CF < /dev/tty; echo
+  PU=""
+  if [ -n "$CF" ]; then echo "Type your web address, like https://errordownloads.dev :"; read -r PU < /dev/tty; fi
+  printf 'GH_TOKEN=%s\nNTFY_TOPIC=%s\nCF_TUNNEL_TOKEN=%s\nPUBLIC_URL=%s\n' "$GH" "$NT" "$CF" "$PU" > "$CONF"; chmod 600 "$CONF"
 fi
 mkdir -p ~/.termux/boot
 cat > ~/.termux/boot/errordownloads <<'B'
