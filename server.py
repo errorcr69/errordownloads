@@ -217,7 +217,7 @@ waiting = {"lookup": 0, "download": 0}
 PER_IP_ACTIVE = 3         # lookups or downloads one visitor may have going at once
 RATE_LIMITS = {           # kind -> (most requests, per this many seconds) for each visitor
     "lookup": (40, 600), "download": (20, 600), "chat": (20, 600), "speedlog": (10, 600),
-    "ai": (8, 3600)}   # AI captions use a small free daily allowance, so fewer per visitor
+    "ai": (8, 3600), "visit": (120, 3600)}   # AI captions use a small free daily allowance, so fewer per visitor
 MIN_FREE_DISK = 800 * 1024 * 1024   # refuse new saved downloads below this much free disk space
 BUSY = "The server is very busy right now. Please try again in a few minutes."
 rate_hits = {}            # (ip, kind) -> recent request times
@@ -2322,11 +2322,41 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def visit_relay(self):
+        """ntfy refuses Cloudflare Workers' shared addresses, so the ErrorOS front-door Worker hands visitor alerts
+        to this server, which posts them from the phone's own connection. Only our Worker may use it."""
+        cf = (self.headers.get("CF-Connecting-IP") or "").strip()
+        topic = self.headers.get("X-ED-Topic", "")
+        if not from_worker(cf) or not re.fullmatch(r"ev-[0-9a-f]{24}", topic) or not rate_ok("worker", "visit"):
+            self.close_connection = True
+            return self.send_json(403, {"error": "no"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0 or n > 4000:
+            self.close_connection = True
+            return self.send_json(413, {"error": "too big"})
+        body = self.rfile.read(n)
+        title = re.sub(r"[^\x20-\x7E]", "", self.headers.get("X-ED-Title", "New ErrorOS visitor"))[:120]
+        def send():
+            import urllib.request
+            try:
+                req = urllib.request.Request("https://ntfy.sh/" + topic, data=body, method="POST",
+                                             headers={"Title": title, "Tags": "eyes"})
+                urllib.request.urlopen(req, timeout=20).read()
+            except Exception as e:
+                log("visit relay failed:", str(e)[:200])
+        threading.Thread(target=send, daemon=True).start()
+        return self.send_json(200, {"ok": True})
+
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         try:
             if path == "/api/suggest":
                 return self.suggest()
+            if path == "/api/visit":
+                return self.visit_relay()
             if path != "/api/chat":
                 return self.send_json(404, {"error": "Not found"})
             # Spam protection: only the site's own page may use the chat (blocks other websites and most bots).
