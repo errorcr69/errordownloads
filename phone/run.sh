@@ -6,11 +6,38 @@ git pull -q --ff-only 2>/dev/null || true   # pick up fixes automatically
 # A phone has far more memory than the 512 MB cloud plan: run more jobs at once, stream videos from 10 min,
 # and fetch 8 pieces of each video in parallel.
 export WORK_SLOTS=${WORK_SLOTS:-3} STREAM_SLOTS=${STREAM_SLOTS:-3} LONG_MINUTES=${LONG_MINUTES:-10} FRAGMENTS=${FRAGMENTS:-8}
-export PORT=7860 WORK_DIR="$HOME/.edwork" NTFY_TOPIC
+WORKER_URL=https://errordownloads.uhackederror.workers.dev
+# Secret shared only with our Cloudflare Worker (the front door). It is published encrypted to the Worker's
+# public key (phone/ed_pub.pem), so only the Worker can read it. The server trusts the visitor IP the Worker
+# passes on, and relays visitor alerts, only when a request carries this key.
+KEYF="$HOME/.ed_worker_key"
+if [ ! -s "$KEYF" ]; then (umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$KEYF"); fi
+chmod 600 "$KEYF"
+WORKER_KEY=$(cat "$KEYF")
+command -v openssl >/dev/null 2>&1 || pkg install -y openssl-tool >/dev/null 2>&1 || pkg install -y openssl >/dev/null 2>&1 || true
+# Alerts go to the private topic the Worker hands out (fetched below); the old public one is only a fallback.
+[ -s ~/.ed_topic ] && NTFY_TOPIC=$(cat ~/.ed_topic)
+export PORT=7860 WORK_DIR="$HOME/.edwork" NTFY_TOPIC WORKER_KEY
 mkdir -p "$WORK_DIR"
 termux-wake-lock 2>/dev/null || true
 pkill -f "python server.py" 2>/dev/null; pkill -f "cloudflared tunnel" 2>/dev/null; sleep 1
-( while true; do python server.py; echo "server stopped, restarting in 5s"; sleep 5; done ) &
+( while true; do [ -s ~/.ed_topic ] && export NTFY_TOPIC=$(cat ~/.ed_topic); python server.py; echo "server stopped, restarting in 5s"; sleep 5; done ) &
+
+# Ask the Worker for the private alert topic (it answers only once it can read our key), then restart the
+# server so its alerts use it.
+fetch_topic() {
+  for i in $(seq 1 16); do
+    sleep 15
+    t=$(curl -fsS -m 15 -H "X-ED-Key: $WORKER_KEY" "$WORKER_URL/__topic" 2>/dev/null)
+    if printf '%s' "$t" | grep -qE '^ev-[0-9a-f]{24}$'; then
+      if [ "$t" != "$(cat ~/.ed_topic 2>/dev/null)" ]; then
+        (umask 077; printf '%s' "$t" > ~/.ed_topic); pkill -f "python server.py"
+        curl -fsS -H "Title: ErrorDownloads is online" -d "Alerts now come here. $WORKER_URL" "https://ntfy.sh/$t" >/dev/null || true
+      fi
+      return
+    fi
+  done
+}
 
 publish() {
   url=$1
@@ -18,10 +45,13 @@ publish() {
   if [ -n "$GH_TOKEN" ]; then
     api=https://api.github.com/repos/errorcr69/errordownloads/contents/tunnel.txt
     sha=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "$api?ref=tunnel" | sed -n 's/.*"sha": *"\([0-9a-f]*\)".*/\1/p' | head -1)
-    b64=$(printf '%s' "$url" | base64 | tr -d '\n')
+    enc=$(printf '%s' "$WORKER_KEY" | openssl pkeyutl -encrypt -pubin -inkey phone/ed_pub.pem \
+          -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 2>/dev/null | base64 | tr -d '\n')
+    b64=$(printf '%s\n%s\n' "$url" "$enc" | base64 | tr -d '\n')
     body="{\"message\":\"tunnel\",\"branch\":\"tunnel\",\"content\":\"$b64\"${sha:+,\"sha\":\"$sha\"}}"
     if curl -fsS -X PUT -H "Authorization: Bearer $GH_TOKEN" -d "$body" "$api" >/dev/null; then
-      echo "Saved. Your fixed link: https://errorcr69.github.io/erroros/dl/"
+      echo "Saved. Your fixed link: $WORKER_URL"
+      [ -n "$enc" ] && fetch_topic &
     else
       echo "Could not save the link to GitHub (check the token)."
     fi
