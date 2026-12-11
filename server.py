@@ -207,8 +207,8 @@ lock = threading.Lock()
 # Each yt-dlp run (plus its Deno helper for YouTube) needs a lot of memory: two YouTube lookups at once, or a
 # lookup next to a download, crashed the server. So lookups and saved downloads take turns in ONE line.
 # Long-video streams reuse the saved lookup (lighter) and have their own single slot.
-WORK_SLOTS = 1            # lookups + saved downloads running at the same time
-STREAM_SLOTS = 1          # long-video streams running at the same time
+WORK_SLOTS = int(os.environ.get("WORK_SLOTS", "1"))     # lookups + saved downloads running at the same time
+STREAM_SLOTS = int(os.environ.get("STREAM_SLOTS", "1"))  # long-video streams running at the same time
 MAX_WAITING = 20          # how many may wait in line before new ones are turned away
 lookup_gate = threading.BoundedSemaphore(WORK_SLOTS)
 work_gate = lookup_gate   # saved downloads share the same line as lookups
@@ -1046,7 +1046,7 @@ def start_download(qs, ip=""):
     d = os.path.join(WORK, jid)
     os.makedirs(d)
     out, err = os.path.join(WORK, jid + ".out"), os.path.join(WORK, jid + ".err")
-    cmd = YTDLP + COMMON + ["--newline", "--no-mtime", "--trim-filenames", "120", "--concurrent-fragments", "4",
+    cmd = YTDLP + COMMON + ["--newline", "--no-mtime", "--trim-filenames", "120", "--concurrent-fragments", os.environ.get("FRAGMENTS", "4"),
                             "-P", d, "-o", "%(title)s [%(id)s].%(ext)s",
                             "--progress-template", "download:[P]%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
                             "--ffmpeg-location", os.path.dirname(FFMPEG) if os.path.isabs(FFMPEG) else FFMPEG]
@@ -1082,7 +1082,7 @@ def start_download(qs, ip=""):
 
 
 # ---------- long videos: streamed straight to the visitor ----------
-LONG_SECONDS = 30 * 60
+LONG_SECONDS = int(os.environ.get("LONG_MINUTES", "30")) * 60   # longer videos stream straight through
 stream_jobs = {}
 
 
