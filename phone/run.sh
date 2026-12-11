@@ -2,6 +2,10 @@
 # Runs ErrorDownloads + a free Cloudflare tunnel, restarts them if they stop, and publishes the public link.
 cd ~/errordownloads || exit 1
 [ -f ~/.errordownloads.env ] && . ~/.errordownloads.env
+git pull -q --ff-only 2>/dev/null || true   # pick up fixes automatically
+# A phone has far more memory than the 512 MB cloud plan: run more jobs at once, stream videos from 10 min,
+# and fetch 8 pieces of each video in parallel.
+export WORK_SLOTS=${WORK_SLOTS:-3} STREAM_SLOTS=${STREAM_SLOTS:-3} LONG_MINUTES=${LONG_MINUTES:-10} FRAGMENTS=${FRAGMENTS:-8}
 export PORT=7860 WORK_DIR="$HOME/.edwork" NTFY_TOPIC
 mkdir -p "$WORK_DIR"
 termux-wake-lock 2>/dev/null || true
