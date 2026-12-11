@@ -220,6 +220,23 @@ RATE_LIMITS = {           # kind -> (most requests, per this many seconds) for e
     "ai": (8, 3600), "visit": (120, 3600)}   # AI captions use a small free daily allowance, so fewer per visitor
 MIN_FREE_DISK = 800 * 1024 * 1024   # refuse new saved downloads below this much free disk space
 BUSY = "The server is very busy right now. Please try again in a few minutes."
+# Saved downloads and streams: biggest file, no live streams (they never end), and longest run time.
+MAX_FILESIZE = os.environ.get("MAX_FILESIZE", "4G")
+LIMIT_ARGS = ["--max-filesize", MAX_FILESIZE, "--match-filter", "!is_live"]
+MAX_JOB_SECONDS = int(os.environ.get("MAX_JOB_SECONDS", str(3 * 3600)))
+LIVE_MSG = "Live streams can't be downloaded. Please try again after the live stream has ended."
+TOO_BIG_MSG = "This video is too big to download here (the limit is %sB)." % MAX_FILESIZE
+SLOW_MSG = "This download took too long (over %d hours) and was stopped." % (MAX_JOB_SECONDS // 3600) \
+    if MAX_JOB_SECONDS >= 3600 else "This download took too long and was stopped."
+DISK_MSG = "The server ran out of storage space, so this download was stopped. Please try again later."
+
+
+def size_bytes(v):
+    """'4G' / '500M' / '123' -> bytes (0 if it can't be read)."""
+    m = re.fullmatch(r"\s*([\d.]+)\s*([kKmMgGtT]?)i?[bB]?\s*", v or "")
+    if not m:
+        return 0
+    return int(float(m.group(1)) * 1024 ** " KMGT".index((m.group(2) or " ").upper()))
 rate_hits = {}            # (ip, kind) -> recent request times
 
 
@@ -514,7 +531,9 @@ class RetryRun:
             cmd[-1] = self.vimeo_player          # the link is always the last item, after "--"
         if client == VIMEO_PLAYER:
             client = None
-        extra = (["--proxy", proxy] if proxy else []) + (["--extractor-args", "youtube:player_client=" + client] if client else [])
+        # "direct" attempts go out through the egress filter (blocks the home network); WARP stays as it is
+        extra = ["--proxy", proxy or egress_proxy()]
+        extra += (["--extractor-args", "youtube:player_client=" + client] if client else [])
         if use_cookies:
             try:   # private copy per run: yt-dlp rewrites the file and the secret file is read-only
                 shutil.copyfile(COOKIES_SRC, self.cookie_copy)
@@ -638,6 +657,15 @@ def read_text(path):
         return ""
 
 
+def limit_error(text):
+    """A clear message when yt-dlp skipped the video because of LIMIT_ARGS (it exits OK without a file)."""
+    if re.search(r"does not pass filter \(!is_live\)", text):
+        return LIVE_MSG
+    if re.search(r"max-filesize", text, re.I):
+        return TOO_BIG_MSG
+    return None
+
+
 def last_error(text):
     lines = [l for l in text.splitlines() if l.strip()]
     errs = [l for l in lines if l.startswith("ERROR")]
@@ -654,14 +682,10 @@ def last_error(text):
 
 
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
-WORKER_NET = ipaddress.ip_network("2a06:98c0:3600::/48")   # where Cloudflare Workers' outgoing requests come from
-
-
-def from_worker(addr):
-    try:
-        return ipaddress.ip_address(addr) in WORKER_NET
-    except ValueError:
-        return False
+SITE_LOCAL = ipaddress.ip_network("fec0::/10")   # old IPv6 "site-local" range, still private in practice
+# Shared secret between our Cloudflare Worker front door and this server (set in the environment by the owner).
+# Only a request carrying it in X-ED-Key is treated as coming from the Worker.
+WORKER_KEY = os.environ.get("WORKER_KEY", "")
 
 
 def is_private(addr):
@@ -669,7 +693,64 @@ def is_private(addr):
     if getattr(ip, "ipv4_mapped", None):
         ip = ip.ipv4_mapped
     return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved
-            or ip.is_unspecified or (ip.version == 4 and ip in CGNAT))
+            or ip.is_unspecified or (ip.version == 4 and ip in CGNAT) or (ip.version == 6 and ip in SITE_LOCAL))
+
+
+# The home network's own public addresses: the phone's IPv6 range and the home's public IPv4 address.
+# They pass is_private(), but from inside the LAN they reach the router and other home devices.
+_home_nets = []
+
+
+def blocked_home(addr):
+    ip = ipaddress.ip_address(addr)
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    return any(ip.version == n.version and ip in n for n in _home_nets)
+
+
+def learn_home_nets():
+    """Find the home's public addresses (at start and every 10 minutes)."""
+    nets = []
+    try:
+        # connect() on UDP only picks the route: no packet is sent
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as u:
+            u.connect(("2606:4700:4700::1111", 53))
+            a = ipaddress.ip_address(u.getsockname()[0].split("%")[0])
+            if a.is_global:
+                nets.append(ipaddress.ip_network("%s/56" % a, strict=False))   # /56 also covers the home's other subnets
+    except (OSError, ValueError):
+        pass
+    fixed = [v.strip() for v in os.environ.get("HOME_PUBLIC_IP", "").split(",") if v.strip()]
+    if not fixed:
+        # ask Cloudflare which address we come from (directly, not through any proxy)
+        import urllib.request
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open("https://1.1.1.1/cdn-cgi/trace", timeout=10) as r:
+                m = re.search(r"^ip=(\S+)$", r.read(4096).decode("latin-1"), re.M)
+            if m:
+                fixed = [m.group(1)]
+        except (OSError, ValueError):
+            pass
+    for v in fixed:
+        try:
+            n = ipaddress.ip_network(v, strict=False)
+            if n.version == 6 and n.prefixlen > 56:
+                n = n.supernet(new_prefix=56)
+            nets.append(n)
+        except ValueError:
+            log("HOME_PUBLIC_IP: not an address:", v[:60])
+    old = list(_home_nets)
+    if nets or not old:
+        _home_nets[:] = nets       # keep the last good list if this check found nothing
+    if [str(n) for n in nets] != [str(n) for n in old] and nets:
+        log("egress filter: home addresses blocked:", ", ".join(map(str, nets)))
+
+
+def home_nets_loop():
+    while True:
+        time.sleep(600)
+        learn_home_nets()
 
 
 def valid_url(u):
@@ -696,9 +777,209 @@ def valid_url(u):
         except OSError:
             return False
     try:
-        return not any(is_private(a.split("%")[0]) for a in addrs)
+        return not any(is_private(a.split("%")[0]) or blocked_home(a.split("%")[0]) for a in addrs)
     except ValueError:
         return False
+
+
+# ---------- egress filter: every yt-dlp run goes out through this small local proxy ----------
+# The server runs on a phone on the owner's home network. A link (or a redirect, or a DNS answer that changes
+# between check and use) could point yt-dlp at the router or other home devices. This proxy looks up the
+# address itself, refuses private/local ones, then connects to exactly the address it checked.
+import socketserver  # noqa: E402
+import selectors  # noqa: E402
+
+EGRESS_IDLE = 300          # drop a proxied connection after this many seconds with no data either way
+EGRESS_MAX_CONN = 200      # most proxied connections at once
+_egress = {"url": None}
+_egress_lock = threading.Lock()
+_egress_slots = threading.BoundedSemaphore(EGRESS_MAX_CONN)
+
+
+def egress_connect(host, port):
+    """Resolve host, refuse if ANY address is private, then connect to a checked address. None if refused."""
+    host = (host or "").strip().strip("[]")
+    if not host or not 0 < port < 65536:
+        return None
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return None
+    if not infos:
+        return None
+    try:
+        if any(is_private(i[4][0].split("%")[0]) or blocked_home(i[4][0].split("%")[0]) for i in infos):
+            return None
+    except ValueError:
+        return None
+    for fam, typ, proto, _, addr in infos:
+        s = socket.socket(fam, typ, proto)
+        s.settimeout(15)
+        try:
+            s.connect(addr)   # the exact address we checked: no second lookup
+            return s
+        except OSError:
+            s.close()
+    return False   # allowed, but nothing answered
+
+
+class EgressHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        if not _egress_slots.acquire(blocking=False):
+            return
+        c, up = self.request, None
+        try:
+            c.settimeout(30)
+            head = b""
+            while b"\r\n\r\n" not in head:
+                d = c.recv(8192)
+                if not d:
+                    return
+                head += d
+                if len(head) > 65536:
+                    return
+            head, rest = head.split(b"\r\n\r\n", 1)
+            lines = head.split(b"\r\n")
+            parts = lines[0].decode("latin-1").split()
+            if len(parts) != 3:
+                return c.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            method, target, ver = parts
+            if method.upper() == "CONNECT":
+                p = urllib.parse.urlsplit("//" + target)
+                try:
+                    host, port = p.hostname, p.port or 443
+                except ValueError:
+                    host, port = None, 0
+                up = egress_connect(host, port)
+                if up:
+                    c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            else:
+                p = urllib.parse.urlsplit(target)
+                try:
+                    host, port = p.hostname, p.port or 80
+                except ValueError:
+                    host, port = None, 0
+                if p.scheme.lower() != "http":
+                    host = None
+                # one request per connection: the body is read by Content-Length (chunked bodies are refused)
+                low = [l.lower() for l in lines[1:]]
+                if any(l.startswith(b"transfer-encoding:") for l in low):
+                    return c.sendall(b"HTTP/1.1 411 Length Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                try:
+                    body_len = max([int(l.split(b":", 1)[1]) for l in low if l.startswith(b"content-length:")] or [0])
+                except ValueError:
+                    return c.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                up = egress_connect(host, port)
+                if up:
+                    # forward with a normal path, drop proxy headers
+                    path = (p.path or "/") + ("?" + p.query if p.query else "")
+                    keep = [l for l in lines[1:] if not l.lower().startswith((b"proxy-", b"connection:", b"keep-alive:"))]
+                    up.sendall(("%s %s %s\r\n" % (method, path, ver)).encode("latin-1")
+                               + b"".join(l + b"\r\n" for l in keep) + b"Connection: close\r\n\r\n")
+                    rest, left = rest[:body_len], body_len - len(rest[:body_len])
+                    if rest:
+                        up.sendall(rest)
+                    while left > 0:
+                        d = c.recv(min(left, 65536))
+                        if not d:
+                            return
+                        up.sendall(d)
+                        left -= len(d)
+                    return self.answer(up, c)   # after this the client must open a new connection
+            if up is None:
+                log("egress blocked:", method, target[:200])
+                return c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            if up is False:
+                return c.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            if rest:
+                up.sendall(rest)
+            self.pipe(c, up)
+        except (OSError, ValueError):
+            pass
+        finally:
+            if up:
+                try:
+                    up.close()
+                except OSError:
+                    pass
+            _egress_slots.release()
+
+    @staticmethod
+    def answer(up, c):
+        # plain http: send the upstream reply back (marked Connection: close), then close
+        up.settimeout(EGRESS_IDLE)
+        c.settimeout(60)
+        head = b""
+        while b"\r\n\r\n" not in head and len(head) <= 65536:
+            d = up.recv(65536)
+            if not d:
+                break
+            head += d
+        if b"\r\n\r\n" in head:
+            h, body = head.split(b"\r\n\r\n", 1)
+            hl = h.split(b"\r\n")
+            hl = [hl[0]] + [l for l in hl[1:] if not l.lower().startswith((b"connection:", b"keep-alive:", b"proxy-connection:"))]
+            head = b"\r\n".join(hl) + b"\r\nConnection: close\r\n\r\n" + body
+        if head:
+            c.sendall(head)
+        # until either side closes; anything more the client sends is dropped, never forwarded
+        sel = selectors.DefaultSelector()
+        try:
+            sel.register(up, selectors.EVENT_READ)
+            sel.register(c, selectors.EVENT_READ)
+            while True:
+                ready = sel.select(EGRESS_IDLE)
+                if not ready:
+                    return
+                for key, _ in ready:
+                    d = key.fileobj.recv(65536)
+                    if not d:
+                        return
+                    if key.fileobj is up:
+                        c.sendall(d)
+        finally:
+            sel.close()
+
+    @staticmethod
+    def pipe(a, b):
+        # copy bytes both ways until one side closes or nothing moves for EGRESS_IDLE seconds
+        # (selectors, not select.select, which fails once file numbers pass 1023)
+        a.settimeout(60)
+        b.settimeout(60)
+        other = {a: b, b: a}
+        sel = selectors.DefaultSelector()
+        try:
+            sel.register(a, selectors.EVENT_READ)
+            sel.register(b, selectors.EVENT_READ)
+            while True:
+                ready = sel.select(EGRESS_IDLE)
+                if not ready:
+                    return
+                for key, _ in ready:
+                    d = key.fileobj.recv(65536)
+                    if not d:
+                        return
+                    other[key.fileobj].sendall(d)
+        finally:
+            sel.close()
+
+
+class EgressServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def egress_proxy():
+    """The local filter proxy's address for yt-dlp (--proxy). Started at boot, or on first use."""
+    with _egress_lock:
+        if not _egress["url"]:
+            learn_home_nets()
+            threading.Thread(target=home_nets_loop, daemon=True).start()
+            srv = EgressServer(("127.0.0.1", 0), EgressHandler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            _egress["url"] = "http://127.0.0.1:%d" % srv.server_address[1]
+            log("egress filter proxy on", _egress["url"])
+        return _egress["url"]
 
 
 # ---------- download options (same meaning as in server.ps1) ----------
@@ -710,14 +991,24 @@ CODEC_FILTERS = {
 }
 
 
+# Only formats fetched over http(s). ffmpeg would open rtsp/rtmp/mms/ftp links itself, outside the egress
+# filter (it uses the proxy for http only), so a page could point it at a camera or router on the home network.
+NET_OK = "[protocol!~='^(rtsp|rtmp|mms|ftp)']"
+
+
+def net_ok(sel):
+    """Add NET_OK to every choice in a '/'-separated format selector."""
+    return "/".join(c.replace("+", NET_OK + "+") + NET_OK for c in sel.split("/"))
+
+
 def quality_args(o):
     has_aq = bool(re.fullmatch(r"\d{2,3}", o["aq"]))
     if o["q"] == "audio" or o["fmt"] in ("mp3", "m4a"):
         if o["fmt"] == "m4a":
             if has_aq:
-                return ["-f", "ba[acodec^=opus]/ba/b", "-x", "--audio-format", "m4a", "--audio-quality", o["aq"] + "K"]
-            return ["-f", "ba[ext=m4a]/ba/b", "-x", "--audio-format", "m4a", "--audio-quality", "0"]
-        return ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", (o["aq"] + "K") if has_aq else "0"]
+                return ["-f", net_ok("ba[acodec^=opus]/ba/b"), "-x", "--audio-format", "m4a", "--audio-quality", o["aq"] + "K"]
+            return ["-f", net_ok("ba[ext=m4a]/ba/b"), "-x", "--audio-format", "m4a", "--audio-quality", "0"]
+        return ["-f", net_ok("ba/b"), "-x", "--audio-format", "mp3", "--audio-quality", (o["aq"] + "K") if has_aq else "0"]
 
     sort = []
     if re.fullmatch(r"\d{3,4}", o["q"]):
@@ -727,7 +1018,7 @@ def quality_args(o):
         if has_aq:
             sort.append("abr:" + o["aq"])
         f = "bv*/b" if o["mute"] else "bv*+ba[acodec^=mp4a]/bv*+ba/b" if o.get("tv") else "bv*+ba/b"
-        return ["-f", f, "--merge-output-format", "mkv", "-S", ",".join(sort)]
+        return ["-f", net_ok(f), "--merge-output-format", "mkv", "-S", ",".join(sort)]
     if re.fullmatch(r"\d{1,3}", o["fps"]):
         sort.append("fps:" + o["fps"])
     if o["hdr"] == "sdr":
@@ -752,7 +1043,7 @@ def quality_args(o):
         choices.append("b" + vf)
         if o["fmt"] != "webm" and o["vc"] not in CODEC_FILTERS:
             choices.append("b")
-    a = ["-f", "/".join(choices)]
+    a = ["-f", net_ok("/".join(choices))]
     if o["fmt"] == "webm":
         a += ["--merge-output-format", "webm"]
     elif o["fmt"] == "mkv":
@@ -1058,6 +1349,7 @@ def start_download(qs, ip=""):
                             "-P", d, "-o", "%(title)s [%(id)s].%(ext)s",
                             "--progress-template", "download:[P]%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
                             "--ffmpeg-location", os.path.dirname(FFMPEG) if os.path.isabs(FFMPEG) else FFMPEG]
+    cmd += LIMIT_ARGS
     cmd += quality_args(o)
     # AI captions: made after the download from the video's own sound (subs=ai, or ai-en for English)
     ai = is_video and not o["mute"] and qs.get("subs") in ("ai", "ai-en") and bool(GROQ_KEY)
@@ -1108,8 +1400,21 @@ def _fsize(f):
 
 def stream_plan(info, o):
     """Pick the formats for a streamed download and how to put them together."""
+    seen = {}
+
+    def safe(u):   # defence in depth: only formats whose link is public (one DNS check per site)
+        if not isinstance(u, str) or not u:
+            return False
+        try:
+            p = urllib.parse.urlsplit(u)
+        except ValueError:
+            return False
+        key = (p.scheme.lower(), p.netloc.lower())
+        if key not in seen:   # site part only: video links can be longer than valid_url's 2000 letters
+            seen[key] = valid_url("%s://%s/" % key)
+        return seen[key]
     fmts = [f for f in info.get("formats") or []
-            if f.get("format_id") and (f.get("protocol") or "https") in ("https", "http")]
+            if f.get("format_id") and (f.get("protocol") or "https") in ("https", "http") and safe(f.get("url"))]
     vids = [f for f in fmts if _vc(f) != "none" and _ac(f) == "none"]
     auds = [f for f in fmts if _ac(f) != "none" and _vc(f) == "none"]
     both = [f for f in fmts if _vc(f) != "none" and _ac(f) != "none"]
@@ -1175,9 +1480,13 @@ def start_stream(o, hit):
             info = json.load(f)
     except (OSError, ValueError):
         return 410, {"error": "Please press Fetch again, then Download."}
+    if info.get("is_live"):
+        return 422, {"error": LIVE_MSG}
     plan = stream_plan(info, o)
     if not plan:
         return 422, {"error": "No downloadable format was found for this video."}
+    if size_bytes(MAX_FILESIZE) and plan["size"] > size_bytes(MAX_FILESIZE):
+        return 422, {"error": TOO_BIG_MSG}
     sid = uuid.uuid4().hex
     jpath = os.path.join(WORK, "stream-" + sid + ".info.json")
     try:
@@ -1205,9 +1514,8 @@ def stream_procs(job, sid):
     procs, errs, cookies, pipes = [], [], [], []
     for n, fid in enumerate(job["plan"]["parts"]):
         cmd = YTDLP + ["--no-warnings", "--quiet", "--no-progress", "--no-part", "--load-info-json", job["json"],
-                       "-f", fid, "-o", "-"]
-        if proxy:
-            cmd += ["--proxy", proxy]
+                       "-f", fid, "-o", "-"] + LIMIT_ARGS
+        cmd += ["--proxy", proxy or egress_proxy()]   # WARP as before, otherwise the egress filter
         if use_ck and cookies_on():
             cp = "/tmp/ck/" + uuid.uuid4().hex + ".txt"
             try:
@@ -1338,7 +1646,11 @@ def _download_status(jid):
 
         if job["proc"].poll() is not None:
             if job["proc"].returncode != 0:
-                return 200, {"state": "error", "error": last_error(read_text(job["err"]))}
+                return 200, {"state": "error", "error": job.get("fail") or last_error(read_text(job["err"]))}
+            if not job["source"]:
+                limit = limit_error(text + "\n" + read_text(job["err"]))
+                if limit:
+                    return 200, {"state": "error", "error": limit}
             if job["file"] and not job["conv"]:
                 return 200, done_payload(job["file"])
             if not job["source"]:
@@ -1707,7 +2019,7 @@ def start_ai_srt(qs, ip=""):
     vid_id = re.sub(r"[^\w-]", "", str(info.get("id") or ""))[:20]
     name = ("%s [%s]" % (title, vid_id) if vid_id else title) + ".srt"
     # the smallest sound track is plenty for speech
-    cmd = YTDLP + COMMON + ["--newline", "-f", "ba[abr<=96]/wa/ba/w", "-P", d, "-o", "sound.%(ext)s", "--", url]
+    cmd = YTDLP + COMMON + LIMIT_ARGS + ["--newline", "-f", net_ok("ba[abr<=96]/wa/ba/w"), "-P", d, "-o", "sound.%(ext)s", "--", url]
     proc = Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, (fast_path, hit["attempt"])), err, 900)
     j = {"proc": proc, "dir": d, "ip": ip, "state": "downloading", "percent": 0, "detail": "Getting the sound…",
          "error": None, "srt": None, "name": name, "t": time.time(), "tr": qs.get("tr") == "1"}
@@ -1727,7 +2039,8 @@ def _ai_srt_worker(j, err):
         sound = [os.path.join(j["dir"], f) for f in os.listdir(j["dir"]) if f.startswith("sound.")
                  and not f.endswith((".part", ".ytdl"))]
         if not sound:
-            raise AiError("Couldn't get the sound of this video.")
+            raise AiError(limit_error(read_text(os.path.join(j["dir"], "yt.out")) + read_text(err))
+                          or "Couldn't get the sound of this video.")
         j["state"] = "listening"
         srt, _ = make_srt(sound[0], j["dir"], j["tr"], j)
         path = os.path.join(j["dir"], "captions.srt")
@@ -2052,6 +2365,20 @@ def housekeeping():
         with lock:
             items = list(jobs.items())
             infos = list(info_jobs.items())
+        # saved downloads: stop any that run too long, and the newest one if the disk is nearly full
+        running = [j for _, j in items if j["proc"].poll() is None and getattr(j["proc"], "real", None) is not None]
+        for j in running:
+            if now - j["proc"].real.t0 > MAX_JOB_SECONDS and not j.get("fail"):
+                j["fail"] = SLOW_MSG
+                log("download stopped: over the time limit")
+                kill_tree(j["proc"])
+        running = [j for j in running if not j.get("fail")]
+        if running and disk_free() < MIN_FREE_DISK / 2:
+            j = max(running, key=lambda x: x["proc"].real.t0)
+            j["fail"] = DISK_MSG
+            log("download stopped: disk nearly full")
+            kill_tree(j["proc"])
+            shutil.rmtree(j["dir"], ignore_errors=True)   # free its half-done files now
         for jid, j in items:
             conv_busy = j["conv"] and j["conv"]["proc"] and j["conv"]["proc"].poll() is None
             if conv_busy or (j.get("ai") and j["ai"]["state"] == "running"):
@@ -2116,6 +2443,22 @@ def update_ytdlp():
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "errordownloads"
+    # Slow or stuck visitors: any read or write that makes no progress for this long drops the connection
+    # (big files are sent in small pieces, so a slow but working phone is fine).
+    timeout = 60
+    SEND_PIECE = 64 * 1024
+
+    def from_our_worker(self):
+        """True only for requests carrying our Worker's shared secret (WORKER_KEY)."""
+        if not WORKER_KEY:
+            return False
+        got = self.headers.get("X-ED-Key", "")
+        return hmac.compare_digest(got.encode("utf-8", "surrogateescape"), WORKER_KEY.encode("utf-8", "surrogateescape"))
+
+    def write_slowly(self, data):
+        # small pieces, so the 60 s limit applies to "stopped reading", not to "slow connection"
+        for i in range(0, len(data), self.SEND_PIECE):
+            self.wfile.write(data[i:i + self.SEND_PIECE])
 
     def log_message(self, fmt, *args):
         pass
@@ -2123,18 +2466,16 @@ class Handler(BaseHTTPRequestHandler):
     def client_ip(self):
         # Cloudflare sets CF-Connecting-IP and blocks forged ones. Otherwise use the entry the
         # last proxy added (the rightmost), since visitors can put anything at the start.
+        # Requests through our Cloudflare Worker front door carry the shared secret; the Worker passes the
+        # real visitor in X-ED-Client (it always overwrites what the visitor sent). Anyone else's is ignored.
+        if self.from_our_worker():
+            try:
+                return str(ipaddress.ip_address(self.headers.get("X-ED-Client", "").strip()))
+            except ValueError:
+                pass
         v = self.headers.get("CF-Connecting-IP")
         if v:
-            v = v.strip()
-            # Requests through our Cloudflare Worker front door all arrive from Cloudflare's Worker address;
-            # the Worker passes the real visitor in X-ED-Client (it always overwrites what the visitor sent).
-            fwd = self.headers.get("X-ED-Client", "").strip()
-            if fwd and from_worker(v):
-                try:
-                    return str(ipaddress.ip_address(fwd))
-                except ValueError:
-                    pass
-            return v
+            return v.strip()
         v = self.headers.get("X-Forwarded-For")
         if v:
             return v.split(",")[-1].strip()
@@ -2203,7 +2544,7 @@ class Handler(BaseHTTPRequestHandler):
                 chunk = f.read(min(1024 * 1024, left))
                 if not chunk:
                     break
-                self.wfile.write(chunk)
+                self.write_slowly(chunk)
                 left -= len(chunk)
 
     def send_zip(self, ids):
@@ -2254,20 +2595,43 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
             self.end_headers()
             return
-        # Streams share the download slots, so long videos can't overload the server either.
-        job.update(state="queued", sent=0, error=None)
-        if not download_gate.acquire(timeout=300):
-            job.update(state="error", error=BUSY)
-            return self.send_json(503, {"error": BUSY})
+        # One GET at a time per stream, and a few streams at most per visitor.
+        ip = self.client_ip()
+        with lock:
+            dup = job["active"] > 0
+            mine = sum(1 for j in stream_jobs.values() if j["active"] and j.get("get_ip") == ip)
+            if not dup and mine < PER_IP_ACTIVE:
+                job["active"] += 1
+                job["get_ip"] = ip
+        if dup:
+            self.close_connection = True
+            return self.send_json(409, {"error": "This download is already running."})
+        if mine >= PER_IP_ACTIVE:
+            self.close_connection = True
+            return self.send_json(429, {"error": "You already have %d downloads running. Please wait for one to finish." % PER_IP_ACTIVE})
+        gate = False
         try:
+            # Streams share the download slots, so long videos can't overload the server either.
+            job.update(state="queued", sent=0, error=None)
+            gate = download_gate.acquire(timeout=300)
+            if not gate:
+                job.update(state="error", error=BUSY)
+                return self.send_json(503, {"error": BUSY})
             self._stream_body(job, sid, headers)
         finally:
-            download_gate.release()
+            if gate:
+                download_gate.release()
+            with lock:
+                job["active"] -= 1
 
     def _stream_body(self, job, sid, headers):
-        top, procs, errs, cookies = stream_procs(job, sid)
+        try:
+            top, procs, errs, cookies = stream_procs(job, sid)
+        except Exception:
+            log("stream could not start:", traceback.format_exc()[-600:])
+            job.update(state="error", error="Could not start the download. Please try again.")
+            return self.send_json(500, {"error": job["error"]})
         job.update(state="starting", sent=0, error=None)
-        job["active"] += 1
         # Safety net: if nothing at all arrives within 2 minutes, stop.
         watchdog = threading.Timer(120, lambda: job["sent"] == 0 and [kill_tree(p) for p in procs])
         watchdog.daemon = True
@@ -2293,10 +2657,27 @@ class Handler(BaseHTTPRequestHandler):
             sent_headers = True
             job["state"] = "sending"
             chunk = first
+            t0, wait, cap, why = time.time(), 0.0, size_bytes(MAX_FILESIZE), None
             while chunk:
-                self.wfile.write(chunk)
+                w0 = time.time()
+                self.write_slowly(chunk)
+                wait += time.time() - w0          # time spent waiting on the visitor, not on the video site
                 job["sent"] += len(chunk)
+                # stop streams that run too long, grow past the size limit, or are read very slowly
+                if time.time() - t0 > MAX_JOB_SECONDS:
+                    why = SLOW_MSG
+                elif cap and job["sent"] > cap:
+                    why = TOO_BIG_MSG
+                elif wait > 120 and job["sent"] / wait < 32 * 1024:
+                    why = "The download was too slow on your side and was stopped. Please try again."
+                if why:
+                    break
                 chunk = os.read(fd, 1 << 20)
+            if why:
+                job.update(state="error", error=why)
+                log("stream stopped:", why)
+                self.close_connection = True
+                return
             top.wait()
             if top.returncode == 0:
                 job["state"] = "done"
@@ -2304,10 +2685,9 @@ class Handler(BaseHTTPRequestHandler):
                 job.update(state="error", error="The video stopped part-way. Please try again.")
                 log("stream ended early:", "\n".join(read_text(e) for e in errs)[-600:])
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout):
-            job["state"] = "cancelled" if job["active"] <= 1 else job["state"]
+            job["state"] = "cancelled"
         finally:
             watchdog.cancel()
-            job["active"] -= 1
             for p in procs:
                 kill_tree(p)
             try:
@@ -2325,9 +2705,8 @@ class Handler(BaseHTTPRequestHandler):
     def visit_relay(self):
         """ntfy refuses Cloudflare Workers' shared addresses, so the ErrorOS front-door Worker hands visitor alerts
         to this server, which posts them from the phone's own connection. Only our Worker may use it."""
-        cf = (self.headers.get("CF-Connecting-IP") or "").strip()
         topic = self.headers.get("X-ED-Topic", "")
-        if not from_worker(cf) or not re.fullmatch(r"ev-[0-9a-f]{24}", topic) or not rate_ok("worker", "visit"):
+        if not self.from_our_worker() or not re.fullmatch(r"ev-[0-9a-f]{24}", topic) or not rate_ok("worker", "visit"):
             self.close_connection = True
             return self.send_json(403, {"error": "no"})
         try:
@@ -2394,8 +2773,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(code, reply)
             finally:
                 chat_gate.release()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except (BrokenPipeError, ConnectionResetError, socket.timeout):
+            self.close_connection = True
         except Exception:
             log("chat handler error:", traceback.format_exc())
             try:
@@ -2544,8 +2923,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/health":
                 return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode(), "text/plain")
             return self.send_json(404, {"error": "Not found"})
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except (BrokenPipeError, ConnectionResetError, socket.timeout):
+            self.close_connection = True   # visitor went away or stopped reading
         except Exception:
             traceback.print_exc()
             try:
@@ -2559,6 +2938,9 @@ if __name__ == "__main__":
     threading.Thread(target=stay_awake, daemon=True).start()
     threading.Thread(target=mail_digest, daemon=True).start()
     threading.Thread(target=phone_alerts, daemon=True).start()
+    egress_proxy()   # start the egress filter before any yt-dlp run
+    if not WORKER_KEY:
+        log("WORKER_KEY is not set: Worker-only features (/api/visit, X-ED-Client) are off")
     srv =ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     log("errordownloads running on port", PORT)
