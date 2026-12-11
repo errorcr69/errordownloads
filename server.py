@@ -654,6 +654,14 @@ def last_error(text):
 
 
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
+WORKER_NET = ipaddress.ip_network("2a06:98c0:3600::/48")   # where Cloudflare Workers' outgoing requests come from
+
+
+def from_worker(addr):
+    try:
+        return ipaddress.ip_address(addr) in WORKER_NET
+    except ValueError:
+        return False
 
 
 def is_private(addr):
@@ -2117,7 +2125,16 @@ class Handler(BaseHTTPRequestHandler):
         # last proxy added (the rightmost), since visitors can put anything at the start.
         v = self.headers.get("CF-Connecting-IP")
         if v:
-            return v.strip()
+            v = v.strip()
+            # Requests through our Cloudflare Worker front door all arrive from Cloudflare's Worker address;
+            # the Worker passes the real visitor in X-ED-Client (it always overwrites what the visitor sent).
+            fwd = self.headers.get("X-ED-Client", "").strip()
+            if fwd and from_worker(v):
+                try:
+                    return str(ipaddress.ip_address(fwd))
+                except ValueError:
+                    pass
+            return v
         v = self.headers.get("X-Forwarded-For")
         if v:
             return v.split(",")[-1].strip()
