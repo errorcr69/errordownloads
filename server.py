@@ -19,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -27,8 +28,14 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "7860"))
+# Windows PC backup server (pc/run.ps1): a few spots below work differently there. Phone and cloud are unchanged.
+IS_WIN = os.name == "nt"
+# Address to listen on. The PC backup sets 127.0.0.1 (only its own tunnel may connect); default as before.
+BIND_HOST = os.environ.get("BIND_HOST", "0.0.0.0")
 ROOT = os.path.dirname(os.path.abspath(__file__))
-WORK = os.environ.get("WORK_DIR", "/tmp/errordownloads")
+TMP = tempfile.gettempdir() if IS_WIN else "/tmp"   # Windows: the user's own private temp folder
+WORK = os.environ.get("WORK_DIR", os.path.join(TMP, "errordownloads"))
+CK_DIR = os.path.join(TMP, "ck")   # copies of the cookies file, outside every download folder
 KEEP_FINISHED_MIN = 60          # finished files stay downloadable this long, then are deleted
 YTDLP = [sys.executable, "-m", "yt_dlp"]   # run as a module so a self-updated copy (pip --user) is used
 FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
@@ -440,7 +447,9 @@ th{color:#9aa3c7;font-weight:600}td:nth-child(4){word-break:break-all;color:#b9c
 
 
 # ---------- helpers ----------
-NICE = ["nice", "-n", "12"] if shutil.which("nice") else []
+NICE = ["nice", "-n", "12"] if shutil.which("nice") and not IS_WIN else []
+# Windows has no "nice": the same low priority is asked for when the program starts.
+LOW = {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS} if IS_WIN else {}
 
 
 def run_tool(cmd, out_path, err_path):
@@ -448,7 +457,7 @@ def run_tool(cmd, out_path, err_path):
     # (otherwise a big video can keep the small free server so busy that progress checks fail).
     cmd = NICE + list(cmd)
     with open(out_path, "wb") as out, open(err_path, "wb") as err:
-        return subprocess.Popen(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, start_new_session=True)
+        return subprocess.Popen(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, start_new_session=True, **LOW)
 
 
 YT_RE = re.compile(r"^https?://([a-z0-9-]+\.)*(youtube\.com|youtu\.be|youtube-nocookie\.com)/", re.I)
@@ -463,12 +472,21 @@ VIMEO_RE = re.compile(r"^https?://(?:www\.)?vimeo\.com/(\d+)(?:/([0-9a-f]{6,}))?
 VIMEO_PLAYER = "vimeo-player"         # marker in an attempt: use the player.vimeo.com link instead
 
 
+_warp_seen = [0.0, False]   # Windows only: time of the last check and its answer
+
+
 def warp_up():
+    # On Windows a closed local port is not refused at once (it waits the whole timeout), which would slow
+    # every /health and lookup on a PC without WARP. There: a short timeout and the answer kept for 30 s.
+    if IS_WIN and time.time() - _warp_seen[0] < 30:
+        return _warp_seen[1]
     try:
-        socket.create_connection(("127.0.0.1", 40000), timeout=1).close()
-        return True
+        socket.create_connection(("127.0.0.1", 40000), timeout=0.3 if IS_WIN else 1).close()
+        up = True
     except OSError:
-        return False
+        up = False
+    _warp_seen[:] = [time.time(), up]
+    return up
 
 
 # Login cookies of a spare account (YouTube / Instagram), added in Render as a Secret File named cookies.txt.
@@ -491,8 +509,8 @@ class RetryRun:
         self.returncode, self.cur, self.killed, self.used = None, None, False, None
         self.is_yt, self.t0 = False, time.time()
         # kept outside every download folder so it can never be served to a visitor
-        os.makedirs("/tmp/ck", mode=0o700, exist_ok=True)
-        self.cookie_copy = "/tmp/ck/" + uuid.uuid4().hex + ".txt"
+        os.makedirs(CK_DIR, mode=0o700, exist_ok=True)
+        self.cookie_copy = os.path.join(CK_DIR, uuid.uuid4().hex + ".txt")
         ck, warp = cookies_on(), warp_up()
         # each attempt: (proxy, player client, use cookies, saved info file or None)
         vm = VIMEO_RE.match(url or "")
@@ -641,6 +659,11 @@ def kill_tree(proc):
         return proc.kill_all()
     if proc and proc.poll() is None:
         try:
+            if IS_WIN:   # Windows: stop the program and everything it started (e.g. yt-dlp's ffmpeg)
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
+                if proc.poll() is None:
+                    proc.kill()
+                return
             os.killpg(proc.pid, 9)
         except Exception:
             try:
@@ -1517,9 +1540,9 @@ def stream_procs(job, sid):
                        "-f", fid, "-o", "-"] + LIMIT_ARGS
         cmd += ["--proxy", proxy or egress_proxy()]   # WARP as before, otherwise the egress filter
         if use_ck and cookies_on():
-            cp = "/tmp/ck/" + uuid.uuid4().hex + ".txt"
+            cp = os.path.join(CK_DIR, uuid.uuid4().hex + ".txt")
             try:
-                os.makedirs("/tmp/ck", mode=0o700, exist_ok=True)
+                os.makedirs(CK_DIR, mode=0o700, exist_ok=True)
                 shutil.copyfile(COOKIES_SRC, cp)
                 cmd += ["--cookies", cp]
                 cookies.append(cp)
@@ -1528,7 +1551,7 @@ def stream_procs(job, sid):
         err_path = os.path.join(WORK, "stream-%s-%d.err" % (sid, n))
         errs.append(err_path)
         with open(err_path, "wb") as ef:
-            if job["plan"]["mux"]:
+            if job["plan"]["mux"] and not IS_WIN:
                 r, w = os.pipe()
                 procs.append(subprocess.Popen(NICE + cmd, stdout=w, stderr=ef, stdin=subprocess.DEVNULL,
                                               start_new_session=True))
@@ -1536,20 +1559,61 @@ def stream_procs(job, sid):
                 pipes.append(r)
             else:
                 procs.append(subprocess.Popen(NICE + cmd, stdout=subprocess.PIPE, stderr=ef, stdin=subprocess.DEVNULL,
-                                              start_new_session=True))
+                                              start_new_session=True, **LOW))
     if not job["plan"]["mux"]:
         return procs[0], procs, errs, cookies
     ff_err = os.path.join(WORK, "stream-%s-ff.err" % sid)
     errs.append(ff_err)
-    cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-i", "/dev/fd/%d" % pipes[0], "-i", "/dev/fd/%d" % pipes[1],
+    if IS_WIN:   # no /dev/fd on Windows: each part reaches ffmpeg over a one-time local connection
+        inputs = [feed_over_tcp(p.stdout) for p in procs]
+    else:
+        inputs = ["/dev/fd/%d" % pipes[0], "/dev/fd/%d" % pipes[1]]
+    cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-i", inputs[0], "-i", inputs[1],
            "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-strict", "-2"] + job["plan"]["mux"] + ["pipe:1"]
     with open(ff_err, "wb") as ef:
         ff = subprocess.Popen(NICE + cmd, stdout=subprocess.PIPE, stderr=ef, stdin=subprocess.DEVNULL,
-                              pass_fds=tuple(pipes), start_new_session=True)
+                              pass_fds=tuple(pipes), start_new_session=True, **LOW)
     for p in pipes:
         os.close(p)
     procs.append(ff)
     return ff, procs, errs, cookies
+
+
+FIRST_BYTE_WAIT = 120   # seconds a stream may take to send its first bytes before it is stopped
+
+
+def feed_over_tcp(src):
+    """Windows only: give one yt-dlp output to ffmpeg as tcp://127.0.0.1:<port>. The port is open on this
+    computer only, takes exactly one connection (ffmpeg's, made right away) and is closed straight after."""
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    # ffmpeg connects to the 2nd part only after the 1st part's first bytes arrive, which can take up to the
+    # stream's 2-minute first-byte limit (FIRST_BYTE_WAIT). Wait a bit longer than that, so that limit decides.
+    srv.settimeout(FIRST_BYTE_WAIT + 30)
+
+    def copy():
+        conn = None
+        try:
+            conn, _ = srv.accept()
+            srv.close()
+            conn.settimeout(EGRESS_IDLE)
+            while True:
+                d = src.read1(1 << 16)
+                if not d:
+                    break
+                conn.sendall(d)
+        except (OSError, ValueError):
+            pass   # ffmpeg or yt-dlp stopped: the stream code reports it
+        finally:
+            srv.close()
+            for c in (conn, src):
+                try:
+                    c and c.close()
+                except OSError:
+                    pass
+    threading.Thread(target=copy, daemon=True).start()
+    return "tcp://127.0.0.1:%d" % srv.getsockname()[1]
 
 
 def done_payload(path):
@@ -1815,7 +1879,7 @@ def make_srt(media, workdir, translate, st):
         r = subprocess.run(NICE + [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", media, "-map", "0:a:0", "-vn"]
                            + enc + ["-f", "segment", "-segment_format", fmt, "-segment_time", str(seg),
                                     "-reset_timestamps", "1", os.path.join(workdir, "aicap-%03d." + ext)],
-                           capture_output=True, text=True, timeout=3600)
+                           capture_output=True, text=True, timeout=3600, **LOW)
         found = sorted(os.path.join(workdir, f) for f in os.listdir(workdir) if re.fullmatch(r"aicap-\d{3}\.\w+", f))
         ok = r.returncode == 0 and found and all(os.path.getsize(c) < 24e6 for c in found)
         return (found if ok else []), (r.stderr or "")
@@ -1917,7 +1981,7 @@ def ai_for_job(job):
             cmd += ["-metadata:s:s:%d" % n, "language=" + LANG3[lang]]
         if ext == "mp4":
             cmd += ["-movflags", "+faststart"]
-        r = subprocess.run(NICE + cmd + [tmp], capture_output=True, text=True, timeout=1800)
+        r = subprocess.run(NICE + cmd + [tmp], capture_output=True, text=True, timeout=1800, **LOW)
         if r.returncode != 0 or not os.path.isfile(tmp):
             log("AI captions: could not embed", (r.stderr or "")[-300:])
             try:
@@ -1934,6 +1998,11 @@ def ai_for_job(job):
         ai["note"] = "AI captions failed this time. The video itself is fine."
     finally:
         ai["state"] = "finished"
+
+
+def filter_path(p):
+    """A file path written so ffmpeg's -vf can read it. On Windows C:\\x becomes C\\\\:/x (a bare ':' ends the option)."""
+    return p.replace("\\", "/").replace(":", "\\\\:") if IS_WIN else p
 
 
 def burn_captions(job, src, srt, ext):
@@ -1953,7 +2022,7 @@ def burn_captions(job, src, srt, ext):
         v = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p"]
     style = "FontName=Noto Sans,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=24"
     cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", prog, "-i", src,
-           "-map", "0:v:0", "-map", "0:a?", "-vf", "subtitles=%s:charenc=UTF-8:force_style='%s'" % (simple, style)] + v + \
+           "-map", "0:v:0", "-map", "0:a?", "-vf", "subtitles=%s:charenc=UTF-8:force_style='%s'" % (filter_path(simple), style)] + v + \
           ["-c:a", "copy"] + (["-movflags", "+faststart"] if out_ext == "mp4" else []) + [tmp]
     ai.update(detail="Waiting for a free spot to draw the captions…")
     if not work_gate.acquire(timeout=1800):
@@ -1963,7 +2032,7 @@ def burn_captions(job, src, srt, ext):
         total = media_seconds(src) or 1
         with open(job["out"] + ".burn.err", "wb") as ef:
             p = subprocess.Popen(NICE + cmd, stdout=subprocess.DEVNULL, stderr=ef, stdin=subprocess.DEVNULL,
-                                 start_new_session=True)
+                                 start_new_session=True, **LOW)
         ai["proc"] = p
         while p.poll() is None:
             time.sleep(1)
@@ -2633,7 +2702,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(500, {"error": job["error"]})
         job.update(state="starting", sent=0, error=None)
         # Safety net: if nothing at all arrives within 2 minutes, stop.
-        watchdog = threading.Timer(120, lambda: job["sent"] == 0 and [kill_tree(p) for p in procs])
+        watchdog = threading.Timer(FIRST_BYTE_WAIT, lambda: job["sent"] == 0 and [kill_tree(p) for p in procs])
         watchdog.daemon = True
         watchdog.start()
         fd = top.stdout.fileno()
@@ -2941,7 +3010,9 @@ if __name__ == "__main__":
     egress_proxy()   # start the egress filter before any yt-dlp run
     if not WORKER_KEY:
         log("WORKER_KEY is not set: Worker-only features (/api/visit, X-ED-Client) are off")
-    srv =ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    if IS_WIN:   # on Windows "reuse address" would let a second copy share the port instead of failing
+        ThreadingHTTPServer.allow_reuse_address = False
+    srv = ThreadingHTTPServer((BIND_HOST, PORT), Handler)
     srv.daemon_threads = True
     log("errordownloads running on port", PORT)
     try:
