@@ -66,13 +66,10 @@ SITEMAP = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.si
            % (SITE_URL, SITE_URL, SITE_URL)).encode()
 import gzip  # noqa: E402
 import hmac  # noqa: E402
-INDEX_GZ = gzip.compress(INDEX, 9)   # the page is sent compressed: about 4x smaller, so it opens faster on phones
 import hashlib  # noqa: E402
 import struct  # noqa: E402
 import zipfile  # noqa: E402
 import zlib  # noqa: E402
-# Browsers keep a copy of the page and only re-download it when it has changed (much faster repeat visits).
-INDEX_ETAG = '"%s"' % hashlib.sha256(INDEX).hexdigest()[:20]
 
 
 # ---------- extra pages: privacy policy and terms of service ----------
@@ -192,7 +189,7 @@ MANIFEST = json.dumps({
 
 SW_JS = b"""// errordownloads service worker: lets the site be installed as an app, and shows the last copy of the
 // page when the phone is offline. It never stores downloads or API answers.
-const C = 'ed-v1';
+const C = 'ed-v2';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.add('/')).catch(() => {})); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
@@ -203,6 +200,14 @@ self.addEventListener('fetch', e => {
     if (home && res.ok) { const copy = res.clone(); caches.open(C).then(c => c.put('/', copy)); }
     return res;
   }).catch(() => caches.match('/')));
+});
+// "Tell me when it's ready": tapping the notification brings the page back (or opens it again)
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(ws => {
+    const mine = ws.find(w => new URL(w.url).origin === self.location.origin && 'focus' in w);
+    return mine ? mine.focus() : self.clients.openWindow('/');
+  }));
 });
 """
 
@@ -236,6 +241,7 @@ TOO_BIG_MSG = "This video is too big to download here (the limit is %sB)." % MAX
 SLOW_MSG = "This download took too long (over %d hours) and was stopped." % (MAX_JOB_SECONDS // 3600) \
     if MAX_JOB_SECONDS >= 3600 else "This download took too long and was stopped."
 DISK_MSG = "The server ran out of storage space, so this download was stopped. Please try again later."
+STOP_MSG = "Stopped."     # the visitor pressed Stop (see cancel_job)
 
 
 def size_bytes(v):
@@ -507,7 +513,7 @@ class RetryRun:
     def __init__(self, cmd, out_path, err_path, url, fast=None):
         self.cmd, self.out, self.err = cmd, out_path, err_path
         self.returncode, self.cur, self.killed, self.used = None, None, False, None
-        self.is_yt, self.t0 = False, time.time()
+        self.is_yt, self.t0, self.url = False, time.time(), url or ""
         # kept outside every download folder so it can never be served to a visitor
         os.makedirs(CK_DIR, mode=0o700, exist_ok=True)
         self.cookie_copy = os.path.join(CK_DIR, uuid.uuid4().hex + ".txt")
@@ -576,6 +582,8 @@ class RetryRun:
                     os.remove(self.cookie_copy)
                 except OSError:
                     pass
+                if rc != 0 and not self.killed:
+                    note_ytdlp_error(err, self.url)
                 if self.is_yt:   # YouTube: how long it took and which way worked (to keep it fast)
                     log("YouTube %s in %.1fs via %s %s%s" % ("ok" if rc == 0 else "failed", time.time() - self.t0,
                         "WARP" if a[0] else "direct", a[1] or "default client", " + cookies" if a[2] else ""))
@@ -610,13 +618,16 @@ class Queued:
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
-        got = self.gate.acquire(timeout=self.wait)
+        # wait for a turn in short steps, so a job stopped while waiting leaves the line within a second
+        end, got = time.time() + self.wait, False
+        while not got and not self.killed and time.time() < end:
+            got = self.gate.acquire(timeout=min(1.0, max(0.01, end - time.time())))
         with lock:
             waiting[self.kind] -= 1
         if not got or self.killed:
             if got:
                 self.gate.release()
-            else:
+            elif not self.killed:
                 try:
                     with open(self.err_path, "a", encoding="utf-8") as f:
                         f.write("\nERROR: " + BUSY + "\n")
@@ -655,7 +666,7 @@ class Queued:
 
 
 def kill_tree(proc):
-    if isinstance(proc, (RetryRun, Queued)):
+    if isinstance(proc, (RetryRun, Queued, ThreadJob)):
         return proc.kill_all()
     if proc and proc.poll() is None:
         try:
@@ -689,19 +700,95 @@ def limit_error(text):
     return None
 
 
-def last_error(text):
-    lines = [l for l in text.splitlines() if l.strip()]
+# What went wrong, in plain words. yt-dlp's own messages are written for programmers (they mention command
+# options, cookies files and bug reports), so each known cause gets one clear sentence and a short "kind" the page
+# uses to add a hint. Checked in order, the most specific first; the first rule that matches wins.
+ERROR_RULES = [(re.compile(p, re.I), kind, msg) for p, kind, msg in [
+    (r"Requested format is not available", "format",
+     "This format isn't available for this video. Try MP4 or MKV, or a different resolution."),
+    (r"DRM protected", "drm",
+     "This video is copy-protected (DRM) by the site, so it can't be downloaded. Other videos will still work."),
+    (re.escape(BUSY), "busy", BUSY),
+    (r"confirm your age|age[- ]restricted|inappropriate for some users|age verification", "age",
+     "This video is age-restricted: the site only shows it to a signed-in account. errordownloads never asks for "
+     "your login, so it can't be saved here."),
+    (r"Sign in to confirm|not a bot|page needs to be reloaded|helps protect our community|"
+     r"\[youtube[^\]]*\].*HTTP Error (403|429)", "blocked",
+     "YouTube is busy blocking our server for this video right now. Please try again in a minute or two."),
+    (r"Private video|This video is private|video is private|account is private|This post is private", "private",
+     "This video is private, so only the people its owner chose can see it. It can't be downloaded here."),
+    (r"members[- ]only|Join this channel|channel's members|available to members", "members",
+     "This video is only for the channel's paying members, so it can't be downloaded here."),
+    (r"Premieres in|Premiere will begin|live event will begin|will begin in|stream has not started|"
+     r"is upcoming|not started yet", "not_started",
+     "This premiere or live stream hasn't started yet, so there is nothing to download. Try again later."),
+    (r"available in your country|geo.?restrict|blocked it in your country|not available in your (region|location)|"
+     r"from your location", "region",
+     "The site blocks this video in the country our server is in, so it can't be downloaded here."),
+    (r"empty media response|login required|requires? (a )?login|log ?in to|logged[- ]in|requires authentication|"
+     r"authentication is required|rate-limit reached or login|--cookies|--username|--netrc", "needs_login",
+     "The site only shows this post to signed-in visitors, or it is private. Only public posts can be downloaded here."),
+    (r"unable to obtain file audio codec|no audio stream|does not contain any (audio )?stream|"
+     r"Output file #0 does not contain", "no_audio",
+     "This video has no sound, so there is no audio to save. Choose Video instead."),
+    (r"No video could be found in this (tweet|post)|no video in this post|No media found|No video formats found|"
+     r"There is no video|is not a video|This post does not contain", "no_video",
+     "There's no video in this post. If it has photos, you can save them instead."),
+    (r"HTTP Error 410|signature (has )?expired|URL signature|(link|url|token) (has )?expired|has expired", "expired",
+     "This link has expired. Go back to the video and copy a fresh link."),
+    (r"Video unavailable|This video is unavailable|has been removed|been deleted|HTTP Error 404|does not exist|"
+     r"no longer available", "gone",
+     "This video isn't available any more. It may have been removed, or the link is wrong."),
+    (r"Unsupported URL", "not_video_page",
+     "This link is a web page, not a video. Open the video itself and copy its link."),
+    (r"HTTP Error (403|429|5\d\d)|Too Many Requests|Forbidden", "refused",
+     "The site refused our request or is busy right now. Please try again in a few minutes."),
+    (r"timed out|Read timed out|Connection (reset|refused|aborted)|Temporary failure in name resolution|"
+     r"Name or service not known|getaddrinfo|CERTIFICATE_VERIFY_FAILED|\bSSL|Network is unreachable|"
+     r"Remote end closed|IncompleteRead|Unable to download (webpage|API page|JSON)", "network",
+     "The site took too long or couldn't be reached safely. Please try again."),
+]]
+ERROR_GENERIC = "Couldn't download from this link. Please check the link and try again."
+
+
+def _clean_error(line):
+    """Last resort for a cause we don't know: the site's own words, without command options, links,
+    bug-report advice or Python internals, and short."""
+    line = re.sub(r"^ERROR:\s*", "", line.strip())
+    line = re.sub(r"^\[[^\]]+\]\s*([\w-]+:\s+)?", "", line)            # "[Instagram] C0abc: "
+    line = re.sub(r"\s*\((caused by|<).*$", "", line, flags=re.S)       # "(caused by SSLError(...))"
+    line = re.sub(r"\b\w+(Error|Exception)\(.*$", "", line)            # Python exception reprs
+    keep = []
+    for s in re.split(r"(?<=[.!?;])\s+", line):
+        if re.search(r"cookies|--[a-z]|report this issue|bug report|yt-dlp|github|https?:|issue tracker|"
+                     r"Confirm you are|\bFAQ\b", s, re.I):
+            continue
+        keep.append(s)
+    line = re.sub(r"https?://\S+|www\.\S+", "", " ".join(keep))
+    line = re.sub(r"\s{2,}", " ", line).strip(" :;,-")
+    if len(line) < 8:
+        return ERROR_GENERIC
+    return line[:197].rstrip() + "..." if len(line) > 200 else line
+
+
+def error_info(text):
+    """(message for the visitor, kind) for yt-dlp's error output."""
+    lines = [l for l in (text or "").splitlines() if l.strip()]
     errs = [l for l in lines if l.startswith("ERROR")]
-    line = errs[-1] if errs else (lines[-1] if lines else "Could not process this link.")
-    if "Requested format is not available" in line:
-        return "This format isn't available for this video. Try MP4 or MKV, or a different resolution."
-    if "Sign in to confirm" in line or "not a bot" in line:
-        return "YouTube is busy blocking our server for this video right now. Please try again in a minute or two."
-    if "DRM protected" in line:
-        return "This video is copy-protected (DRM) by the site, so it can't be downloaded. Other videos will still work."
-    line = re.sub(r"^ERROR:\s*", "", line)
-    line = re.sub(r"^\[[^\]]+\]\s*", "", line)
-    return line[:300] + ("..." if len(line) > 300 else "")
+    line = errs[-1] if errs else (lines[-1] if lines else "")
+    if not line:
+        return ERROR_GENERIC, "other"
+    for rx, kind, msg in ERROR_RULES:
+        if rx.search(line):
+            return msg, kind
+    for rx, kind, msg in ERROR_RULES:      # the cause is sometimes in an earlier error line
+        if any(rx.search(l) for l in errs[:-1]):
+            return msg, kind
+    return _clean_error(line), "other"
+
+
+def last_error(text):
+    return error_info(text)[0]
 
 
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
@@ -1024,14 +1111,34 @@ def net_ok(sel):
     return "/".join(c.replace("+", NET_OK + "+") + NET_OK for c in sel.split("/"))
 
 
+AUDIO_FMTS = ("mp3", "m4a", "orig", "opus")
+# A language code: "en", "pt-BR", "zh-Hans", "en-orig". Used for sound and caption languages.
+LANG_RE = r"[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?"
+
+
+def with_lang(choice, lang):
+    """'bv*+ba' -> 'bv*+ba[language^=hi]' (the sound track in that language)."""
+    return choice + "[language^=%s]" % lang if lang else choice
+
+
 def quality_args(o):
     has_aq = bool(re.fullmatch(r"\d{2,3}", o["aq"]))
-    if o["q"] == "audio" or o["fmt"] in ("mp3", "m4a"):
+    lang = o.get("alang") if re.fullmatch(LANG_RE, o.get("alang") or "") else ""
+    if o["q"] == "audio" or o["fmt"] in AUDIO_FMTS:
+        def sel(*choices):   # the chosen sound language first, then the usual choices
+            return net_ok("/".join(([with_lang(choices[0], lang)] if lang else []) + list(choices)))
+        if o["fmt"] == "orig":
+            # the sound exactly as the site has it (M4A or Opus): no re-encoding, fastest and no quality loss
+            return ["-f", sel("ba", "b"), "-x", "--audio-format", "best"]
+        if o["fmt"] == "opus":
+            # Opus sources (most YouTube sound) are copied as they are; others are converted
+            return ["-f", sel("ba[acodec^=opus]", "ba", "b"), "-x", "--audio-format", "opus"] + \
+                (["--audio-quality", o["aq"] + "K"] if has_aq else [])
         if o["fmt"] == "m4a":
             if has_aq:
-                return ["-f", net_ok("ba[acodec^=opus]/ba/b"), "-x", "--audio-format", "m4a", "--audio-quality", o["aq"] + "K"]
-            return ["-f", net_ok("ba[ext=m4a]/ba/b"), "-x", "--audio-format", "m4a", "--audio-quality", "0"]
-        return ["-f", net_ok("ba/b"), "-x", "--audio-format", "mp3", "--audio-quality", (o["aq"] + "K") if has_aq else "0"]
+                return ["-f", sel("ba[acodec^=opus]", "ba", "b"), "-x", "--audio-format", "m4a", "--audio-quality", o["aq"] + "K"]
+            return ["-f", sel("ba[ext=m4a]", "ba", "b"), "-x", "--audio-format", "m4a", "--audio-quality", "0"]
+        return ["-f", sel("ba", "b"), "-x", "--audio-format", "mp3", "--audio-quality", (o["aq"] + "K") if has_aq else "0"]
 
     sort = []
     if re.fullmatch(r"\d{3,4}", o["q"]):
@@ -1041,6 +1148,8 @@ def quality_args(o):
         if has_aq:
             sort.append("abr:" + o["aq"])
         f = "bv*/b" if o["mute"] else "bv*+ba[acodec^=mp4a]/bv*+ba/b" if o.get("tv") else "bv*+ba/b"
+        if lang and not o["mute"]:   # TV / USB: the sound is copied as it is, so the language must be AAC too
+            f = with_lang("bv*+ba" + ("[acodec^=mp4a]" if o.get("tv") else ""), lang) + "/" + f
         return ["-f", net_ok(f), "--merge-output-format", "mkv", "-S", ",".join(sort)]
     if re.fullmatch(r"\d{1,3}", o["fps"]):
         sort.append("fps:" + o["fps"])
@@ -1059,6 +1168,10 @@ def quality_args(o):
         af = "[acodec^=mp4a]"
     with_audio = "" if o["mute"] else "+ba" + af
     choices = []
+    if lang and not o["mute"]:      # the chosen sound language first, the usual choices after it
+        if o["hdr"] == "hdr":
+            choices.append(with_lang("bv*" + vf + "[dynamic_range!=SDR]" + with_audio, lang))
+        choices.append(with_lang("bv*" + vf + with_audio, lang))
     if o["hdr"] == "hdr":
         choices.append("bv*" + vf + "[dynamic_range!=SDR]" + with_audio)
     choices.append("bv*" + vf + with_audio)
@@ -1119,10 +1232,35 @@ def extra_args(qs, fmt):
     return a
 
 
-def sub_args(lang, auto):
-    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,30}", lang or ""):
+SUBS_MAX = 5          # most caption languages one download may ask for
+SUB_EXTS = (".srt", ".vtt", ".ass", ".ssa", ".lrc", ".ttml", ".srv1", ".srv2", ".srv3", ".json3")
+
+
+def sub_langs(value):
+    """'en,pt-BR' -> ['en', 'pt-BR']. Each must be a language code; anything else is dropped. None if too many."""
+    codes = [c.strip() for c in (value or "").split(",") if c.strip()]
+    if len(codes) > SUBS_MAX:
+        return None
+    out = []
+    for c in codes:
+        if re.fullmatch(LANG_RE, c) and c not in out:
+            out.append(c)
+    return out
+
+
+def sub_args(lang, auto, mode="embed"):
+    """Captions in up to SUBS_MAX languages. mode: embed (a track inside the video), files (separate .srt
+    files next to the video, which every player and TV can show) or both."""
+    codes = sub_langs(lang)
+    if not codes:
         return []
-    return ["--write-auto-subs" if auto == "1" else "--write-subs", "--sub-langs", lang, "--embed-subs"]
+    mode = mode if mode in ("embed", "files", "both") else "embed"
+    a = ["--write-subs"] + (["--write-auto-subs"] if auto == "1" else []) + ["--sub-langs", ",".join(codes)]
+    if mode in ("files", "both"):
+        a += ["--convert-subs", "srt"]
+    if mode in ("embed", "both"):
+        a += ["--embed-subs"]
+    return a
 
 
 def caption_list(subs_json, auto_json, video_lang):
@@ -1136,7 +1274,7 @@ def caption_list(subs_json, auto_json, video_lang):
             continue
         codes = set(obj.keys())
         for code, tracks in obj.items():
-            if code == "live_chat":
+            if code == "live_chat" or not re.fullmatch(LANG_RE, code):
                 continue
             if auto:
                 is_orig = code.endswith("-orig")
@@ -1160,7 +1298,9 @@ def caption_list(subs_json, auto_json, video_lang):
 # Recent lookups are remembered for a while: looking up the same link again is instant, and the
 # download reuses the saved details instead of asking the site a second time (much faster).
 INFO_TTL = 25 * 60
-info_cache = {}   # url -> {"t", "payload", "json", "attempt"}
+# (url, item) -> {"t", "payload", "json", "attempt"}. Lookups are stored as item 0 (the link as it is); a download
+# of one video of a post (item N) never uses them, so it can't get another video's details.
+info_cache = {}
 
 
 class Finished:
@@ -1170,9 +1310,9 @@ class Finished:
         return 0
 
 
-def cached_info(url):
+def cached_info(url, item=0):
     with lock:
-        hit = info_cache.get(url)
+        hit = info_cache.get((url, item))
     if hit and time.time() - hit["t"] < INFO_TTL:
         return hit
     return None
@@ -1192,16 +1332,158 @@ def active_for(table, ip):
 
 
 BATCH_MAX = 15   # most videos one batch / playlist may hold
+LIST_MAX = 50    # most videos a playlist / channel listing shows to pick from (listing is light)
+POST_MAX = 20    # most videos listed from one post (X post, carousel, gallery)
+ITEM_MAX = POST_MAX   # highest "item" (video number in a post) a download may ask for
 
 
-def start_info(url, ip="", playlist=False):
+# ---------- what kind of link is it? ----------
+# Before any yt-dlp run, popular sites' links are sorted into "one video", "a playlist" or "a profile / channel /
+# feed page". A profile link can't be saved as one video, and sending it to yt-dlp only takes a slot on the small
+# server (a YouTube channel link even made it start the channel's live stream), so it gets a clear answer at once.
+# Unknown links still go to yt-dlp: only pages that are clearly not one video are stopped here.
+# Each pattern is tested on the link's path plus "?query", case-sensitive, and is written so that Python and
+# JavaScript read it the same way (the page gets this same table, see SITES_JSON).
+#   host: the site and all its subdomains (the longest matching host wins)
+#   v: one video / post, l: a list (playlist, album), g: another page (home, search, feed), p: a profile / channel
+#   (tested in that order)
+#   lists: its profile links can be listed in the batch box ("Get the latest videos")
+#   audio: a sound-only site (the badge says "track", not "video")
+_SEG = r"[^/?#]+"
+SITE_HOSTS = [
+    {"host": "youtube.com", "name": "YouTube", "lists": True,
+     "v": r"^/((watch/?)?\?(.*&)?v=[\w-]{6,}|shorts/[\w-]{5,}|live/[\w-]{5,}|embed/[\w-]{5,}|v/[\w-]{5,})",
+     "l": r"^/(playlist/?\?(.*&)?list=[\w-]+|(@|channel/|c/|user/)" + _SEG + r"/(videos|shorts|streams|podcasts|releases)/?(\?|$))",
+     "p": r"^/(@|channel/|c/|user/)" + _SEG + r"(/(featured|about|community|playlists|posts|store|search))?/?(\?|$)",
+     "g": r"^/((feed|results|gaming|premium|hashtag)(/|\?|$)|\?|$)"},
+    {"host": "youtu.be", "name": "YouTube", "v": r"^/[\w-]{6,}"},
+    {"host": "x.com", "name": "X", "v": r"^/(" + _SEG + r"/status(es)?/\d+|i/(web/)?status/\d+)",
+     "g": r"^/(home|explore|search|notifications|messages|settings|i)?/?(\?|$)",
+     "p": r"^/\w{1,15}(/(media|with_replies|likes|highlights|articles))?/?(\?|$)"},
+    {"host": "twitter.com", "name": "X", "v": r"^/(" + _SEG + r"/status(es)?/\d+|i/(web/)?status/\d+)",
+     "g": r"^/(home|explore|search|notifications|messages|settings|i)?/?(\?|$)",
+     "p": r"^/\w{1,15}(/(media|with_replies|likes|highlights))?/?(\?|$)"},
+    {"host": "instagram.com", "name": "Instagram", "v": r"^/([\w.]+/)?(p|reels?|tv)/[\w-]{5,}",
+     "g": r"^/((explore|accounts|direct|reels)(/|\?|$)|\?|$)",
+     "p": r"^/[\w.]{1,30}(/(tagged|saved|reels))?/?(\?|$)"},
+    {"host": "reddit.com", "name": "Reddit", "v": r"^/((r|u|user)/" + _SEG + r"/(comments|s)/\w+|comments/\w+)",
+     "p": r"^/(user|u)/" + _SEG + r"(/(submitted|overview|posts))?/?(\?|$)",
+     "g": r"^/(r/" + _SEG + r"(/(hot|new|top|rising|controversial))?/?|(best|hot|new|top|rising|popular|search)/?)?(\?|$)"},
+    {"host": "redd.it", "name": "Reddit", "v": r"^/\w+"},
+    {"host": "vimeo.com", "name": "Vimeo", "v": r"^/(.*/)?\d{5,}(/[0-9a-f]{6,})?/?(\?|$)",
+     "l": r"^/(showcase|album)/\d+/?(\?|$)",
+     "p": r"^/(?!(channels|categories|watch|ondemand|features|upload|search|showcase|album|groups|blog|help)(/|\?|$))[A-Za-z][\w-]*/?(\?|$)"},
+    {"host": "tiktok.com", "name": "TikTok", "v": r"^/(@" + _SEG + r"/(video|photo)/\d+|v/\d+|t/\w+|embed(/v2)?/\d+)",
+     "p": r"^/@" + _SEG + r"/?(\?|$)",
+     "g": r"^/((foryou|following|explore|discover|tag|search|live)(/|\?|$)|\?|$)"},
+    {"host": "vm.tiktok.com", "name": "TikTok", "v": r"^/\w+"},
+    {"host": "vt.tiktok.com", "name": "TikTok", "v": r"^/\w+"},
+    {"host": "facebook.com", "name": "Facebook",
+     "v": r"^/(watch/?\?(.*&)?v=\d+|reel/\d+|share/[vrp]/[\w-]+|" + _SEG + r"/(videos|posts)/|video\.php|story\.php|"
+          r"permalink\.php|groups/" + _SEG + r"/(permalink|posts)/|watch/live)",
+     "p": r"^/(profile\.php\?(?!.*\b(v|story_fbid)=)|(?!(watch|reel|reels|share|groups|events|marketplace|gaming|photo|"
+          r"video|story|permalink|login|help|pages|hashtag)(/|\?|\.|$))[\w.-]{3,}/?(\?|$))",
+     "g": r"^/((watch|reels|marketplace|gaming|events)/?|\?|$)"},
+    {"host": "fb.watch", "name": "Facebook", "v": r"^/[\w-]+"},
+    {"host": "clips.twitch.tv", "name": "Twitch", "v": r"^/[\w-]+"},
+    {"host": "twitch.tv", "name": "Twitch", "v": r"^/(" + _SEG + r"/clip/[\w-]+|videos/\d+)",
+     "p": r"^/(?!(directory|videos|settings|search|downloads|p)(/|\?|$))\w{3,25}(/(videos|clips|about|schedule))?/?(\?|$)",
+     "g": r"^/(directory(/.*)?|search)?/?(\?|$)"},
+    {"host": "streamable.com", "name": "Streamable", "v": r"^/(e/|o/)?[A-Za-z0-9]{4,}/?(\?|$)"},
+    {"host": "tumblr.com", "name": "Tumblr", "v": r"^/(post/\d+|" + _SEG + r"/\d+|video/)",
+     "p": r"^/(?!(dashboard|explore|search|tagged|settings|login|register)(/|\?|$))[\w-]+/?(\?|$)"},
+    {"host": "linkedin.com", "name": "LinkedIn", "v": r"^/(posts/|feed/update/|embed/feed/update/|learning/)",
+     "p": r"^/(in|company|school)/" + _SEG + r"(/(posts|recent-activity)(/.*)?)?/?(\?|$)",
+     "g": r"^/(feed)?/?(\?|$)"},
+    {"host": "rumble.com", "name": "Rumble", "v": r"^/(v[\w]+-[^/?#]*\.html|embed/[\w.-]+)",
+     "p": r"^/(c|user)/" + _SEG + r"/?(\?|$)"},
+    {"host": "bilibili.com", "name": "Bilibili", "v": r"^/(video/(BV\w+|av\d+)|bangumi/play/)",
+     "g": r"^/?(\?|$)"},
+    {"host": "space.bilibili.com", "name": "Bilibili", "p": r"^/\d+"},
+    {"host": "b23.tv", "name": "Bilibili", "v": r"^/[\w-]+"},
+    {"host": "snapchat.com", "name": "Snapchat", "v": r"^/((@" + _SEG + r"/)?spotlight/[\w-]+)",
+     "p": r"^/(add/" + _SEG + r"|@" + _SEG + r")/?(\?|$)"},
+    {"host": "pinterest.com", "name": "Pinterest", "v": r"^/pin/[\w-]+",
+     "g": r"^/((ideas|search|today|business)(/|\?|$)|\?|$)",
+     "p": r"^/(?!(pin|ideas|search|today|business)(/|\?|$))[\w.-]+(/[\w.-]+)?/?(\?|$)"},
+    {"host": "pin.it", "name": "Pinterest", "v": r"^/\w+/?(\?|$)"},
+    {"host": "bsky.app", "name": "Bluesky", "v": r"^/profile/" + _SEG + r"/post/\w+",
+     "p": r"^/profile/" + _SEG + r"(/(feed|lists|media|likes|replies)(/.*)?)?/?(\?|$)",
+     "g": r"^/(search|notifications|feeds)?/?(\?|$)"},
+    {"host": "flickr.com", "name": "Flickr", "v": r"^/photos/" + _SEG + r"/\d+",
+     "l": r"^/photos/" + _SEG + r"/(albums|sets)/\d+",
+     "p": r"^/(photos|people)/" + _SEG + r"(/(albums|sets|favorites|galleries))?/?(\?|$)"},
+    {"host": "flic.kr", "name": "Flickr", "v": r"^/p/\w+"},
+    {"host": "dailymotion.com", "name": "Dailymotion", "v": r"^/(video/[a-zA-Z0-9]+|embed/video/)",
+     "l": r"^/playlist/\w+",
+     "p": r"^/(?!(video|playlist|embed|search|signin|us|explore)(/|\?|$))[\w-]+/?(\?|$)"},
+    {"host": "dai.ly", "name": "Dailymotion", "v": r"^/\w+"},
+    {"host": "soundcloud.com", "name": "SoundCloud", "audio": True,
+     "l": r"^/" + _SEG + r"/sets/" + _SEG,
+     "p": r"^/(?!(discover|search|charts|stream|upload|you|pages|terms-of-use)(/|\?|$))" + _SEG +
+          r"(/(tracks|albums|reposts|likes|popular-tracks|sets|followers|following))?/?(\?|$)",
+     "v": r"^/(?!(discover|search|charts|stream|upload|you|pages)(/|\?|$))" + _SEG + r"/(?!(sets|tracks|albums|reposts|likes|popular-tracks|followers|following)(/|\?|$))" + _SEG},
+    {"host": "on.soundcloud.com", "name": "SoundCloud", "audio": True, "v": r"^/\w+"},
+]
+_SITE_RX = [(h["host"], h, {k: re.compile(h[k], re.ASCII) for k in ("v", "l", "p", "g") if h.get(k)})
+            for h in sorted(SITE_HOSTS, key=lambda h: -len(h["host"]))]
+MEDIA_EXT_RE = re.compile(r"\.(mp4|m4v|mov|webm|mkv|avi|flv|m3u8|mpd|mp3|m4a|aac|ogg|opus|wav|flac)$", re.I)
+
+
+def classify_link(url):
+    """{"site": name or "", "kind": video | playlist | profile | page | file | unknown, "lists": bool}"""
+    try:
+        p = urllib.parse.urlsplit((url or "").strip())
+        host = (p.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return {"site": "", "kind": "unknown", "lists": False}
+    target = (p.path or "/") + ("?" + p.query if p.query else "")
+    for suffix, h, rx in _SITE_RX:
+        if host == suffix or host.endswith("." + suffix):
+            for key, kind in (("v", "video"), ("l", "playlist"), ("g", "page"), ("p", "profile")):
+                if key in rx and rx[key].search(target):
+                    return {"site": h["name"], "kind": kind, "lists": bool(h.get("lists"))}
+            return {"site": h["name"], "kind": "unknown", "lists": False}
+    if MEDIA_EXT_RE.search(p.path or ""):
+        return {"site": "", "kind": "file", "lists": False}
+    return {"site": "", "kind": "unknown", "lists": False}
+
+
+# the same table for the page's link badge (see index.html, /*SITES*/), so the two never drift apart
+SITES_JSON = json.dumps([{k: h[k] for k in ("host", "name", "v", "l", "p", "g", "lists", "audio") if h.get(k)} for h in SITE_HOSTS],
+                        separators=(",", ":")).replace("</", "<\\/")
+INDEX = INDEX.replace(b"/*SITES*/[]", SITES_JSON.encode("utf-8"), 1)
+INDEX_GZ = gzip.compress(INDEX, 9)   # the page is sent compressed: about 4x smaller, so it opens faster on phones
+# Browsers keep a copy of the page and only re-download it when it has changed (much faster repeat visits).
+INDEX_ETAG = '"%s"' % hashlib.sha256(INDEX).hexdigest()[:20]
+
+
+def not_one_video(c):
+    """The 422 answer for a profile, channel or site page (no yt-dlp run)."""
+    if c["kind"] == "page":
+        msg = "This link is a list or feed page%s, not one video. Open the video you want and copy its link." % (
+            " on " + c["site"] if c["site"] else "")
+    else:
+        msg = "This is a %s profile or channel page, not one video. Open one video and copy its link." % (
+            c["site"] or "site's")
+    return 422, {"error": msg, "kind": "profile", "site": c["site"], "lists": c["lists"] and c["kind"] == "profile"}
+
+
+def start_info(url, ip="", playlist=False, post=False):
     if not valid_url(url):
         return 400, {"error": "Please enter a valid public http(s) link."}
+    c = classify_link(url)
+    if c["kind"] == "page" or (c["kind"] == "profile" and not (playlist and c["lists"])):
+        return not_one_video(c)
+    if playlist and c["kind"] == "profile" and c["site"] == "YouTube":
+        # a channel's home page lists its tabs, not its videos: ask for the Videos tab
+        p = urllib.parse.urlsplit(url)
+        url = urllib.parse.urlunsplit((p.scheme, p.netloc, re.sub(r"(/(featured|about|community|playlists|posts|store|search))?/?$", "", p.path) + "/videos", "", ""))
     jid = uuid.uuid4().hex
     hit = None if playlist else cached_info(url)
     if hit:
         with lock:
-            info_jobs[jid] = {"proc": Finished(), "out": "", "err": "", "finished": None, "cached": hit["payload"]}
+            info_jobs[jid] = {"proc": Finished(), "out": "", "err": "", "finished": None, "cached": hit["payload"], "ip": ip}
         return 200, {"id": jid}
     if not rate_ok(ip, "lookup"):
         return 429, {"error": "You're checking links very fast. Please wait a few minutes and try again."}
@@ -1211,14 +1493,17 @@ def start_info(url, ip="", playlist=False):
         return 503, {"error": BUSY}
     out, err = os.path.join(WORK, jid + ".info.out"), os.path.join(WORK, jid + ".info.err")
     cmd = YTDLP + COMMON + ["--playlist-items", "1",
-                            "--print", "%(.{title,thumbnail,duration_string,uploader,extractor_key,webpage_url,language})j",
-                            "--print", "%(formats.:.{height,fps,vcodec,acodec,abr,ext,dynamic_range,filesize,filesize_approx})j",
+                            "--print", "%(.{title,thumbnail,duration_string,uploader,extractor_key,webpage_url,language,"
+                                       "playlist_count,playlist_index})j",
+                            "--print", "%(formats.:.{height,fps,vcodec,acodec,abr,ext,dynamic_range,filesize,filesize_approx,"
+                                       "language,format_note})j",
                             "--print", "%(subtitles)j",
                             "--print", "%(automatic_captions)j",
                             "--print", "%()j", "--", url]
     if playlist:
         # just the list of videos (titles, links, lengths): quick and light, nothing is downloaded
-        cmd = YTDLP + ["--yes-playlist", "--flat-playlist", "--playlist-end", str(BATCH_MAX), "-J",
+        # (a post with several videos lists at most POST_MAX; a playlist or channel shows its latest LIST_MAX)
+        cmd = YTDLP + ["--yes-playlist", "--flat-playlist", "--playlist-end", str(POST_MAX if post else LIST_MAX), "-J",
                        "--no-warnings", "--encoding", "utf-8", "--socket-timeout", "20", "--", url]
     proc = Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 240)  # takes the lock itself
     with lock:
@@ -1227,7 +1512,23 @@ def start_info(url, ip="", playlist=False):
     return 200, {"id": jid}
 
 
-def playlist_payload(text):
+def _thumb(e):
+    """A small http(s) picture for a list entry, or ''."""
+    best = ""
+    for t in (e.get("thumbnails") or [])[::-1] if isinstance(e.get("thumbnails"), list) else []:
+        u = t.get("url") if isinstance(t, dict) else None
+        if isinstance(u, str) and re.match(r"https?://", u) and len(u) < 1000:
+            w = t.get("width") or 0
+            if not best or (isinstance(w, int) and 0 < w <= 480):
+                best = u
+            if isinstance(w, int) and 0 < w <= 480:
+                break
+    if not best and isinstance(e.get("thumbnail"), str) and re.match(r"https?://", e["thumbnail"]):
+        best = e["thumbnail"][:1000]
+    return best
+
+
+def playlist_payload(text, src_url=""):
     try:
         data = json.loads(text)
     except ValueError:
@@ -1238,7 +1539,7 @@ def playlist_payload(text):
     if not isinstance(entries, list):
         entries = [data]   # a single video, not a playlist
     out = []
-    for e in entries[:BATCH_MAX]:
+    for i, e in enumerate(entries[:LIST_MAX]):
         if not isinstance(e, dict):
             continue
         u = e.get("webpage_url") or e.get("url") or ""
@@ -1250,9 +1551,20 @@ def playlist_payload(text):
             dur = float(e.get("duration") or 0)
         except (TypeError, ValueError):
             dur = 0.0
-        out.append({"url": u, "title": str(e.get("title") or u)[:200], "duration": dur})
-    return {"playlist": True, "title": str(data.get("title") or "")[:200], "entries": out,
-            "max": BATCH_MAX, "long": LONG_SECONDS}
+        idx = e.get("playlist_index")
+        out.append({"url": str(u)[:2000], "title": str(e.get("title") or u)[:200], "duration": dur,
+                    "index": idx if isinstance(idx, int) and 0 < idx <= LIST_MAX else i + 1, "thumb": _thumb(e)})
+    # The videos of one post (an X post, a carousel, a gallery) share the post's link: each is picked by its
+    # number in the post ("item"), so the download gets the right one.
+    urls = {x["url"] for x in out}
+    post = len(out) > 1 and (len(urls) == 1 or (src_url and src_url in urls))
+    for x in out:
+        if post:
+            x["url"] = src_url or x["url"]
+            if x["index"] <= ITEM_MAX:
+                x["item"] = x["index"]
+    return {"playlist": True, "post": bool(post), "title": str(data.get("title") or "")[:200], "entries": out,
+            "max": BATCH_MAX, "long": LONG_SECONDS, "cut": len(entries) >= LIST_MAX}   # cut: the list goes on
 
 
 def info_result(jid):
@@ -1260,6 +1572,10 @@ def info_result(jid):
         job = info_jobs.get(jid)
     if not job:
         return 404, {"error": "Lookup expired. Please try again."}
+    if job.get("cancelled"):
+        with lock:
+            info_jobs.pop(jid, None)
+        return 410, {"error": STOP_MSG, "kind": "stopped"}
     if "cached" in job:
         with lock:
             info_jobs.pop(jid, None)
@@ -1277,9 +1593,13 @@ def info_result(jid):
             pass
     code = job["proc"].returncode
     if code != 0 or not lines:
-        return 422, {"error": "No video was found at this link." if code == 0 else last_error(err_text)}
+        msg, kind = ("No video was found at this link.", "no_video") if code == 0 else error_info(err_text)
+        res = {"error": msg, "kind": kind}
+        if kind in ("no_video", "not_video_page", "needs_login") and photo_site(job["url"]):
+            res["photos_possible"] = True
+        return 422, res
     if job.get("playlist"):
-        payload = playlist_payload(lines[0])
+        payload = playlist_payload(lines[0], job["url"])
         if not payload or not payload["entries"]:
             return 422, {"error": "No videos were found at this link."}
         return 200, payload
@@ -1291,9 +1611,12 @@ def info_result(jid):
             return None
     meta = parse(0)
     video_lang = meta.get("language") if isinstance(meta, dict) else None
+    count = meta.get("playlist_count") if isinstance(meta, dict) else None
     payload = {"meta": meta, "formats": parse(1),
                "captions": caption_list(lines[2] if len(lines) > 2 else "", lines[3] if len(lines) > 3 else "", video_lang),
                "ai_subs": bool(GROQ_KEY)}
+    if isinstance(count, int) and count > 1:
+        payload["count"] = count     # a post with several videos: the page offers "Choose videos"
     jpath = None
     if len(lines) > 4 and lines[4].startswith("{"):
         jpath = os.path.join(WORK, "cache-" + uuid.uuid4().hex + ".info.json")
@@ -1309,8 +1632,8 @@ def info_result(jid):
         except (ValueError, TypeError, AttributeError):
             duration = 0.0
     with lock:
-        old = info_cache.get(job["url"])
-        info_cache[job["url"]] = {"t": time.time(), "payload": payload, "json": jpath, "attempt": job["proc"].used,
+        old = info_cache.get((job["url"], 0))
+        info_cache[(job["url"], 0)] = {"t": time.time(), "payload": payload, "json": jpath, "attempt": job["proc"].used,
                                   "duration": duration}
     if old:
         drop_cache_file(old["json"])
@@ -1327,6 +1650,16 @@ def start_download(qs, ip=""):
     url = qs.get("url", "")
     if not valid_url(url):
         return 400, {"error": "Please enter a valid public http(s) link."}
+    c = classify_link(url)
+    if c["kind"] in ("profile", "page"):   # a whole channel or feed would run for hours as one "video"
+        return not_one_video(c)
+    # item=N: the Nth video of a post with several videos (see playlist_payload)
+    item = qs.get("item", "")
+    if item and not (re.fullmatch(r"\d{1,2}", item) and 1 <= int(item) <= ITEM_MAX):
+        return 400, {"error": "Please choose the video from the list again."}
+    item = int(item) if item else 0
+    if sub_langs(qs.get("subs", "")) is None:
+        return 400, {"error": "Please choose at most %d caption languages." % SUBS_MAX}
     if not rate_ok(ip, "download"):
         return 429, {"error": "You're downloading very fast. Please wait a few minutes and try again."}
     if active_for(jobs, ip) >= PER_IP_ACTIVE:
@@ -1335,7 +1668,7 @@ def start_download(qs, ip=""):
         return 503, {"error": BUSY}
     o = {
         "q": pick(qs, "q", r"best|audio|\d{3,4}", "best"),
-        "fmt": pick(qs, "fmt", r"mp4|mkv|webm|mp3|m4a", "mp4"),
+        "fmt": pick(qs, "fmt", r"mp4|mkv|webm|mp3|m4a|orig|opus", "mp4"),
         "fps": pick(qs, "fps", r"best|\d{1,3}", "best"),
         "aq": pick(qs, "aq", r"best|\d{2,3}", "best"),
         "vc": pick(qs, "vc", r"h264|h265|vp9|av1", "auto"),
@@ -1343,8 +1676,9 @@ def start_download(qs, ip=""):
         "conv": qs.get("conv") == "1",
         "mute": qs.get("mute") == "1",
         "tv": qs.get("tv") == "1",
+        "alang": pick(qs, "alang", LANG_RE, ""),   # sound language (dubbed / multi-language videos)
     }
-    is_video = o["q"] != "audio" and o["fmt"] not in ("mp3", "m4a")
+    is_video = o["q"] != "audio" and o["fmt"] not in AUDIO_FMTS
     if not is_video:
         o["conv"] = False
         o["tv"] = False
@@ -1357,18 +1691,20 @@ def start_download(qs, ip=""):
     if o["fmt"] == "webm" and o["vc"] in ("h264", "h265"):
         o["vc"] = "vp9"
     # Long videos (2-4 hours are many GB) don't fit on the small free server: send them straight through.
-    hit = cached_info(url)
+    hit = cached_info(url, item)
     trimming = TIME_RE.fullmatch(qs.get("start", "")) or TIME_RE.fullmatch(qs.get("end", ""))
     if hit and hit["json"] and hit["attempt"] and not trimming and \
             (hit.get("duration", 0) > LONG_SECONDS or qs.get("long") == "1"):
-        return start_stream(o, hit)
+        return start_stream(o, hit, ip, url)
     if disk_free() < MIN_FREE_DISK:
         return 503, {"error": "The server's storage is nearly full right now. Please try again in a few minutes."}
     jid = uuid.uuid4().hex
     d = os.path.join(WORK, jid)
     os.makedirs(d)
     out, err = os.path.join(WORK, jid + ".out"), os.path.join(WORK, jid + ".err")
-    cmd = YTDLP + COMMON + ["--newline", "--no-mtime", "--trim-filenames", "120", "--concurrent-fragments", os.environ.get("FRAGMENTS", "4"),
+    common = COMMON if not item else \
+        [a for a in COMMON if a != "--no-playlist"] + ["--yes-playlist", "--playlist-items", str(item)]
+    cmd = YTDLP + common + ["--newline", "--no-mtime", "--trim-filenames", "120", "--concurrent-fragments", os.environ.get("FRAGMENTS", "4"),
                             "-P", d, "-o", "%(title)s [%(id)s].%(ext)s",
                             "--progress-template", "download:[P]%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
                             "--ffmpeg-location", os.path.dirname(FFMPEG) if os.path.isabs(FFMPEG) else FFMPEG]
@@ -1379,11 +1715,12 @@ def start_download(qs, ip=""):
     if ai and not rate_ok(ip, "ai"):
         shutil.rmtree(d, ignore_errors=True)
         return 429, {"error": "You've made a lot of AI captions. Please wait an hour, or download without AI captions."}
+    subs_mode = qs.get("subsmode") if qs.get("subsmode") in ("embed", "files", "both") else "embed"
     if is_video and not ai:
-        cmd += sub_args(qs.get("subs", ""), qs.get("subsAuto", ""))
+        cmd += sub_args(qs.get("subs", ""), qs.get("subsAuto", ""), subs_mode)
     cmd += extra_args(qs, o["fmt"])
     cmd += ["--", url]
-    hit = cached_info(url)
+    hit = cached_info(url, item)
     fast = None
     if hit and hit["json"] and hit["attempt"] and os.path.exists(hit["json"]):
         # private copy, so a newer lookup of the same link can't delete it mid-download
@@ -1396,6 +1733,7 @@ def start_download(qs, ip=""):
     job = {"proc": Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, fast), err, 900),
            "dir": d, "out": out, "err": err, "finished": None, "ip": ip,
            "source": None, "file": None, "lock": threading.Lock(), "srt": None,
+           "sub_files": is_video and not ai and subs_mode != "embed" and bool(sub_langs(qs.get("subs", ""))),
            "ai": {"state": "new", "percent": 0, "detail": "", "tr": qs.get("subs") == "ai-en", "note": None,
                   "burn": qs.get("aiburn") == "1"} if ai else None,
            "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None} if o["conv"] else None}
@@ -1441,12 +1779,38 @@ def stream_plan(info, o):
     vids = [f for f in fmts if _vc(f) != "none" and _ac(f) == "none"]
     auds = [f for f in fmts if _ac(f) != "none" and _vc(f) == "none"]
     both = [f for f in fmts if _vc(f) != "none" and _ac(f) != "none"]
+    lang = (o.get("alang") or "").lower()
+    tv = o.get("tv")
+
+    def first(lst, *tests):
+        """The tracks passing every test; if none, drop the tests from the end one at a time; else all."""
+        for n in range(len(tests), 0, -1):
+            hit = [f for f in lst if all(t(f) for t in tests[:n])]
+            if hit:
+                return hit
+        return lst
+
+    def aac(f):
+        return _ac(f).startswith("mp4a")
+
+    def h264(f):
+        return _vc(f).startswith(("avc1", "h264"))
+
+    def in_lang(f):
+        return str(f.get("language") or "").lower().startswith(lang)
+
+    # TV / USB needs H.264 video and AAC sound (see start_download): that comes before the chosen sound
+    # language, so a TV gets the language in AAC if there is one, else AAC in another language
+    if tv:
+        vids = first(vids, h264)
+        auds = first(auds, aac, *([in_lang] if lang else []))
+        both = first(both, h264, aac, *([in_lang] if lang else []))
+    elif lang:   # a chosen sound language: only tracks in it, when there are any
+        auds = first(auds, in_lang)
+        both = first(both, in_lang)
     cap = int(o["q"]) if o["q"].isdigit() else 99999
-    audio_only = o["q"] == "audio" or o["fmt"] in ("mp3", "m4a")
-    if o.get("tv"):   # TV / USB: only H.264 video and AAC sound (see start_download)
-        vids = [f for f in vids if _vc(f).startswith(("avc1", "h264"))] or vids
-        auds = [f for f in auds if _ac(f).startswith("mp4a")] or auds
-        both = [f for f in both if _vc(f).startswith(("avc1", "h264")) and _ac(f).startswith("mp4a")] or both
+    audio_only = o["q"] == "audio" or o["fmt"] in AUDIO_FMTS
+    if tv:
         cap = min(cap, 1080)
 
     def vpref(f):
@@ -1459,6 +1823,8 @@ def stream_plan(info, o):
 
     def apref(f):
         a = _ac(f)
+        if o["fmt"] == "orig":
+            return 0
         if o["fmt"] in ("mp4", "m4a", "mp3"):
             return 1 if a.startswith("mp4a") else 0
         return 1 if a.startswith(("opus", "vorbis")) else 0
@@ -1497,7 +1863,7 @@ def stream_plan(info, o):
     return None
 
 
-def start_stream(o, hit):
+def start_stream(o, hit, ip="", url=""):
     try:
         with open(hit["json"], encoding="utf-8") as f:
             info = json.load(f)
@@ -1518,7 +1884,8 @@ def start_stream(o, hit):
         return 500, {"error": "Could not start the download. Please try again."}
     with lock:
         stream_jobs[sid] = {"state": "ready", "sent": 0, "total": plan["size"], "name": plan["name"], "error": None,
-                            "plan": plan, "json": jpath, "attempt": hit["attempt"], "t": time.time(), "active": 0}
+                            "plan": plan, "json": jpath, "attempt": hit["attempt"], "t": time.time(), "active": 0,
+                            "ip": ip, "url": url, "procs": []}
     return 200, {"stream": True, "id": sid, "name": plan["name"], "size": plan["size"]}
 
 
@@ -1620,6 +1987,60 @@ def done_payload(path):
     return {"state": "done", "percent": 100, "name": os.path.basename(path), "size": os.path.getsize(path)}
 
 
+FAKE_NOTE = ("The file is far smaller than a real video should be. The site may have sent a placeholder or a "
+             "broken copy.")
+FAKE_VIDEO_BPS = 8000          # a video over 10 s below about 8 kbps (1 KB a second) is not a real copy...
+FAKE_AUDIO_BPS = 6000          # ...nor is sound alone below about 6 kbps
+FAKE_CHECK_BYTES = 8 << 20      # ...and only files smaller than this are looked at (one quick ffprobe)
+
+
+def fake_check(path):
+    """A note when a finished file is far too small to be the real thing (a placeholder, an error page or a
+    cut-off copy), else None. Short clips are fine: a tiny file only counts as fake when it claims to be long."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    if size >= FAKE_CHECK_BYTES:
+        return None
+    try:
+        r = subprocess.run([FFPROBE, "-v", "error", "-show_entries",
+                            "format=duration:stream=codec_type:stream_disposition=attached_pic",
+                            "-of", "json", path], capture_output=True, text=True, timeout=20)
+        info = json.loads(r.stdout or "{}")
+        dur = float((info.get("format") or {}).get("duration") or 0)
+        streams = info.get("streams") or []
+        # a song's cover picture is a "video" stream too: it doesn't make the file a video
+        video = any(st.get("codec_type") == "video" and not (st.get("disposition") or {}).get("attached_pic")
+                    for st in streams)
+        audio = any(st.get("codec_type") == "audio" for st in streams)
+    except Exception:
+        return FAKE_NOTE if size < 20 * 1024 else None   # no ffprobe: only the clearest case
+    if not (video or audio):
+        return FAKE_NOTE                                  # not a video or sound file at all
+    # "a long video" in almost no bytes. The floor depends on the kind of file: short low-quality clips
+    # (X "GIFs", still pictures with sound, 64 kbps sound clips) are real and stay well above it.
+    floor = FAKE_VIDEO_BPS if video else FAKE_AUDIO_BPS
+    if dur > 10 and size * 8 / dur < floor:
+        return FAKE_NOTE
+    return None
+
+
+def sub_list(job):
+    """Caption files saved next to the video (subsmode files/both): [{n, lang, name}]."""
+    if not job.get("sub_files"):
+        return []
+    try:
+        names = sorted(f for f in os.listdir(job["dir"]) if f.lower().endswith(SUB_EXTS))
+    except OSError:
+        return []
+    out = []
+    for n, f in enumerate(names):
+        m = re.search(r"\.([A-Za-z0-9-]{2,20})\.\w+$", f)
+        out.append({"n": n, "lang": m.group(1) if m else "", "name": f})
+    return out
+
+
 def convert_status(job):
     c = job["conv"]
     if c["proc"] is None:
@@ -1669,7 +2090,7 @@ def get_status(jid):
         job = jobs.get(jid)
     ai = job and job.get("ai")
     if not ai:
-        return code, st
+        return code, _done_extras(job, st)
     with job["lock"]:
         if ai["state"] == "new":
             ai["state"] = "running"
@@ -1681,7 +2102,19 @@ def get_status(jid):
         st["note"] = ai["note"]
     if job.get("srt") and os.path.isfile(job["srt"]):
         st["srt"] = True
-    return 200, st
+    return 200, _done_extras(job, st)
+
+
+def _done_extras(job, st):
+    """Add the caption files and the "far too small" warning to a finished download's answer."""
+    if not job:
+        return st
+    subs = sub_list(job)
+    if subs:
+        st["subs"] = subs
+    if job.get("fake"):
+        st["note"] = (st["note"] + " " if st.get("note") else "") + job["fake"]
+    return st
 
 
 def _download_status(jid):
@@ -1689,6 +2122,8 @@ def _download_status(jid):
         job = jobs.get(jid)
     if not job:
         return 404, {"state": "error", "error": "This download has expired. Please start again."}
+    if job.get("cancelled"):
+        return 200, {"state": "error", "error": STOP_MSG, "kind": "stopped"}
     if getattr(job["proc"], "queued", False):
         return 200, {"state": "queued", "percent": 0}
     with job["lock"]:
@@ -1710,7 +2145,10 @@ def _download_status(jid):
 
         if job["proc"].poll() is not None:
             if job["proc"].returncode != 0:
-                return 200, {"state": "error", "error": job.get("fail") or last_error(read_text(job["err"]))}
+                if job.get("fail"):
+                    return 200, {"state": "error", "error": job["fail"], "kind": "limit"}
+                msg, kind = error_info(read_text(job["err"]))
+                return 200, {"state": "error", "error": msg, "kind": kind}
             if not job["source"]:
                 limit = limit_error(text + "\n" + read_text(job["err"]))
                 if limit:
@@ -1719,15 +2157,65 @@ def _download_status(jid):
                 return 200, done_payload(job["file"])
             if not job["source"]:
                 files = [os.path.join(job["dir"], f) for f in os.listdir(job["dir"])]
-                files = [f for f in files if os.path.isfile(f) and not f.endswith((".part", ".ytdl", ".temp"))]
+                # caption files saved next to the video are never the main file
+                files = [f for f in files if os.path.isfile(f) and not f.endswith((".part", ".ytdl", ".temp"))
+                         and not f.lower().endswith(SUB_EXTS)]
                 if not files:
                     return 200, {"state": "error", "error": "Download finished but no file was produced."}
                 job["source"] = max(files, key=os.path.getsize)
+                job["fake"] = fake_check(job["source"])
                 if not job["conv"]:
                     job["file"] = job["source"]
                     return 200, done_payload(job["file"])
             return 200, convert_status(job)
         return 200, {"state": state, "percent": percent, "speed": speed, "eta": eta, "stage": max(stage, 1)}
+
+
+# ---------- Stop button ----------
+def cancel_job(jid, ip):
+    """Stop a download, link lookup or long-video stream, and free its server slot at once. Only the visitor who
+    started it may stop it (same address as client_ip() saw then). Asking again is harmless."""
+    if not re.fullmatch(r"[0-9a-f]{32}", jid or ""):
+        return 400, {"error": "Bad id."}
+    with lock:
+        job, kind = jobs.get(jid), "download"
+        if job is None:
+            job, kind = info_jobs.get(jid), "lookup"
+        if job is None:
+            job, kind = stream_jobs.get(jid), "stream"
+    if job is None:
+        return 404, {"error": "This download has already ended."}
+    owners = [job.get("ip")] + ([job.get("get_ip")] if kind == "stream" else [])
+    if not any(o is not None and hmac.compare_digest(str(o).encode(), str(ip).encode()) for o in owners):
+        return 403, {"error": "Only the person who started this download can stop it."}
+    if job.get("cancelled"):
+        return 200, {"ok": True, "state": "stopped"}
+    if kind == "stream":
+        with lock:
+            job["cancelled"] = True
+            job.update(state="error", error=STOP_MSG)
+            procs = list(job.get("procs") or [])
+        for p in procs:
+            kill_tree(p)
+    elif kind == "lookup":
+        job["cancelled"] = True
+        kill_tree(job["proc"])
+        for p in (job["out"], job["err"]):
+            drop_cache_file(p)
+    else:
+        with job["lock"]:   # the status check starts conversions and AI captions under this lock
+            job["cancelled"] = True
+            job["fail"] = STOP_MSG
+            ai = job.get("ai")
+            if ai and ai["state"] in ("new", "running"):
+                ai["state"] = "cancelled"     # never starts now (see get_status); a running one stops at its next step
+                kill_tree(ai.get("proc"))     # the captions burn-in ffmpeg, if it has started
+            kill_tree(job["proc"])
+            if job.get("conv") and job["conv"].get("proc"):
+                kill_tree(job["conv"]["proc"])
+        shutil.rmtree(job["dir"], ignore_errors=True)   # housekeeping drops the entry (and tries again) soon
+    log("stopped by the visitor:", kind)
+    return 200, {"ok": True, "state": "stopped"}
 
 
 # ---------- AI captions (Groq Whisper, free plan) ----------
@@ -1852,9 +2340,10 @@ def _cues(segments, offset):
     return out
 
 
-def make_srt(media, workdir, translate, st):
+def make_srt(media, workdir, translate, st, stopped=lambda: False):
     """Listen to a video/audio file with AI and return (subtitles as .srt text, spoken language).
-    st is a dict that gets "percent" and "detail" updates for the progress bar."""
+    st is a dict that gets "percent" and "detail" updates for the progress bar. stopped() is True once the
+    visitor pressed Stop: then nothing more is sent to Groq."""
     if not GROQ_KEY:
         raise AiError("AI captions are not turned on on this site.")
     total = media_seconds(media)
@@ -1913,6 +2402,8 @@ def make_srt(media, workdir, translate, st):
         results, done = [None] * len(chunks), [0]
 
         def one(i):
+            if stopped():
+                raise AiError(STOP_MSG)
             results[i] = groq_audio("translations" if translate else "transcriptions", fields, chunks[i])
             done[0] += 1
             st.update(percent=round(15 + 80 * done[0] / len(chunks), 1))
@@ -1934,6 +2425,8 @@ def make_srt(media, workdir, translate, st):
                 th.join()
             if errors:
                 raise errors[0]
+            if stopped():
+                raise AiError(STOP_MSG)
         cues, lang = [], ""
         for i, res in enumerate(results):
             lang = lang or ("english" if translate else str(res.get("language") or ""))
@@ -1954,9 +2447,14 @@ def make_srt(media, workdir, translate, st):
 def ai_for_job(job):
     """Saved downloads with AI captions: make them, then put them inside the video as a track."""
     ai = job["ai"]
+    stopped = lambda: bool(job.get("cancelled"))
     try:
+        if stopped():
+            return
         src = job["file"]
-        srt, lang = make_srt(src, job["dir"], ai["tr"], ai)
+        srt, lang = make_srt(src, job["dir"], ai["tr"], ai, stopped)
+        if stopped():
+            return
         base, ext = os.path.splitext(src)
         ext = ext.lstrip(".").lower()
         srt_path = base + ".srt"
@@ -1994,10 +2492,12 @@ def ai_for_job(job):
     except AiError as e:
         ai["note"] = str(e)
     except Exception:
-        log("AI captions failed:", traceback.format_exc())
+        if not stopped():   # Stop deletes the folder under us: not worth a log line
+            log("AI captions failed:", traceback.format_exc())
         ai["note"] = "AI captions failed this time. The video itself is fine."
     finally:
-        ai["state"] = "finished"
+        if ai["state"] != "cancelled":
+            ai["state"] = "finished"
 
 
 def filter_path(p):
@@ -2025,21 +2525,34 @@ def burn_captions(job, src, srt, ext):
            "-map", "0:v:0", "-map", "0:a?", "-vf", "subtitles=%s:charenc=UTF-8:force_style='%s'" % (filter_path(simple), style)] + v + \
           ["-c:a", "copy"] + (["-movflags", "+faststart"] if out_ext == "mp4" else []) + [tmp]
     ai.update(detail="Waiting for a free spot to draw the captions…")
-    if not work_gate.acquire(timeout=1800):
-        ai["note"] = "The server was too busy to draw the captions on the picture. They're in the .srt file instead."
+    end = time.time() + 1800
+    got = False
+    while not got and not job.get("cancelled") and time.time() < end:
+        got = work_gate.acquire(timeout=5)     # short waits, so Stop is noticed while queued
+    if not got:
+        if not job.get("cancelled"):
+            ai["note"] = "The server was too busy to draw the captions on the picture. They're in the .srt file instead."
         return
     try:
+        if job.get("cancelled"):
+            return
         total = media_seconds(src) or 1
         with open(job["out"] + ".burn.err", "wb") as ef:
             p = subprocess.Popen(NICE + cmd, stdout=subprocess.DEVNULL, stderr=ef, stdin=subprocess.DEVNULL,
                                  start_new_session=True, **LOW)
         ai["proc"] = p
         while p.poll() is None:
+            if job.get("cancelled"):     # Stop pressed (also covers a Stop that came just before ai["proc"] was set)
+                kill_tree(p)
+                p.wait()
+                return
             time.sleep(1)
             times = re.findall(r"out_time_us=(\d+)", read_text(prog))
             done = int(times[-1]) / 1e6 if times else 0
             ai.update(percent=round(min(99.0, done * 100 / total), 1),
                       detail="Drawing the captions on the video… %d%%" % min(99, done * 100 / total))
+        if job.get("cancelled"):
+            return
         if p.returncode != 0 or not os.path.isfile(tmp):
             log("AI captions: burn failed", read_text(job["out"] + ".burn.err")[-300:])
             try:
@@ -2126,6 +2639,66 @@ def _ai_srt_worker(j, err):
     except Exception:
         log("AI captions (.srt) failed:", traceback.format_exc())
         j.update(state="error", error="AI captions failed this time. Please try again.")
+
+
+def start_sub_files(qs, ip=""):
+    """Long videos are streamed, not saved, so caption files ("separate files" captions) are fetched in a
+    separate light run: no video, only the captions, converted to .srt."""
+    url = qs.get("url", "")
+    codes = sub_langs(qs.get("subs", ""))
+    if not valid_url(url):
+        return 400, {"error": "Please enter a valid public http(s) link."}
+    if not codes:
+        return 400, {"error": "Please choose 1 to %d caption languages." % SUBS_MAX}
+    if not rate_ok(ip, "download"):
+        return 429, {"error": "You're downloading very fast. Please wait a few minutes and try again."}
+    if waiting["download"] >= MAX_WAITING:
+        return 503, {"error": BUSY}
+    hit = cached_info(url)
+    if not (hit and hit["json"] and hit["attempt"] and os.path.exists(hit["json"])):
+        return 410, {"error": "Please press Fetch again, then Download."}
+    sid = uuid.uuid4().hex
+    d = os.path.join(WORK, "ai-" + sid)
+    os.makedirs(d)
+    out, err = os.path.join(d, "yt.out"), os.path.join(d, "yt.err")
+    fast_path = os.path.join(d, "info.json")
+    try:
+        shutil.copyfile(hit["json"], fast_path)
+    except OSError:
+        shutil.rmtree(d, ignore_errors=True)
+        return 410, {"error": "Please press Fetch again, then Download."}
+    cmd = YTDLP + COMMON + ["--skip-download", "--write-subs"] + (["--write-auto-subs"] if qs.get("subsAuto") == "1" else []) + \
+        ["--sub-langs", ",".join(codes), "--convert-subs", "srt", "-P", d, "-o", "%(title).100s [%(id)s].%(ext)s",
+         "--ffmpeg-location", os.path.dirname(FFMPEG) if os.path.isabs(FFMPEG) else FFMPEG, "--", url]
+    proc = Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, (fast_path, hit["attempt"])), err, 900)
+    j = {"proc": proc, "dir": d, "ip": ip, "state": "queued", "percent": 0, "detail": "", "error": None,
+         "srt": None, "name": "", "t": time.time(), "files": [], "subs": []}
+    with lock:
+        ai_jobs[sid] = j
+
+    def wait():
+        while proc.poll() is None:
+            j["state"] = "queued" if getattr(proc, "queued", False) else "downloading"
+            time.sleep(1)
+        names = sorted(f for f in os.listdir(d) if f.lower().endswith(SUB_EXTS))
+        if proc.returncode != 0 or not names:
+            j.update(state="error", error=last_error(read_text(err)) if proc.returncode != 0
+                     else "This video has no captions in the languages you chose.")
+            return
+        j["files"] = [os.path.join(d, f) for f in names]
+        j["subs"] = [{"n": n, "lang": (re.search(r"\.([A-Za-z0-9-]{2,20})\.\w+$", f) or re.match("()", "")).group(1),
+                      "name": f} for n, f in enumerate(names)]
+        j.update(state="done", percent=100)
+    threading.Thread(target=wait, daemon=True).start()
+    return 200, {"id": sid}
+
+
+def sub_files_status(sid):
+    with lock:
+        j = ai_jobs.get(sid)
+    if not j or "subs" not in j:
+        return 404, {"state": "error", "error": "This has expired. Please start again."}
+    return 200, {"state": j["state"], "error": j["error"], "subs": j["subs"]}
 
 
 def ai_srt_status(aid):
@@ -2456,6 +3029,8 @@ def housekeeping():
                 j["finished"] = now
             # finished files normally stay an hour; only 10 minutes when the disk is getting full
             keep = KEEP_FINISHED_MIN * 60 if disk_free() > 2 * MIN_FREE_DISK else 600
+            if j.get("cancelled"):
+                keep = 60          # stopped with the Stop button: nothing to keep
             if j["finished"] and now - j["finished"] > keep:
                 shutil.rmtree(j["dir"], ignore_errors=True)
                 for f in os.listdir(WORK):
@@ -2494,18 +3069,474 @@ def housekeeping():
                     info_jobs.pop(jid, None)
 
 
-def update_ytdlp():
-    # the update needs memory too, so it waits for its turn in the same line as lookups and downloads
-    if not lookup_gate.acquire(timeout=1800):
-        return log("yt-dlp update skipped: server busy")
+# ---------- keeping yt-dlp (the "video reader") working ----------
+# Sites change their pages often, and then yt-dlp needs its newest version. It is updated once a day, and sooner
+# when several downloads in an hour fail with "the site changed" errors. A new version that doesn't even start
+# is replaced by the one that worked before. The same pip commands work on Termux and on Windows.
+# Optional: YTDLP_CHANNEL=nightly uses yt-dlp's nightly builds (published to PyPI as pre-releases).
+YTDLP_CHANNEL = "nightly" if os.environ.get("YTDLP_CHANNEL", "").strip().lower() == "nightly" else "stable"
+VERSION_RE = re.compile(r"[0-9][0-9A-Za-z.+-]{0,39}")
+BROKEN_RE = re.compile(r"Unable to extract|nsig extraction failed|Signature extraction failed|please report this issue", re.I)
+BROKEN_KINDS = ("other", "format")   # a login wall, a removed video, a busy site etc. never count
+EARLY_UPDATE_AFTER = 3               # this many "the site changed" errors in one hour...
+EARLY_UPDATE_GAP = 6 * 3600          # ...start an update early, but at most once in this many seconds
+STARTED = time.time()
+ytdlp_info = {"version": "", "updated": 0.0, "broken": [], "early": 0.0}
+update_lock = threading.Lock()
+
+
+def ytdlp_version():
+    """The installed yt-dlp version ('2026.12.01'), or '' if it doesn't start."""
     try:
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--no-cache-dir", "-U", "yt-dlp[default]"],
-                           capture_output=True, text=True, timeout=600)
-        log("yt-dlp update:", (r.stdout.strip().splitlines() or ["done"])[-1])
+        r = subprocess.run(YTDLP + ["--version"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except Exception:
+        return ""
+    out = (r.stdout or "").strip().splitlines()
+    v = out[-1].strip() if out else ""
+    return v if r.returncode == 0 and VERSION_RE.fullmatch(v) else ""
+
+
+def ytdlp_dist_version():
+    """The installed pip package version, as pip names it ('2026.12.10.232943.dev0' for a nightly, where
+    `yt-dlp --version` prints only '2026.12.10.232943'), or ''. This is the one a rollback pin must use."""
+    try:
+        r = subprocess.run([sys.executable, "-c", "import importlib.metadata as m; print(m.version('yt-dlp'))"],
+                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    except Exception:
+        return ""
+    v = (r.stdout or "").strip()
+    return v if r.returncode == 0 and VERSION_RE.fullmatch(v) else ""
+
+
+def ytdlp_smoke():
+    """After an update: does yt-dlp still start, and can Python still load it? Its version, or ''."""
+    v = ytdlp_version()
+    if not v:
+        return ""
+    try:
+        r = subprocess.run([sys.executable, "-c", "import yt_dlp"], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+    except Exception:
+        return ""
+    return v if r.returncode == 0 else ""
+
+
+def record_ytdlp_version():
+    v = ytdlp_version()
+    if v:
+        ytdlp_info["version"] = v
+    return v
+
+
+def pip_install(spec, extra=()):
+    cmd = [sys.executable, "-m", "pip", "install", "--user", "--no-cache-dir"] + list(extra) + [spec]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
+        log("yt-dlp pip:", spec, "->", ((r.stdout or "").strip().splitlines() or [(r.stderr or "").strip()[-200:] or "done"])[-1])
+        return r.returncode == 0
     except Exception as e:
-        log("yt-dlp update failed:", e)
+        log("yt-dlp pip failed:", spec, e)
+        return False
+
+
+def note_ytdlp_error(text, url=""):
+    """Called once for each failed yt-dlp run. Errors that mean "yt-dlp no longer understands this site" are
+    counted; EARLY_UPDATE_AFTER of them for different links in an hour start an update now (one visitor trying
+    the same broken link again doesn't count twice; not in the first 10 minutes after start-up, and at most
+    once in EARLY_UPDATE_GAP). Only a short hash of each link is kept. True when an update was started."""
+    if not text or not BROKEN_RE.search(text) or error_info(text)[1] not in BROKEN_KINDS:
+        return False
+    now = time.time()
+    key = hashlib.sha256((url or "").strip().encode("utf-8", "replace")).hexdigest()[:16]
+    with lock:
+        recent = [(t, k) for t, k in ytdlp_info["broken"] if now - t < 3600 and k != key] + [(now, key)]
+        ytdlp_info["broken"] = recent[-50:]
+        due = len(recent) >= EARLY_UPDATE_AFTER and now - ytdlp_info["early"] >= EARLY_UPDATE_GAP and now - STARTED > 600
+        if due:
+            ytdlp_info["early"], ytdlp_info["broken"] = now, []
+    if due:
+        log("yt-dlp: 'site changed' errors for %d different links in the last hour, updating early" % len(recent))
+        threading.Thread(target=update_ytdlp, daemon=True).start()
+    return due
+
+
+def update_ytdlp():
+    if not update_lock.acquire(blocking=False):
+        return log("yt-dlp update: one is already running")
+    try:
+        # the update needs memory too, so it waits for its turn in the same line as lookups and downloads
+        if not lookup_gate.acquire(timeout=1800):
+            return log("yt-dlp update skipped: server busy")
+        try:
+            pre = ["--pre"] if YTDLP_CHANNEL == "nightly" else []
+            prev = ytdlp_dist_version() or ytdlp_info["version"] or ytdlp_version()   # pip's own name for it
+            pip_install("yt-dlp[default]", ["-U"] + pre)
+            now_v = ytdlp_smoke()
+            if not now_v and VERSION_RE.fullmatch(prev or ""):
+                log("yt-dlp: the new version doesn't start, going back to", prev)
+                pip_install("yt-dlp[default]==" + prev, pre)
+                now_v = ytdlp_smoke()
+                if now_v:
+                    log("yt-dlp: back on", now_v)
+                else:
+                    log("yt-dlp: going back failed too, please check the server")
+            if now_v:
+                ytdlp_info.update(version=now_v, updated=time.time())
+        finally:
+            lookup_gate.release()
+    except Exception:
+        log("yt-dlp update failed:", traceback.format_exc()[-400:])
     finally:
-        lookup_gate.release()
+        update_lock.release()
+
+
+# ---------- photo posts (Bluesky, X, Flickr, Reddit) ----------
+# Many links people paste are photo posts, which yt-dlp can't save ("No video could be found in this post").
+# These four sites publish a post's pictures in public data that needs no account or key, so the full-size
+# pictures are fetched from there. Every request goes out through the egress filter, uses https only, and may only
+# reach that site's own data and picture hosts (also after a redirect). Pictures are saved in a normal download
+# folder, which housekeeping deletes after an hour.
+PHOTO_MAX = 20                  # most pictures from one post
+PHOTO_MAX_BYTES = 25 << 20      # biggest single picture
+PHOTO_TOTAL_BYTES = 100 << 20   # all pictures of one post together
+PHOTO_JSON_MAX = 2 << 20        # biggest answer we read from a site's data
+PHOTO_TIMEOUT = 20
+# picture types we keep (never SVG, which can hold scripts), with the file ending they get
+PHOTO_EXT = {"image/jpeg": ".jpg", "image/jpg": ".jpg", "image/pjpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+             "image/gif": ".gif", "image/avif": ".avif", "image/heic": ".heic", "image/heif": ".heic"}
+PHOTO_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif",
+               ".avif": "image/avif", ".heic": "image/heic"}
+PHOTO_SITES = {   # site -> (hosts its public data comes from, hosts its pictures come from)
+    "Bluesky": (("public.api.bsky.app",), ("cdn.bsky.app",)),
+    "X": (("cdn.syndication.twimg.com",), ("pbs.twimg.com",)),
+    "Flickr": (("www.flickr.com",), ("live.staticflickr.com",)),
+    "Reddit": (("www.reddit.com",), ("i.redd.it", "preview.redd.it")),
+}
+BSKY_POST_RE = re.compile(r"^https?://(?:www\.)?bsky\.app/profile/([A-Za-z0-9.:-]{3,253})/post/([A-Za-z0-9]{1,64})/?(?:[?#].*)?$")
+BSKY_HANDLE_RE = re.compile(r"^(?=.{3,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
+BSKY_DID_RE = re.compile(r"^did:(plc:[a-z2-7]{24}|web:[A-Za-z0-9.-]{3,253})$")
+X_POST_RE = re.compile(r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/(?:\w{1,15}|i(?:/web)?)/status(?:es)?/([^/?#]+)")
+X_ID_RE = re.compile(r"^\d{1,25}$")
+FLICKR_PHOTO_RE = re.compile(r"^https?://(?:www\.)?flickr\.com/photos/([\w@.-]{1,100})/(\d{1,20})(?:/|$|[?#])")
+REDDIT_POST_RE = re.compile(r"^https?://(?:www\.|old\.|new\.|np\.)?reddit\.com/r/(\w{2,21})/comments/([a-z0-9]{2,12})(?:/|$|[?#])")
+
+
+class PhotoError(Exception):
+    """A problem with a message that can be shown to the visitor as it is."""
+
+
+class ThreadJob:
+    """A piece of Python work (no outside program) that looks like a process to the rest of the code."""
+
+    def __init__(self, fn):
+        self.returncode, self.killed, self.used, self.t0 = None, False, None, time.time()
+
+        def run():
+            rc = 1
+            try:
+                fn(self)
+                rc = 0
+            except PhotoError:
+                pass               # its message is kept by fn for the visitor
+            except Exception:
+                log("photo job failed:", traceback.format_exc()[-600:])
+            finally:
+                self.returncode = rc
+        threading.Thread(target=run, daemon=True).start()
+
+    def poll(self):
+        return self.returncode
+
+    def kill_all(self):
+        self.killed = True
+
+
+def photo_target(url):
+    """(site, details) when the link is a post on one of the photo sites, else None. Checks every id."""
+    url = (url or "").strip()
+    m = BSKY_POST_RE.match(url)
+    if m:
+        who = m.group(1)
+        if BSKY_DID_RE.match(who) or BSKY_HANDLE_RE.match(who):
+            return "Bluesky", {"who": who, "rkey": m.group(2)}
+        return None
+    m = X_POST_RE.match(url)
+    if m:
+        return ("X", {"id": m.group(1)}) if X_ID_RE.match(m.group(1)) else None
+    m = FLICKR_PHOTO_RE.match(url)
+    if m:
+        return "Flickr", {"user": m.group(1), "id": m.group(2)}
+    m = REDDIT_POST_RE.match(url)
+    if m:
+        return "Reddit", {"sub": m.group(1), "id": m.group(2)}
+    return None
+
+
+def photo_site(url):
+    t = photo_target(url)
+    return t[0] if t else None
+
+
+def _host_ok(u, hosts):
+    try:
+        p = urllib.parse.urlsplit(u)
+        return p.scheme == "https" and not p.username and not p.password and p.port in (None, 443) \
+            and (p.hostname or "").lower() in hosts
+    except ValueError:
+        return False
+
+
+def photo_opener(hosts):
+    """urllib opener that goes out through the egress filter and only follows redirects to `hosts`."""
+    import urllib.request
+    proxy = egress_proxy()
+
+    class Redirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not _host_ok(newurl, hosts):
+                raise PhotoError("The site sent us somewhere unexpected, so we stopped.")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+    return urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}), Redirect())
+
+
+def _open(opener, u, hosts):
+    import urllib.request
+    if not _host_ok(u, hosts):
+        raise PhotoError("This picture isn't on the site's own servers, so it was skipped.")
+    req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (errordownloads)", "Accept": "*/*"})
+    return opener.open(req, timeout=PHOTO_TIMEOUT)
+
+
+def photo_json(opener, u, hosts):
+    import urllib.error
+    try:
+        with _open(opener, u, hosts) as r:
+            body = r.read(PHOTO_JSON_MAX + 1)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise PhotoError("The site only shows this post to signed-in visitors, or it is private.")
+        if e.code in (404, 410):
+            raise PhotoError("This post isn't available any more. It may have been deleted.")
+        if e.code == 429:
+            raise PhotoError("The site is limiting how often we may ask. Please try again in a few minutes.")
+        raise PhotoError("The site refused our request (error %d). Please try again later." % e.code)
+    except (OSError, ValueError):
+        raise PhotoError("The site took too long or couldn't be reached safely. Please try again.")
+    if len(body) > PHOTO_JSON_MAX:
+        raise PhotoError("The site sent far more data than a post should have, so we stopped.")
+    try:
+        return json.loads(body.decode("utf-8"))
+    except ValueError:
+        raise PhotoError("The site sent something we couldn't read. Please try again later.")
+
+
+def x_token(tweet_id):
+    """The small check value X's public embed data asks for: ((id / 1e15) * pi) written in base 36, without its
+    zeros and point. Same result as JavaScript's Number.prototype.toString(36)."""
+    import math
+    value = (int(tweet_id) / 1e15) * math.pi
+    chars = "0123456789abcdefghijklmnopqrstuvwxyz"
+    integer = math.floor(value)
+    fraction = value - integer
+    delta = max(0.5 * (math.nextafter(value, math.inf) - value), math.nextafter(0.0, 1.0))
+    digits = []
+    if fraction >= delta:
+        while True:
+            fraction *= 36
+            delta *= 36
+            d = int(fraction)
+            digits.append(d)
+            fraction -= d
+            if fraction > 0.5 or (fraction == 0.5 and d & 1):
+                if fraction + delta > 1:
+                    while True:      # round up, carrying into earlier digits
+                        if not digits:
+                            integer += 1
+                            break
+                        last = digits.pop() + 1
+                        if last < 36:
+                            digits.append(last)
+                            break
+                    break
+            if fraction < delta:
+                break
+    ints = ""
+    integer = int(integer)
+    while True:
+        integer, r = divmod(integer, 36)
+        ints = chars[r] + ints
+        if not integer:
+            break
+    text = ints + ("." + "".join(chars[d] for d in digits) if digits else "")
+    return re.sub(r"0+|\.", "", text)
+
+
+def photo_urls(site, t, opener):
+    """(title, [full-size picture links]) of one post, from the site's public data."""
+    api = PHOTO_SITES[site][0]
+    q = urllib.parse.quote
+    if site == "Bluesky":
+        did = t["who"]
+        if not did.startswith("did:"):
+            data = photo_json(opener, "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle="
+                              + q(did, safe=""), api)
+            did = str((data or {}).get("did") or "")
+            if not BSKY_DID_RE.match(did):
+                raise PhotoError("We couldn't find this Bluesky account.")
+        data = photo_json(opener, "https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?depth=0&parentHeight=0&uri="
+                          + q("at://%s/app.bsky.feed.post/%s" % (did, t["rkey"]), safe=""), api)
+        post = ((data or {}).get("thread") or {}).get("post") or {}
+        embed = post.get("embed") or {}
+        images = embed.get("images") or (embed.get("media") or {}).get("images") or []
+        title = str((post.get("record") or {}).get("text") or "")
+        out = []
+        for i in images:
+            u = i.get("fullsize") if isinstance(i, dict) else None
+            if isinstance(u, str):
+                # the picture as JPEG (plays everywhere); without the suffix the server picks WebP
+                out.append(u if re.search(r"@(jpeg|png)$", u) else re.sub(r"@\w+$", "", u) + "@jpeg")
+        return title, out
+    if site == "X":
+        data = photo_json(opener, "https://cdn.syndication.twimg.com/tweet-result?lang=en&id=%s&token=%s"
+                          % (t["id"], x_token(t["id"])), api)
+        if not isinstance(data, dict) or not data:
+            raise PhotoError("X didn't share this post. It may be private, deleted or for signed-in visitors only.")
+        out = []
+        for m in data.get("mediaDetails") or []:
+            u = isinstance(m, dict) and m.get("type") == "photo" and m.get("media_url_https")
+            if isinstance(u, str) and re.fullmatch(r"https://pbs\.twimg\.com/media/[\w-]+\.(jpg|jpeg|png|webp)", u):
+                out.append(u + "?name=orig")    # the original size
+        return str(data.get("text") or ""), out
+    if site == "Flickr":
+        page = "https://www.flickr.com/photos/%s/%s/" % (q(t["user"], safe="@"), t["id"])
+        data = photo_json(opener, "https://www.flickr.com/services/oembed?format=json&maxwidth=4096&maxheight=4096&url="
+                          + q(page, safe=""), api)
+        if not isinstance(data, dict) or data.get("type") != "photo":
+            return "", []
+        return str(data.get("title") or ""), [data.get("url")]
+    if site == "Reddit":
+        data = photo_json(opener, "https://www.reddit.com/r/%s/comments/%s/.json?raw_json=1&limit=1" % (t["sub"], t["id"]), api)
+        try:
+            post = data[0]["data"]["children"][0]["data"]
+        except (TypeError, KeyError, IndexError):
+            raise PhotoError("We couldn't read this Reddit post.")
+        out = []
+        meta = post.get("media_metadata") or {}
+        for it in ((post.get("gallery_data") or {}).get("items") or []) if post.get("is_gallery") else []:
+            mm = meta.get(str(it.get("media_id"))) if isinstance(it, dict) else None
+            if isinstance(mm, dict) and mm.get("e") == "Image":
+                ext = {"image/jpg": "jpg", "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif",
+                       "image/webp": "webp"}.get(mm.get("m"))
+                mid = str(it.get("media_id"))
+                if ext and re.fullmatch(r"\w{5,20}", mid):
+                    out.append("https://i.redd.it/%s.%s" % (mid, ext))
+                elif isinstance((mm.get("s") or {}).get("u"), str):
+                    out.append(mm["s"]["u"])
+        if not out:
+            u = post.get("url_overridden_by_dest") or post.get("url") or ""
+            if isinstance(u, str) and re.match(r"https://i\.redd\.it/[\w-]+\.(jpg|jpeg|png|gif|webp)$", u):
+                out.append(u)
+        return str(post.get("title") or ""), out
+    return "", []
+
+
+def save_photos(site, urls, d, opener, job=None):
+    """Download up to PHOTO_MAX pictures into folder d. Returns the saved paths, in post order."""
+    hosts = PHOTO_SITES[site][1]
+    saved, total, n = [], 0, 0
+    for u in urls:
+        if len(saved) >= PHOTO_MAX or (job is not None and job.killed):
+            break
+        if not isinstance(u, str) or not _host_ok(u, hosts):
+            log("photos: skipped a picture on another host")
+            continue
+        try:
+            with _open(opener, u, hosts) as r:
+                ctype = (r.headers.get_content_type() if hasattr(r.headers, "get_content_type")
+                         else str(r.headers.get("Content-Type", "")).split(";")[0].strip()).lower()
+                ext = PHOTO_EXT.get(ctype)
+                try:
+                    size = int(r.headers.get("Content-Length") or 0)
+                except ValueError:
+                    size = 0
+                if not ext or size > PHOTO_MAX_BYTES:
+                    log("photos: skipped", ctype or "no type", size)
+                    continue
+                data = r.read(PHOTO_MAX_BYTES + 1)
+        except PhotoError:
+            continue
+        except (OSError, ValueError) as e:
+            log("photos: one picture failed:", str(e)[:200])
+            continue
+        if len(data) > PHOTO_MAX_BYTES or not data:
+            continue
+        if total + len(data) > PHOTO_TOTAL_BYTES:
+            break
+        total += len(data)
+        n += 1
+        path = os.path.join(d, "%s photo %d%s" % (site, n, ext))
+        with open(path, "wb") as f:
+            f.write(data)
+        saved.append(path)
+    return saved
+
+
+def start_photos(url, ip=""):
+    t = photo_target(url)
+    if not t:
+        return 400, {"error": "Photos can be saved from Bluesky, X, Flickr and Reddit posts. Paste the post's own link."}
+    if not rate_ok(ip, "lookup"):
+        return 429, {"error": "You're checking links very fast. Please wait a few minutes and try again."}
+    if active_for(jobs, ip) >= PER_IP_ACTIVE or active_for(info_jobs, ip) >= PER_IP_ACTIVE:
+        return 429, {"error": "Please wait for your other links to finish loading first."}
+    if waiting["lookup"] >= MAX_WAITING:
+        return 503, {"error": BUSY}
+    if disk_free() < MIN_FREE_DISK:
+        return 503, {"error": "The server's storage is nearly full right now. Please try again in a few minutes."}
+    site, details = t
+    jid = uuid.uuid4().hex
+    d = os.path.join(WORK, jid)
+    os.makedirs(d)
+    err = os.path.join(WORK, jid + ".err")
+    job = {"dir": d, "out": os.path.join(WORK, jid + ".out"), "err": err, "finished": None, "ip": ip, "source": None,
+           "file": None, "lock": threading.Lock(), "srt": None, "ai": None, "conv": None,
+           "photos": True, "files": [], "site": site, "title": "", "perror": None}
+
+    def work(tj):
+        try:
+            opener = photo_opener(PHOTO_SITES[site][0] + PHOTO_SITES[site][1])
+            title, urls = photo_urls(site, details, opener)
+            job["title"] = re.sub(r"\s+", " ", title).strip()[:200]
+            urls = [u for u in urls if isinstance(u, str)][:PHOTO_MAX]
+            if not urls:
+                raise PhotoError("This post has no photos we can save (and no video).")
+            job["files"] = save_photos(site, urls, d, opener, tj)
+            if not job["files"]:
+                raise PhotoError("The site didn't send any of this post's photos. Please try again later.")
+        except PhotoError as e:
+            job["perror"] = str(e)
+            raise
+    job["proc"] = Queued("lookup", lookup_gate, lambda: ThreadJob(work), err, 240)
+    with lock:
+        jobs[jid] = job
+    return 200, {"id": jid}
+
+
+def photos_status(jid):
+    with lock:
+        job = jobs.get(jid)
+    if not job or not job.get("photos"):
+        return 404, {"error": "These photos have expired. Please try again."}
+    if job.get("cancelled"):
+        return 410, {"error": STOP_MSG, "kind": "stopped"}
+    if job["proc"].poll() is None:
+        return 200, {"pending": True, "queued": bool(getattr(job["proc"], "queued", False))}
+    if job["proc"].returncode != 0 or not job["files"]:
+        return 422, {"error": job.get("perror") or last_error(read_text(job["err"])) or "Couldn't save the photos.",
+                     "kind": "photos"}
+    photos = [{"n": k, "name": os.path.basename(p), "size": os.path.getsize(p)}
+              for k, p in enumerate(job["files"]) if os.path.isfile(p)]
+    return 200, {"photos": photos, "site": job["site"], "title": job["title"], "count": len(photos)}
 
 
 # ---------- web server ----------
@@ -2569,13 +3600,28 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status, obj):
         self.send_body(json.dumps(obj, separators=(",", ":")).encode("utf-8"), "application/json; charset=utf-8", status)
 
-    def send_file(self, jid, srt=False, ai_id=None):
+    def send_file(self, jid, srt=False, ai_id=None, sub=None, n=None):
+        """A finished file. sub=N: caption file N of a download; n=N: photo N of a photo post, or caption
+        file N of a separate caption job (ai_id)."""
         with lock:
             job = ai_jobs.get(ai_id) if ai_id else jobs.get(jid)
-        path = job and (job.get("srt") if srt else job["file"])
+        ctype = "application/octet-stream"
+        path = None
+        if job and sub is not None:
+            subs = sub_list(job) if re.fullmatch(r"\d{1,2}", sub) else []
+            k = int(sub) if subs else -1
+            path = os.path.join(job["dir"], subs[k]["name"]) if 0 <= k < len(subs) else None
+        elif job and n is not None:
+            files = job.get("files") or []
+            k = int(n) if re.fullmatch(r"\d{1,3}", n) else -1
+            path = files[k] if 0 <= k < len(files) else None
+            if path and job.get("photos"):   # our own saved photo: its real picture type, so <img> shows it
+                ctype = PHOTO_TYPES.get(os.path.splitext(path)[1].lower(), ctype)
+        elif job:
+            path = job.get("srt") if srt else job.get("file")
         if not path or not os.path.isfile(path):
             return self.send_json(404, {"error": "File not ready or expired."})
-        name = job["name"] if ai_id else os.path.basename(path)
+        name = job["name"] if (ai_id and n is None) else os.path.basename(path)
         ascii_name = re.sub(r"[^\x20-\x7E]", "_", name).replace('"', "")
         size = os.path.getsize(path)
         # Big files: if the connection drops, the browser can resume from where it stopped (HTTP Range).
@@ -2595,7 +3641,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
         self.send_response(206 if partial else 200)
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Type", ctype)
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Accept-Ranges", "bytes")
         if partial:
@@ -2616,14 +3663,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.write_slowly(chunk)
                 left -= len(chunk)
 
-    def send_zip(self, ids):
-        """All finished files of a batch in one ZIP, built on the fly (nothing extra is stored on the server)."""
+    def send_zip(self, ids, picks=None):
+        """All finished files of a batch in one ZIP, built on the fly (nothing extra is stored on the server).
+        Caption files saved next to a video go in too. picks: only these photo numbers of a photo post."""
         files, seen = [], set()
         for jid in ids[:BATCH_MAX]:
             with lock:
                 job = jobs.get(jid)
-            path = job and job["file"]
-            if path and os.path.isfile(path):
+            if not job:
+                continue
+            paths = [job["file"]] if job.get("file") else []
+            if job.get("photos"):
+                paths = [p for k, p in enumerate(job.get("files") or []) if picks is None or k in picks]
+            paths += [os.path.join(job["dir"], x["name"]) for x in sub_list(job)]
+            for path in paths:
+                if not (path and os.path.isfile(path)):
+                    continue
                 name = os.path.basename(path)
                 base, ext = os.path.splitext(name)
                 n = 2
@@ -2653,6 +3708,8 @@ class Handler(BaseHTTPRequestHandler):
             job = stream_jobs.get(sid)
         if not job:
             return self.send_json(404, {"error": "This download has expired. Please start again."})
+        if job.get("cancelled"):
+            return self.send_json(410, {"error": STOP_MSG})
         name = job["name"]
         ascii_name = re.sub(r"[^\x20-\x7E]", "_", name).replace('"', "")
         headers = [("Content-Type", "application/octet-stream"),
@@ -2682,7 +3739,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             # Streams share the download slots, so long videos can't overload the server either.
             job.update(state="queued", sent=0, error=None)
-            gate = download_gate.acquire(timeout=300)
+            end = time.time() + 300
+            while not gate and not job.get("cancelled") and time.time() < end:
+                gate = download_gate.acquire(timeout=1)
+            if job.get("cancelled"):
+                job.update(state="error", error=STOP_MSG)
+                return self.send_json(410, {"error": STOP_MSG})
             if not gate:
                 job.update(state="error", error=BUSY)
                 return self.send_json(503, {"error": BUSY})
@@ -2700,7 +3762,14 @@ class Handler(BaseHTTPRequestHandler):
             log("stream could not start:", traceback.format_exc()[-600:])
             job.update(state="error", error="Could not start the download. Please try again.")
             return self.send_json(500, {"error": job["error"]})
-        job.update(state="starting", sent=0, error=None)
+        with lock:
+            job["procs"] = procs      # so the Stop button (cancel_job) can end them
+            stopped = job.get("cancelled")
+        if stopped:
+            for p in procs:
+                kill_tree(p)
+        else:
+            job.update(state="starting", sent=0, error=None)
         # Safety net: if nothing at all arrives within 2 minutes, stop.
         watchdog = threading.Timer(FIRST_BYTE_WAIT, lambda: job["sent"] == 0 and [kill_tree(p) for p in procs])
         watchdog.daemon = True
@@ -2716,6 +3785,8 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
                 text = "\n".join(read_text(e) for e in errs)
+                if not job.get("cancelled"):
+                    note_ytdlp_error(text, job.get("url"))
                 job.update(state="error", error=last_error(text) if text.strip() else "Could not download this video.")
                 log("stream failed:", text[-600:])
                 return self.send_json(502, {"error": job["error"]})
@@ -2759,6 +3830,11 @@ class Handler(BaseHTTPRequestHandler):
             watchdog.cancel()
             for p in procs:
                 kill_tree(p)
+            job["procs"] = []
+            if job.get("cancelled"):
+                job.update(state="error", error=STOP_MSG)
+                if sent_headers:
+                    self.abort_connection()   # so the browser marks its download as failed, not complete
             try:
                 top.stdout.close()
             except Exception:
@@ -2767,6 +3843,18 @@ class Handler(BaseHTTPRequestHandler):
                 drop_cache_file(p)
             if sent_headers:
                 self.close_connection = True
+
+    def abort_connection(self):
+        """Close with a reset instead of a normal end: a stream has no length, so a normal close would make the
+        browser think the cut-off file is complete."""
+        self.close_connection = True
+        try:
+            self.wfile.flush()
+            # struct linger is two ints on Linux/Android and two unsigned shorts on Windows
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH" if IS_WIN else "ii", 1, 0))
+            self.connection.close()
+        except OSError:
+            pass
 
     def do_HEAD(self):
         self.do_GET()
@@ -2944,10 +4032,17 @@ class Handler(BaseHTTPRequestHandler):
                 if qs.get("id"):
                     return self.send_json(*info_result(qs["id"]))
                 track(ip, "playlist", qs.get("url", "")[:200])
-                return self.send_json(*start_info(qs.get("url", ""), ip, playlist=True))
+                return self.send_json(*start_info(qs.get("url", ""), ip, playlist=True, post=qs.get("post") == "1"))
+            if path == "/api/photos":   # pictures of a photo post (Bluesky, X, Flickr, Reddit)
+                if qs.get("id"):
+                    return self.send_json(*photos_status(qs["id"]))
+                track(ip, "photos", qs.get("url", "")[:200])
+                return self.send_json(*start_photos(qs.get("url", ""), ip))
             if path == "/api/zip":
                 ids = [i for i in qs.get("ids", "").split(",") if re.fullmatch(r"[0-9a-f]{32}", i)]
-                return self.send_zip(ids)
+                picks = {int(k) for k in qs.get("n", "").split(",")[:PHOTO_MAX] if re.fullmatch(r"\d{1,3}", k)} \
+                    if qs.get("n") else None
+                return self.send_zip(ids, picks)
             if path == "/robots.txt":
                 return self.send_body(ROBOTS, "text/plain; charset=utf-8")
             if path == "/sitemap.xml":
@@ -2977,7 +4072,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status":
                 return self.send_json(*get_status(qs.get("id", "")))
             if path == "/api/file":
-                return self.send_file(qs.get("id", ""), srt=qs.get("srt") == "1")
+                return self.send_file(qs.get("id", ""), srt=qs.get("srt") == "1", sub=qs.get("sub"), n=qs.get("n"))
             if path == "/api/aisubs":   # AI captions as a separate .srt file (long, streamed videos)
                 if qs.get("id") and qs.get("file") == "1":
                     return self.send_file("", srt=True, ai_id=qs["id"])
@@ -2985,12 +4080,21 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(*ai_srt_status(qs["id"]))
                 track(ip, "ai captions", qs.get("url", "")[:200])
                 return self.send_json(*start_ai_srt(qs, ip))
+            if path == "/api/subfiles":   # caption files for a long (streamed) video
+                if qs.get("id") and qs.get("n") is not None:
+                    return self.send_file("", ai_id=qs["id"], n=qs["n"])
+                if qs.get("id"):
+                    return self.send_json(*sub_files_status(qs["id"]))
+                track(ip, "caption files", qs.get("url", "")[:200])
+                return self.send_json(*start_sub_files(qs, ip))
             if path == "/api/stream":
                 return self.send_stream(qs.get("id", ""))
+            if path == "/api/cancel":   # the Stop button: downloads, lookups and long-video streams
+                return self.send_json(*cancel_job(qs.get("id", ""), ip))
             if path == "/api/sstatus":
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode(), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode() + b" ytdlp=" + (ytdlp_info["version"] or "unknown").encode(), "text/plain")
             return self.send_json(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             self.close_connection = True   # visitor went away or stopped reading
@@ -3007,6 +4111,7 @@ if __name__ == "__main__":
     threading.Thread(target=stay_awake, daemon=True).start()
     threading.Thread(target=mail_digest, daemon=True).start()
     threading.Thread(target=phone_alerts, daemon=True).start()
+    threading.Thread(target=record_ytdlp_version, daemon=True).start()   # shown in /health
     egress_proxy()   # start the egress filter before any yt-dlp run
     if not WORKER_KEY:
         log("WORKER_KEY is not set: Worker-only features (/api/visit, X-ED-Client) are off")
