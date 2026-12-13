@@ -20,7 +20,11 @@ command -v openssl >/dev/null 2>&1 || pkg install -y openssl-tool >/dev/null 2>&
 export PORT=7860 WORK_DIR="$HOME/.edwork" NTFY_TOPIC WORKER_KEY
 mkdir -p "$WORK_DIR"
 termux-wake-lock 2>/dev/null || true
-pkill -f "python server.py" 2>/dev/null; pkill -f "cloudflared tunnel" 2>/dev/null; sleep 1
+# Only one copy may run: stop any older run.sh (and its restart loops), then its server and tunnel.
+# (Two copies fight over the port and the work folder, and every lookup then fails.)
+old_pids=$(pgrep -f "phone/run.sh")
+for p in $old_pids; do [ "$p" != "$$" ] && kill "$p" 2>/dev/null; done
+pkill -f "python server.py" 2>/dev/null; pkill -f "cloudflared tunnel" 2>/dev/null; sleep 2
 ( while true; do [ -s ~/.ed_topic ] && export NTFY_TOPIC=$(cat ~/.ed_topic); python server.py; echo "server stopped, restarting in 5s"; sleep 5; done ) &
 
 # Ask the Worker for the private alert topic (it answers only once it can read our key), then restart the

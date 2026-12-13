@@ -52,6 +52,24 @@ FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 FFPROBE = shutil.which("ffprobe") or "ffprobe"
 COMMON = ["--no-playlist", "--no-warnings", "--encoding", "utf-8", "--socket-timeout", "20"]
 
+
+
+def _port_in_use(port):
+    """True when another copy of this server already answers on the port."""
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+# Two copies must never share the work folder: a second copy would empty it (below) while the first is using it,
+# and every lookup and download running at that moment would then fail. So a second copy stops here, untouched.
+if __name__ == "__main__" and _port_in_use(PORT):
+    print("Another errordownloads server is already running on port %d. Not starting a second one." % PORT,
+          flush=True)
+    sys.exit(3)
+
 shutil.rmtree(WORK, ignore_errors=True)
 os.makedirs(WORK, exist_ok=True)
 
