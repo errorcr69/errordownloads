@@ -124,8 +124,8 @@ messages, with the time. They help stop abuse and fix problems, and are kept for
 (sooner when space is low). Long videos are sent straight to you and never stored.</li>
 <li><b>Recent link details</b> (title, formats) are remembered for about 25 minutes to make repeat lookups faster.</li></ul>
 <h2>What stays on your device</h2>
-<p>Your chat history is kept in your browser tab only (session storage) and is gone when you close the tab. We don't use
-tracking or advertising cookies.</p>
+<p>Your chat history is kept in your browser tab only (session storage) and is gone when you close the tab. Your download
+history, if you turn it on, is kept only in your browser on this device. We don't use tracking or advertising cookies.</p>
 <h2>Other services the page uses</h2>
 <ul><li><b>Google Gemini</b> answers chat messages (and reads files you attach). Your message is sent to Google to get the
 reply; see Google's privacy policy.</li>
@@ -1429,7 +1429,7 @@ SITE_HOSTS = [
      "g": r"^/?(\?|$)"},
     {"host": "space.bilibili.com", "name": "Bilibili", "p": r"^/\d+"},
     {"host": "b23.tv", "name": "Bilibili", "v": r"^/[\w-]+"},
-    {"host": "snapchat.com", "name": "Snapchat", "v": r"^/((@" + _SEG + r"/)?spotlight/[\w-]+)",
+    {"host": "snapchat.com", "name": "Snapchat", "v": r"^/((@" + _SEG + r"/)?spotlight/[\w-]+|t/[\w-]+)",
      "p": r"^/(add/" + _SEG + r"|@" + _SEG + r")/?(\?|$)"},
     {"host": "pinterest.com", "name": "Pinterest", "v": r"^/pin/[\w-]+",
      "g": r"^/((ideas|search|today|business)(/|\?|$)|\?|$)",
@@ -2011,8 +2011,24 @@ def feed_over_tcp(src):
     return "tcp://127.0.0.1:%d" % srv.getsockname()[1]
 
 
-def done_payload(path):
-    return {"state": "done", "percent": 100, "name": os.path.basename(path), "size": os.path.getsize(path)}
+def keep_seconds(j):
+    """How long a finished download stays on the server (the sweeper in housekeeping() uses this same rule):
+    normally KEEP_FINISHED_MIN, only 10 minutes when the disk is getting full, 1 minute after the Stop button."""
+    if j.get("cancelled"):
+        return 60
+    return KEEP_FINISHED_MIN * 60 if disk_free() > 2 * MIN_FREE_DISK else 600
+
+
+def expires_in(j):
+    """Seconds until a finished download is deleted (the sweeper marks it finished a few seconds late)."""
+    return max(0, int(keep_seconds(j) - (time.time() - (j.get("finished") or time.time()))))
+
+
+def done_payload(path, job=None):
+    st = {"state": "done", "percent": 100, "name": os.path.basename(path), "size": os.path.getsize(path)}
+    if job is not None:
+        st["expires_in"] = expires_in(job)   # "kept on the server for about N more minutes"
+    return st
 
 
 FAKE_NOTE = ("The file is far smaller than a real video should be. The site may have sent a placeholder or a "
@@ -2107,7 +2123,7 @@ def convert_status(job):
             pass
         os.replace(c["temp"], c["final"])
         job["file"] = c["final"]
-    return done_payload(job["file"])
+    return done_payload(job["file"], job)
 
 
 def get_status(jid):
@@ -2125,7 +2141,7 @@ def get_status(jid):
             threading.Thread(target=ai_for_job, args=(job,), daemon=True).start()
         if ai["state"] == "running":
             return 200, {"state": "subtitles", "percent": ai["percent"], "detail": ai["detail"]}
-    st = done_payload(job["file"])   # the file changed: it has the captions inside now
+    st = done_payload(job["file"], job)   # the file changed: it has the captions inside now
     if ai.get("note"):
         st["note"] = ai["note"]
     if job.get("srt") and os.path.isfile(job["srt"]):
@@ -2182,7 +2198,7 @@ def _download_status(jid):
                 if limit:
                     return 200, {"state": "error", "error": limit}
             if job["file"] and not job["conv"]:
-                return 200, done_payload(job["file"])
+                return 200, done_payload(job["file"], job)
             if not job["source"]:
                 files = [os.path.join(job["dir"], f) for f in os.listdir(job["dir"])]
                 # caption files saved next to the video are never the main file
@@ -2194,7 +2210,7 @@ def _download_status(jid):
                 job["fake"] = fake_check(job["source"])
                 if not job["conv"]:
                     job["file"] = job["source"]
-                    return 200, done_payload(job["file"])
+                    return 200, done_payload(job["file"], job)
             return 200, convert_status(job)
         return 200, {"state": state, "percent": percent, "speed": speed, "eta": eta, "stage": max(stage, 1)}
 
@@ -3055,11 +3071,9 @@ def housekeeping():
                 j["finished"] = None
             elif j["proc"].poll() is not None and not j["finished"]:
                 j["finished"] = now
-            # finished files normally stay an hour; only 10 minutes when the disk is getting full
-            keep = KEEP_FINISHED_MIN * 60 if disk_free() > 2 * MIN_FREE_DISK else 600
-            if j.get("cancelled"):
-                keep = 60          # stopped with the Stop button: nothing to keep
-            if j["finished"] and now - j["finished"] > keep:
+            # finished files normally stay an hour; only 10 minutes when the disk is getting full, 1 after Stop
+            # (the same rule the page is told in "expires_in", so the two never disagree)
+            if j["finished"] and now - j["finished"] > keep_seconds(j):
                 shutil.rmtree(j["dir"], ignore_errors=True)
                 for f in os.listdir(WORK):
                     if f.startswith(jid):
@@ -4019,6 +4033,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(502, {"error": "Couldn't send it right now. Please try again later."})
         return self.send_json(200, {"ok": True})
 
+    def shortcut(self, path, query, ip):
+        """Address-bar shortcut: errordownloads.../https://site/video opens the page with that link filled in
+        (/?url=...), where the page checks it as usual. Nothing is fetched here, and the answer is always a
+        same-site path, so it can't be used to send visitors anywhere else."""
+        # browsers and proxies often squeeze "https://" in a path down to "https:/"
+        target = re.sub(r"^(https?):/+", r"\1://", path[1:]) + ("?" + query if query else "")
+        try:
+            p = urllib.parse.urlsplit(target)
+            ok = len(target) <= 2048 and p.scheme in ("http", "https") and bool(p.netloc) and bool(p.hostname)
+            p.port   # a bad port number raises ValueError
+        except ValueError:
+            ok = False
+        if not ok:
+            return self.send_json(400, {"error": "That doesn't look like a video link."})
+        track(ip, "shortcut", target[:200])
+        self.send_body(b"", "text/plain; charset=utf-8", status=302,
+                       extra={"Location": "/?url=" + urllib.parse.quote(target, safe="")})
+
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(u.query, keep_blank_values=True).items()}
@@ -4123,6 +4155,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
                 return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode() + b" ytdlp=" + (ytdlp_info["version"] or "unknown").encode(), "text/plain")
+            if path.startswith(("/http:/", "/https:/")):
+                return self.shortcut(path, u.query, ip)
             return self.send_json(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             self.close_connection = True   # visitor went away or stopped reading

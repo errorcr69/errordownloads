@@ -1386,6 +1386,13 @@
   #o-alang-more { margin-top: 8px; max-width: 100%; }
   .srt-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .srt-row a.chip { display: inline-flex; align-items: center; text-decoration: none; padding: 6px 14px; font-size: 14px; }
+  /* #done: "⬇ Save again" and how long the file stays on the server */
+  #done .keep-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+  #done .keep-row a.chip { display: inline-flex; align-items: center; min-height: 40px; text-decoration: none; padding: 6px 14px; font-size: 14px; }
+  #done .keep-left { font-size: .9em; opacity: .85; overflow-wrap: anywhere; }
+  #done .done-name { overflow-wrap: anywhere; }
+  /* after a reload: only the progress / saved box of the download this tab started (the choices need a new lookup) */
+  #info.restoring > :not(#progress):not(#done):not(.legal-hint) { display: none; }
   .info-panel dt { font-weight: 700; margin-top: 7px; } .info-panel dt:first-child { margin-top: 0; }
   .info-panel dd { margin: 1px 0 0; color: var(--cg-muted); line-height: 1.45; }
   .info-panel .linkish { margin-top: 6px; }
@@ -2672,6 +2679,7 @@ $('stop').onclick = async () => {
 async function startDownload() {
   if (busy) return;
   busy = true; showError(''); show($('done'), false);
+  keptStop(); activeSet(null);   // a new download: forget the last one's timer and the "after a reload" note
   setOptionsDisabled(true);
   show($('progress')); show($('bar')); setProgress(0, 'Starting…', '', true);
   const q = sel.type === 'audio' ? 'audio' : sel.q;
@@ -2695,26 +2703,36 @@ async function startDownload() {
     const { r, data } = await getJSON('/api/start?' + params);
     if (!r.ok || data.error) throw apiError(data);
     stopShown(data.id);
+    // remembered in this tab only, so a reload can pick the download up again (see "after a reload" below)
+    activeSet(data.stream ? { stream: true, url: currentUrl } : { id: data.id, url: currentUrl, t: Date.now() });
     if (data.stream) {
       await streamDownload(data);
+      activeSet(null);
       stopShown('');   // the separate caption runs below are short and have no Stop
       if (useAi) await aiSrtOnly(sel.aiLang === 'en');   // long video: captions come as a separate .srt
       else if (cap && sel.subsMode !== 'embed') await subFilesOnly(cap);   // and caption files the same way
     } else await poll(data.id);
   } catch (err) {
-    if (stopping || err.kind === 'stopped') {
-      setProgress(0, '■ Stopped. Change any option and press Download to start again.', '');
-      show($('bar'), false);
-    } else {
-      show($('progress'), false);
-      showError(err.message || 'Download failed.', err.kind);
-      tellUser('Download failed', err.message || 'Download failed.', 'ed-' + (curJob || 'x'));
-    }
+    downloadFailed(err);
   } finally {
     busy = false;
     stopShown('');
     setOptionsDisabled(false);
     document.title = BASE_TITLE;
+  }
+}
+
+// A download that failed or was stopped (also used when a reload picked a download up again).
+function downloadFailed(err) {
+  activeSet(null);
+  if (stopping || err.kind === 'stopped') {
+    setProgress(0, $('info').classList.contains('restoring') ? '■ Stopped. Press Fetch to start again.'
+      : '■ Stopped. Change any option and press Download to start again.', '');
+    show($('bar'), false);
+  } else {
+    show($('progress'), false);
+    showError(err.message || 'Download failed.', err.kind);
+    tellUser('Download failed', err.message || 'Download failed.', 'ed-' + (curJob || 'x'));
   }
 }
 
@@ -2843,23 +2861,95 @@ async function aiSrtOnly(english) {
   }
 }
 
+// ---- the "Saved" box: name, "⬇ Save again" and how much longer the server keeps the file ----
+const ACTIVE_KEY = 'ed-active';
+let keptTimer = 0;
+function keptStop() { clearInterval(keptTimer); keptTimer = 0; }
+// this tab's running download, so a reload can pick it up: {id, url, t} or {stream, url}, at most 300 bytes
+function activeSet(v) {
+  try {
+    if (!v) { sessionStorage.removeItem(ACTIVE_KEY); return; }
+    let text = JSON.stringify(v);
+    if (text.length > 300) text = JSON.stringify({ ...v, url: '' });   // a very long link is not kept
+    sessionStorage.setItem(ACTIVE_KEY, text);
+  } catch (e) {}   // storage can be blocked
+}
+function activeGet() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(ACTIVE_KEY) || 'null');
+    if (!v || typeof v !== 'object') return null;
+    const url = typeof v.url === 'string' && /^https?:\/\/\S+$/i.test(v.url) ? v.url : '';
+    if (v.stream === true) return { stream: true, url };
+    if (typeof v.id !== 'string' || !/^[\w-]{6,64}$/.test(v.id)) return null;
+    return { id: v.id, url, t: Number(v.t) || 0 };
+  } catch (e) { return null; }
+}
+// autoSave: the file is being saved right now (normal end of a download); false after a reload (not saved yet)
+function showSaved(id, s, autoSave) {
+  const box = $('done'), href = '/api/file?id=' + encodeURIComponent(id);
+  keptStop();
+  box.textContent = '';
+  const head = document.createElement('div');
+  head.className = 'done-name';
+  head.textContent = (autoSave ? '✓ Saved: ' : '✓ Ready: ') + s.name;
+  box.append(head);
+  const row = document.createElement('div'); row.className = 'keep-row';
+  const a = document.createElement('a');
+  a.className = 'chip'; a.href = href; a.download = s.name || '';
+  a.textContent = autoSave ? '⬇ Save again' : '⬇ Save';
+  if (!autoSave) a.addEventListener('click', () => activeSet(null));
+  const left = document.createElement('span'); left.className = 'keep-left';
+  row.append(a, left);
+  box.append(row);
+  if (s.srt) addSrtLink('/api/file?srt=1&id=' + encodeURIComponent(id));
+  addSubLinks(s.subs, n => href + '&sub=' + n);
+  if (s.note) addDoneNote(s.note);
+  show(box);
+  if (typeof s.expires_in !== 'number') { show(left, false); return; }
+  let until = Date.now() + Math.max(0, s.expires_in) * 1000;
+  const draw = () => {
+    const m = Math.ceil((until - Date.now()) / 60000);
+    left.textContent = m > 0 ? 'Kept on the server for about ' + m + ' more minute' + (m === 1 ? '' : 's')
+      : 'Kept on the server for less than a minute more';
+    return m;
+  };
+  const gone = () => {
+    keptStop(); a.remove(); activeSet(null);
+    left.textContent = 'This file has been removed. Press ' + ($('info').classList.contains('restoring') ? 'Fetch' : 'Download') + ' to get it again.';
+  };
+  const tick = async () => {
+    if (draw() > 0) return;
+    keptStop();   // at 0: ask the server once whether the file is really gone
+    try {
+      const { r, data } = await getJSON('/api/status?id=' + encodeURIComponent(id));
+      if (r.ok && data.state === 'done' && data.expires_in > 0) {
+        until = Date.now() + data.expires_in * 1000; draw(); keptTimer = setInterval(tick, 60000); return;
+      }
+    } catch (e) {}
+    gone();
+  };
+  draw();
+  keptTimer = setInterval(tick, 60000);
+}
+
 async function poll(id) {
   while (true) {
     await new Promise(r => setTimeout(r, 700));
-    const { data: s } = await getJSON('/api/status?id=' + id, 60,
+    const { data: s } = await getJSON('/api/status?id=' + encodeURIComponent(id), 60,
       () => setProgress(100, 'Server is busy with your big video, still working…', '', true));
     if (s.state === 'error' || s.error) throw apiError(s, 'Download failed.');
     if (s.state === 'done') {
       setProgress(100, 'Ready!', fmtSize(s.size));
       const a = document.createElement('a');
-      a.href = '/api/file?id=' + id; a.download = s.name;
+      a.href = '/api/file?id=' + encodeURIComponent(id); a.download = s.name;
       document.body.append(a); a.click(); a.remove();
-      $('done').textContent = '✓ Saved: ' + s.name;
-      if (s.srt) addSrtLink('/api/file?srt=1&id=' + id);
-      addSubLinks(s.subs, n => '/api/file?id=' + id + '&sub=' + n);
-      if (s.note) addDoneNote(s.note);
-      show($('done'));
+      activeSet(null);   // done and saved: nothing to pick up after a reload
+      showSaved(id, s, true);
       tellUser('Ready: ' + s.name, 'Your download is ready and is being saved to this device.', 'ed-' + id, true);
+      // shared hook for other parts of the page (e.g. download history): plain data, never HTML
+      try {
+        window.dispatchEvent(new CustomEvent('ed:done', { detail: { id, name: s.name, size: s.size, url: currentUrl, source: 'single' } }));
+      } catch (e) {}
       return;
     }
     if (s.state === 'subtitles') {
@@ -3297,6 +3387,67 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     history = []; pending = []; drawTray(); save(); render(); inp.value = ''; grow();
   });
 })();
+
+// ======================= After a reload: pick up the download this tab started =======================
+// Once, on load, and only when no link was passed in (?url=). One status check; batch downloads are not picked up.
+(async () => {
+  const qp = new URLSearchParams(location.search);
+  if (qp.get('url') || qp.get('text')) return;
+  const a = activeGet();
+  if (!a) return;
+  const note = text => { $('note').textContent = text; show($('note')); };
+  const linkBack = () => {
+    if (a.url && !$('url').value.trim()) { $('url').value = a.url; $('url').dispatchEvent(new Event('input')); }
+  };
+  // a new lookup shows the normal choices again
+  $('form').addEventListener('submit', () => { if (!busy) $('info').classList.remove('restoring'); });
+  const view = () => {
+    $('info').classList.add('restoring');
+    show($('info'));
+  };
+  if (a.stream) {   // a long video goes straight to the device: there is nothing on the server to pick up
+    activeSet(null); linkBack();
+    note('If your long video did not finish saving, press Fetch to start it again.');
+    return;
+  }
+  let res;
+  try { res = await getJSON('/api/status?id=' + encodeURIComponent(a.id), 3); } catch (e) { return; }   // server unreachable: try next time
+  const { r, data: s } = res;
+  if (busy) return;   // the visitor already started something else
+  if (r.status === 404) {   // only a 404 means the server no longer has it
+    activeSet(null); linkBack();
+    note('This download has expired. Press Fetch to get it again.');
+    return;
+  }
+  if (!r.ok || !s) return;   // busy or rate-limited: keep it and try again on the next load
+  if (s.state === 'error' || s.error) {   // it failed (or was stopped) while the page was away: say why
+    activeSet(null); linkBack();
+    if (s.kind === 'stopped') note('■ Stopped. Press Fetch to start again.');
+    else showError(s.error || 'Download failed.', s.kind);
+    return;
+  }
+  if (a.url) currentUrl = a.url;
+  linkBack();   // the link stays in the box, as before the reload
+  if (s.state === 'done') {   // finished while the page was away: offer it, but don't save it unasked
+    view(); show($('progress'), false);
+    showSaved(a.id, s, false);
+    return;
+  }
+  // still running or waiting in line: the same progress, Stop button and ending as a normal download
+  busy = true;
+  view(); show($('done'), false);
+  show($('progress')); show($('bar')); setProgress(0, 'Picking up your download…', '', true);
+  stopShown(a.id);
+  try {
+    await poll(a.id);
+  } catch (err) {
+    downloadFailed(err);
+  } finally {
+    busy = false;
+    stopShown('');
+    document.title = BASE_TITLE;
+  }
+})();
 </script>
 <script>
 // ======================= Sound effects (made in the browser, no sound files) =======================
@@ -3617,6 +3768,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       if (s.state === 'done') {
         it.state = 'done'; it.name = s.name;
         setS(it, 'done', '✓ Ready' + (s.size ? ' · ' + fmtSize(s.size) : ''), 100);
+        if (s.expires_in > 0) it.ui.s.textContent += ' · about ' + Math.max(1, Math.round(s.expires_in / 60)) + ' min left';
         if (s.name) it.ui.t.textContent = s.name;
         const a = document.createElement('a'); a.href = '/api/file?id=' + it.id; a.textContent = '⬇ Save'; a.setAttribute('download', s.name || '');
         it.ui.a.append(a);
