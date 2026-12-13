@@ -33,7 +33,17 @@ IS_WIN = os.name == "nt"
 # Address to listen on. The PC backup sets 127.0.0.1 (only its own tunnel may connect); default as before.
 BIND_HOST = os.environ.get("BIND_HOST", "0.0.0.0")
 ROOT = os.path.dirname(os.path.abspath(__file__))
-TMP = tempfile.gettempdir() if IS_WIN else "/tmp"   # Windows: the user's own private temp folder
+def _pick_tmp():
+    """Windows: the user's own private temp folder. Linux servers: /tmp. Termux on Android has no usable /tmp,
+    so there it is Termux's own temp folder (tempfile knows it)."""
+    if IS_WIN:
+        return tempfile.gettempdir()
+    if os.path.isdir("/tmp") and os.access("/tmp", os.W_OK | os.X_OK):
+        return "/tmp"
+    return tempfile.gettempdir()
+
+
+TMP = _pick_tmp()
 WORK = os.environ.get("WORK_DIR", os.path.join(TMP, "errordownloads"))
 CK_DIR = os.path.join(TMP, "ck")   # copies of the cookies file, outside every download folder
 KEEP_FINISHED_MIN = 60          # finished files stay downloadable this long, then are deleted
@@ -515,8 +525,7 @@ class RetryRun:
         self.returncode, self.cur, self.killed, self.used = None, None, False, None
         self.is_yt, self.t0, self.url = False, time.time(), url or ""
         # kept outside every download folder so it can never be served to a visitor
-        os.makedirs(CK_DIR, mode=0o700, exist_ok=True)
-        self.cookie_copy = os.path.join(CK_DIR, uuid.uuid4().hex + ".txt")
+        self.cookie_copy = os.path.join(CK_DIR, uuid.uuid4().hex + ".txt")   # folder made only when cookies are used
         ck, warp = cookies_on(), warp_up()
         # each attempt: (proxy, player client, use cookies, saved info file or None)
         vm = VIMEO_RE.match(url or "")
@@ -560,6 +569,7 @@ class RetryRun:
         extra += (["--extractor-args", "youtube:player_client=" + client] if client else [])
         if use_cookies:
             try:   # private copy per run: yt-dlp rewrites the file and the secret file is read-only
+                os.makedirs(CK_DIR, mode=0o700, exist_ok=True)
                 shutil.copyfile(COOKIES_SRC, self.cookie_copy)
                 extra += ["--cookies", self.cookie_copy]
             except OSError as e:
