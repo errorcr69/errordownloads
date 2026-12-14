@@ -1571,7 +1571,10 @@
     box-shadow: inset 1.5px 1.5px 0 -.25px rgba(255,255,255,.6), inset -1.5px -1.5px 0 -.25px rgba(150,195,255,.24),
                 inset 1px 0 0 rgba(255,70,205,.16), inset -1px 0 0 rgba(0,235,255,.16), inset 0 0 26px rgba(255,255,255,.07);
   }
-  html.lg-lens #form.lg-host::after { background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0) 50%), rgba(8,10,26,.58); }
+  /* the link box: the same deep tint behind the words, a little lighter over the top and bottom of the rim (no words
+     there) so the bending shows */
+  html.lg-lens #form.lg-host::after { background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0) 50%),
+    linear-gradient(180deg, rgba(8,10,26,.34), rgba(8,10,26,.58) 15px, rgba(8,10,26,.58) calc(100% - 15px), rgba(8,10,26,.34)); }
   html.lg-lens .lg-btn { -webkit-backdrop-filter: var(--lg-bf, none) !important; backdrop-filter: var(--lg-bf, none) !important; }
 
   /* ---------- buttons (Fetch, Download, Add to queue, Send...): tinted glass pills, deep enough for white text ---------- */
@@ -1627,12 +1630,16 @@
   }
   :is(.linkish, .info-btn, .ch-ico, .ch-acts button, .ch-file button)::before { display: none; }
   @media (hover: hover) { :is(button, .chip, .btn):not(:disabled):hover::before { opacity: .5; } }
-  :is(button, .chip, .btn):not(:disabled):active::before { opacity: .85; transition-duration: .08s; }
+  /* held: a brighter light, but not so bright that the white words under the finger / pointer drop below AA contrast
+     (softer still on the bright tinted pills: Fetch, Download...) */
+  :is(button, .chip, .btn):not(:disabled):active::before { opacity: .65; transition-duration: .08s; }
+  :is(button:where(:not(.ghost, .chip, .linkish, .info-btn, .ch-ico)), .btn):not(:disabled):active::before { opacity: .4; }
 
   /* ---------- pressing glass: it swells like a droplet and springs back (scale only) ---------- */
   button, .chip, .btn { transition: scale .55s var(--lg-spring), filter .2s ease, background .25s ease, box-shadow .25s ease, opacity .2s; }
   :is(button, .chip, .btn):not(:disabled):active { scale: 1.07 .93; filter: brightness(1.1); transition-duration: .14s; }
   #dl:not(:disabled):active { scale: 1.012 .94; }
+  :is(button:where(:not(.ghost, .chip, .linkish, .info-btn, .ch-ico)), .btn):not(:disabled):active { filter: brightness(1.05); }
   :is(.linkish, .info-btn, .ch-acts button):active { scale: none; }
 
   /* ---------- the link field ---------- */
@@ -1663,7 +1670,8 @@
   html.lg-refract #form.lg-host { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: none !important; }
   html.lg-refract #form.lg-host::after {
     content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 1;
-    background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0) 50%), rgba(8,10,26,.58);
+    background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0) 50%),
+                linear-gradient(180deg, rgba(8,10,26,.34), rgba(8,10,26,.58) 15px, rgba(8,10,26,.58) calc(100% - 15px), rgba(8,10,26,.34));
   }
   .lg-rc { display: none; }
   html.lg-refract .lg-rc { display: block; position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1;
@@ -2332,9 +2340,11 @@
   // 2a. the bezel profile, once: a squircle-shaped convex edge h(x) = (1 - (1 - x)^4)^(1/4), x = 0 at the outer edge,
   //     1 where the flat top starts. For a straight-down view ray the surface tilts by atan(h'), the ray bends by
   //     Snell's law (n = 1.5) and travels through the glass's height, so it lands this far inward (128 samples, in
-  //     bezel widths). The steepest part right at the edge is limited so the shift never changes faster than 0.8 px
-  //     per px: the rim then magnifies smoothly (up to 5x) instead of folding over and showing a strip twice.
-  const N = 128, IOR = 1.5, BASE = .25, DEPTH = 1.5, MAXSLOPE = .8;   // DEPTH: glass thickness / bezel width
+  //     bezel widths). The steepest part right at the edge is limited so the shift never changes faster than 0.88 px
+  //     per px: the rim then magnifies smoothly (up to ~8x) instead of folding over and showing a strip twice (where
+  //     a view ray lands, t + shift(t), keeps moving inward all the way across the bezel).
+  //     A thick, deep slab (liquid look): glass 3.2 bezel widths thick, the largest shift ~0.6 bezel widths.
+  const N = 128, IOR = 1.5, BASE = .25, DEPTH = 3.2, MAXSLOPE = .88;   // DEPTH: glass thickness / bezel width
   const hgt = x => Math.pow(1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 4), .25);
   const prof = new Float32Array(N + 1);
   for (let i = 0; i < N; i++) {
@@ -2348,6 +2358,7 @@
   let profMax = 0;
   for (let i = 0; i <= N; i++) profMax = Math.max(profMax, prof[i]);
   for (let i = 0; i <= N; i++) prof[i] /= profMax;          // 0..1; the shift in px is profMax x bezel width
+  stats.lens = { depth: DEPTH, maxSlope: MAXSLOPE, shiftPerBezel: +profMax.toFixed(3) };
   const pf = x => { const f = Math.min(N, Math.max(0, x * N - .5)), i = f | 0, a = f - i; return prof[i] * (1 - a) + prof[Math.min(N, i + 1)] * a; };
 
   // 2b. the field of one rounded rectangle: for every pixel (sc pixels per CSS px) the distance in from the edge
@@ -2379,7 +2390,7 @@
   const shape = el => {
     const w = el.offsetWidth, h = el.offsetHeight;
     const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
-    const b = Math.round(Math.max(12, Math.min(28, Math.min(w, h) * .3)));
+    const b = Math.round(Math.max(14, Math.min(44, Math.min(w, h) * .5)));    // the bezel: a thick, rounded rim (a pill: all rim)
     return { w, h, r, b, shift: profMax * b };              // shift: the largest inward shift in px (at the outer edge)
   };
 
@@ -2442,7 +2453,8 @@
       return c.toDataURL('image/png');
     }
     // one SVG filter per surface: light blur -> bend (R, G and B bent by 0.92 / 0.96 / 1.0 of the shift: a faint colour
-    // fringe at the rim) -> a little more colour and light -> specular rim on top (screen)
+    // fringe at the rim) -> a little more colour and light -> specular rim on top (screen). FR: R/G/B shares of the shift
+  const FR = [.86, .93, 1];
     const NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('lens').ownerSVGElement;
     const mk = (tag, at, parent) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); parent.appendChild(e); return e; };
     function makeFilter(id, blur, disperse) {
@@ -2492,7 +2504,7 @@
         const { f, im, dm } = parts;
         f.setAttribute('width', g.w); f.setAttribute('height', g.h);
         for (const [k, v] of Object.entries({ href: url, x: 0, y: 0, width: g.w, height: g.h })) im.setAttribute(k, v);
-        dm.forEach((d, i) => d.setAttribute('scale', (2 * g.shift * [.92, .96, 1][i]).toFixed(2)));
+        dm.forEach((d, i) => d.setAttribute('scale', (2 * g.shift * FR[i]).toFixed(2)));
         const pre = new Image(); pre.src = url;
         (pre.decode ? pre.decode() : Promise.resolve()).catch(() => {}).then(() => {
           if (intro.frozen || !on()) return;
@@ -2511,7 +2523,7 @@
       f.setAttribute('width', w); f.setAttribute('height', h);   // the filter works in the surface's own px
       for (const [k, v] of Object.entries({ href: m.url, x: 0, y: 0, width: w, height: h })) im.setAttribute(k, v);
       // feDisplacementMap moves by scale x (value - 0.5), so scale = 2 x the largest shift in px
-      dm.forEach((d, i) => d.setAttribute('scale', (2 * m.shift * (dm.length > 1 ? [.92, .96, 1][i] : 1)).toFixed(2)));
+      dm.forEach((d, i) => d.setAttribute('scale', (2 * m.shift * (dm.length > 1 ? FR[i] : 1)).toFixed(2)));
       s.h = h;
       if (!s.el.style.getPropertyValue('--lg-bf')) s.el.style.setProperty('--lg-bf', 'url(#' + s.id + ')');
       if (!s.seen) { s.seen = true; frameCheck(s.id, med => judge(med)); }   // measured with this surface showing
@@ -2712,7 +2724,7 @@
         let r, g, b;
         if (ux === 0 && uy === 0) { r = src[o]; g = src[o + 1]; b = src[o + 2]; }
         else {                                              // the rim: bent, R/G/B a little apart
-          r = smp(x + ux * .92, y + uy * .92, 0); g = smp(x + ux * .96, y + uy * .96, 1); b = smp(x + ux, y + uy, 2);
+          r = smp(x + ux * .86, y + uy * .86, 0); g = smp(x + ux * .93, y + uy * .93, 1); b = smp(x + ux, y + uy, 2);
         }
         const L = .213 * r + .715 * g + .072 * b;           // a little more colour and light
         r = (L + (r - L) * 1.4) * 1.06 + 3; g = (L + (g - L) * 1.4) * 1.06 + 3; b = (L + (b - L) * 1.4) * 1.06 + 3;
@@ -2757,6 +2769,469 @@
     S.forEach(s => io.observe(s.el));
     document.addEventListener('visibilitychange', run);
   }
+})();
+</script>
+<style id="lq-css">
+  /* =================== Liquid feel (the "liquid feel" script below sets html.lq) ===================
+     The glass behaves like a liquid when it is touched: a press squashes it like a droplet around the finger and it
+     wobbles back on a spring, a control leans towards the pointer, Paste and Fetch melt into each other, a new choice
+     in a row of chips flows over from the old one, a tap sends one ripple across the glass, and panels stretch a little
+     with a fast scroll. Everything is one-shot and only moves transform / opacity; none of it with less motion, less
+     transparency, Data Saver, the solid level or the #lite phones (the script never sets html.lq there). */
+  html.lq { --lq-spring: cubic-bezier(.34,1.56,.64,1); }   /* the script swaps in the real spring curve (linear()) */
+  /* a press the script is animating (squash + wobble, class lq-held while held) needs no CSS press scale on top; a
+     key press (Space / Enter) and the controls the script leaves alone keep the CSS squash */
+  html.lq .lq-held.lq-held:active, html.lq #dl.lq-held:active { scale: none; }
+  html.lq.lg-refract #info:has(#dl.lq-held:active) .lg-rc-dl { scale: none; }
+  /* the glass answers a touch itself (squash, wobble, ripple), so no square browser tap highlight over the round glass */
+  html.lq :is(button, .chip, .btn, .glass) { -webkit-tap-highlight-color: transparent; }
+  /* the lean towards the pointer (translate + scale set by the script): quick while moving, the spring when let go */
+  html.lq :is(button, .chip, .btn), html.lq .lg-rc-dl {
+    transition: translate .2s cubic-bezier(.2,.8,.3,1), scale .2s cubic-bezier(.2,.8,.3,1), filter .2s ease, background .25s ease,
+                box-shadow .25s ease, opacity .2s; }
+  html.lq .lq-back { transition-duration: .65s, .65s, .2s, .25s, .25s, .2s;
+                     transition-timing-function: var(--lq-spring), var(--lq-spring), ease, ease, ease, ease; }
+  /* the ripple: a ring of light from the touch point, clipped to the glass it was tapped on */
+  #lq-fx { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 45; pointer-events: none; }
+  .lq-rip { position: absolute; overflow: hidden; pointer-events: none; mix-blend-mode: screen; contain: strict; }
+  .lq-rip > i { position: absolute; display: block; border-radius: 50%; opacity: 0;
+    background: radial-gradient(closest-side, rgba(255,255,255,0) 52%, rgba(190,240,255,.1) 64%, rgba(255,255,255,.22) 76%,
+                rgba(255,255,255,.62) 88%, rgba(160,225,255,.26) 94%, rgba(255,255,255,0)); }
+  /* liquid merging: a small layer behind two neighbouring pills, its drops melted together by the #lq-goo filter */
+  .lq-goo { position: absolute; display: block; pointer-events: none; opacity: 0; filter: url(#lq-goo); }
+  .lq-goo > i { position: absolute; display: block; transform-origin: 0 0; }
+  /* Paste + Fetch: a dark glass body (the pills' own lens shows what's behind them, so a light drop would pale their
+     words), only the 1.5 px rim the filter draws is light */
+  .lq-goo.lq-pill > i { background: rgb(8,14,34); }
+  .lq-goo.lq-flow > i { background: linear-gradient(120deg, #00c8d6, #7a4bd8 55%, #c0189f); }
+  /* a chip's look before the choice arrived (new chip) / after it left (old chip), faded out as the drop flows over:
+     under the chip's words, above its own fill */
+  .lq-was { position: absolute; inset: 0; z-index: -1; display: block; border-radius: inherit; pointer-events: none; opacity: 0;
+    background: linear-gradient(180deg, rgba(255,255,255,.17), rgba(255,255,255,.05) 50%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.07)),
+                rgb(30,35,46);
+    box-shadow: inset 1.25px 1.25px 0 -.25px rgba(255,255,255,.58), inset -1.25px -1.25px 0 -.25px rgba(150,195,255,.24); }
+  .lq-was.lq-on { background: linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,.06) 48%, rgba(255,255,255,0) 52%, rgba(255,255,255,.08)),
+                linear-gradient(120deg, rgba(0,112,134,.85), rgba(150,0,120,.8));
+    box-shadow: inset 1.5px 1.5px 0 -.25px rgba(255,255,255,.8), inset -1.5px -1.5px 0 -.25px rgba(255,140,230,.4); }
+  @media (prefers-reduced-motion: reduce) { #lq-fx, .lq-goo, .lq-was { display: none; } }
+</style>
+<script>
+// Liquid feel (styles in #lq-css): the glass doesn't only look like a lens, it moves like a liquid.
+//  1. Jelly: pressing a glass control squashes it like a droplet around the finger (wider and flatter, the squash
+//     centred on the finger); letting go, it wobbles back on a damped spring (swings of ~49%, 24%, 12% in 650 ms).
+//     The link box and the panels do the same, much more gently. A control leans and stretches a little towards the
+//     mouse (or a finger dragged over it while pressed) and springs back when it's left.
+//  2. Merging: Paste and Fetch melt into each other while one is pressed (a gooey bridge: two drops on a small layer
+//     behind them, melted by the SVG filter #lq-goo) and split apart on release; when the choice in a row of chips moves,
+//     a drop flows from the old chip to the new one, stretching on the way, and pinches off the old one.
+//  3. Ripple: a tap sends one ring of light across the glass it landed on (with a finger only once it lifts without
+//     having moved, so starting a scroll on the glass makes no ripple and doesn't squash a panel).
+//  4. Scroll: the panels on screen stretch a tiny bit with a fast scroll and settle on the spring when it stops.
+// Web Animations on transform / opacity only, all one-shot; nothing runs while nothing is touched or scrolled.
+// Off with less motion, less transparency, Data Saver, the solid level, the #lite phones (Samsung Internet), weak
+// devices (2 GB / 2 cores), a lens level that had to step down because the device was slow, and during the unlock.
+(() => {
+  const root = document.documentElement, mm = q => matchMedia(q).matches;
+  const lg = window.lgGlass || { tier: 'plain' }, conn = navigator.connection || {};
+  const phone = mm('(pointer: coarse), (max-width: 820px)');
+  const st = window.lqGlass = { on: false, off: '', presses: 0, ripples: 0, merges: 0, stretches: 0 };
+  const no = mm('(prefers-reduced-motion: reduce)') ? 'less motion' : mm('(prefers-reduced-transparency: reduce)') ? 'less transparency'
+    : conn.saveData ? 'data saver' : lg.tier === 'solid' ? 'solid' : lg.tier === 'plain' && phone ? 'lite'
+    : (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 ? 'weak device'
+    : !Element.prototype.animate || !window.WeakMap || !window.Map ? 'old browser' : '';
+  if (no) { st.off = no; return; }
+  const tier0 = lg.tier, rm = matchMedia('(prefers-reduced-motion: reduce)');
+  root.classList.add('lq'); st.on = true;
+  // less motion turned on later, or the lens level stepped down (too slow): off for good
+  function ok() {
+    if (!st.on) return false;
+    if (rm.matches || (tier0 !== 'plain' && lg.tier === 'plain')) {
+      st.on = false; st.off = rm.matches ? 'less motion' : 'slow'; root.classList.remove('lq'); unlean(); return false;
+    }
+    return !document.hidden && !(window.edUnlock && window.edUnlock.busy);
+  }
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  // ---- the spring: x(t) = e^(-B t) cos(W t), i.e. mass 1, stiffness W² + B² ≈ 733, damping 2B = 12 (ζ ≈ 0.22) ----
+  const W = 2 * Math.PI * 4.2, B = 6, SPRING = 650, STEP = 1000 / 60;
+  const wob = t => t >= SPRING ? 0 : Math.exp(-B * t / 1000) * Math.cos(W * t / 1000);
+  // keyframes sampled at 60 per second (linear in between), so any curve plays exactly
+  const frames = (ms, f) => {
+    const n = Math.max(2, Math.round(ms / STEP)), kf = [];
+    for (let i = 0; i <= n; i++) kf.push(Object.assign({ offset: i / n, easing: 'linear' }, f(i / n * ms, i === n)));
+    return kf;
+  };
+  try {   // the same spring as a CSS easing (0 -> 1 with the swings), for the lean's return
+    if (CSS.supports('transition-timing-function', 'linear(0, 1)')) {
+      const pts = [];
+      for (let i = 0; i <= 40; i++) pts.push(i === 40 ? '1' : (1 - wob(i / 40 * SPRING)).toFixed(3));
+      root.style.setProperty('--lq-spring', 'linear(' + pts.join(', ') + ')');
+    }
+  } catch (e) {}
+  // scale by (sx, sy) about the point (ox, oy) (px from the element's centre), then move by (tx, ty)
+  const T = (ox, oy, sx, sy, tx, ty) => 'translate(' + (ox + (tx || 0)).toFixed(2) + 'px,' + (oy + (ty || 0)).toFixed(2) + 'px) scale(' +
+    sx.toFixed(4) + ',' + sy.toFixed(4) + ') translate(' + (-ox).toFixed(2) + 'px,' + (-oy).toFixed(2) + 'px)';
+
+  // ---- what reacts ----
+  const CTRL = 'button, .chip, .btn';
+  const SKIP = '.linkish, .info-btn, .ch-ico, .ch-acts button, .ch-file button, :disabled, [aria-disabled="true"], #ed-unlock *';
+  const ctrlOf = t => { const el = t && t.closest && t.closest(CTRL); return el && !el.matches(SKIP) ? el : null; };
+  // a panel reacts only to a touch on its own glass, not on a field, link, toggle, FAQ row... inside it (those have
+  // their own response; the link field is the exception: the link box is that field, see the pointerdown handler)
+  const INNER = 'input, textarea, select, a, summary, label, [contenteditable], [role=button], [tabindex]';
+  const panelOf = t => {
+    const g = t && t.closest && t.closest('.glass'), i = g && t.closest(INNER);
+    return !g || (i && i !== g && g.contains(i) && i.id !== 'url') ? null : g;
+  };
+  // the Download button's lens canvas (phones) sits right behind it and moves with it
+  const twins = el => { const c = el.id === 'dl' && el.previousElementSibling; return c && c.classList.contains('lg-rc-dl') ? [el, c] : [el]; };
+
+  // ======== 1. jelly ========
+  const presses = new Map(), springing = new WeakMap();
+  let lastRel = null;
+  // where on the element (px from its centre) and how far it squashes
+  function jelly(el, x, y, ctrl) {
+    const w = el.offsetWidth, h = el.offsetHeight;
+    if (!w || !h) return null;
+    const r = el.getBoundingClientRect();
+    const ox = clamp((x - r.left) * w / (r.width || w) - w / 2, -w / 2, w / 2);
+    const oy = clamp((y - r.top) * h / (r.height || h) - h / 2, -h / 2, h / 2);
+    // how far it squashes: a control ~9% wider and ~10% flatter (at most 9 / 4.5 px), the link box a little,
+    // a big panel just a touch (at most 5 / 4 px)
+    const big = !ctrl && el.id !== 'form';
+    const ax = ctrl ? Math.min(.09, 9 / w) : big ? Math.min(.008, 5 / w) : Math.min(.012, 6 / w);
+    const ay = ctrl ? Math.min(.1, 4.5 / h) : big ? Math.min(.008, 4 / h) : Math.min(.05, 2.6 / h);
+    const box = el.parentElement;
+    return { el, ctrl, ox, oy, ax, ay, t0: performance.now(), box, idx: box ? Array.prototype.indexOf.call(box.children, el) : -1 };
+  }
+  // the wobble it may still be in: stopped, and where it was (pressed again mid-wobble: the squash starts from there)
+  function halt(el, p) {
+    const run = springing.get(el);
+    if (!run) return T(p.ox, p.oy, 1, 1);
+    const cur = getComputedStyle(el).transform;
+    run.springs.forEach(a => a.cancel()); springing.delete(el);
+    return cur === 'none' ? T(p.ox, p.oy, 1, 1) : cur;
+  }
+  function press(e, el, ctrl) {
+    const p = jelly(el, e.clientX, e.clientY, ctrl);
+    if (!p) return null;
+    const kf = [{ transform: halt(el, p) }, { transform: T(p.ox, p.oy, 1 + p.ax, 1 - p.ay) }];
+    p.anims = twins(el).map(x => x.animate(kf, { duration: 150, easing: 'cubic-bezier(.3,.7,.4,1)', fill: 'forwards' }));
+    if (ctrl) twins(el).forEach(x => x.classList.add('lq-held'));   // the CSS press scale steps aside (#lq-css)
+    st.presses++;
+    return p;
+  }
+  // a tap on a panel with a finger (decided when the finger lifts, so a scroll that starts on a panel gets nothing):
+  // a quick squash (90 ms), then the same wobble
+  function tapJelly(el, x, y) {
+    const p = jelly(el, x, y, false);
+    if (!p) return;
+    halt(el, p);
+    p.amt = .8;
+    const kf = frames(90 + SPRING, (t, end) => {
+      const s = end ? 0 : t < 90 ? p.amt * (1 - Math.pow(1 - t / 90, 3)) : p.amt * wob(t - 90);
+      return { transform: T(p.ox, p.oy, 1 + p.ax * s, 1 - p.ay * s) };
+    });
+    p.springs = twins(el).map(x => x.animate(kf, { duration: 90 + SPRING }));
+    springing.set(el, p);
+    p.springs[0].onfinish = () => { if (springing.get(el) === p) springing.delete(el); };
+    st.presses++;
+  }
+  function wobble(p, el, t0) {
+    const kf = frames(SPRING, (t, end) => {
+      const s = end ? 0 : p.amt * wob(t);
+      return { transform: T(p.ox, p.oy, 1 + p.ax * s, 1 - p.ay * s) };
+    });
+    p.springs = twins(el).map(x => { const a = x.animate(kf, { duration: SPRING }); if (t0) a.currentTime = t0; return a; });
+    p.sEl = el; p.sT = performance.now() - (t0 || 0);
+    springing.set(el, p);
+    p.springs[0].onfinish = () => { if (springing.get(el) === p) springing.delete(el); };
+  }
+  function release(id) {
+    const p = presses.get(id);
+    if (!p) return;
+    presses.delete(id);
+    twins(p.el).forEach(x => x.classList.remove('lq-held'));
+    const q = Math.min(1, (performance.now() - p.t0) / 150);
+    p.amt = 1 - Math.pow(1 - q, 3);                          // how far the squash got
+    p.anims.forEach(a => a.cancel());
+    wobble(p, p.el, 0);
+    if (p.goo) p.goo(p.amt);
+    lastRel = p;
+  }
+
+  // the lean: translate + scale towards the pointer (CSS transitions, see #lq-css)
+  let lean = null, lp = null, leanRaf = 0;
+  const backT = new WeakMap();
+  function leanTo(el, x, y) {
+    if (lean && lean !== el) unlean();
+    if (!lean) { lean = el; clearTimeout(backT.get(el)); twins(el).forEach(t => t.classList.remove('lq-back')); }
+    lp = { x, y };
+    if (!leanRaf) leanRaf = requestAnimationFrame(() => {
+      leanRaf = 0;
+      const el = lean;
+      if (!el || !lp || !el.isConnected) return;
+      const w = el.offsetWidth, h = el.offsetHeight, r = el.getBoundingClientRect();
+      if (!w || !h || !r.width) return;
+      const nx = clamp(((lp.x - r.left) / r.width - .5) * 2, -1, 1), ny = clamp(((lp.y - r.top) / r.height - .5) * 2, -1, 1);
+      const tr = (nx * 3).toFixed(2) + 'px ' + (ny * 2).toFixed(2) + 'px';
+      const sc = (1 + Math.abs(nx) * Math.min(.035, 3 / w)).toFixed(4) + ' ' + (1 + Math.abs(ny) * Math.min(.05, 2.4 / h)).toFixed(4);
+      twins(el).forEach(t => { t.style.translate = tr; t.style.scale = sc; });
+    });
+  }
+  function unlean() {
+    const el = lean;
+    lean = null; lp = null;
+    if (!el) return;
+    const tw = twins(el);
+    tw.forEach(t => { t.classList.add('lq-back'); t.style.translate = ''; t.style.scale = ''; });
+    backT.set(el, setTimeout(() => { if (lean !== el) tw.forEach(t => t.classList.remove('lq-back')); }, 700));
+  }
+
+  // ======== 2. merging ========
+  const NS = 'http://www.w3.org/2000/svg', lens = document.getElementById('lens'), svg = lens && lens.ownerSVGElement;
+  if (svg && !document.getElementById('lq-goo')) {
+    // blur the drops, then cut their alpha hard again: drops closer than ~6 px join with a smooth neck; half see-through
+    // inside, with a 1.5 px light rim
+    const mk = (tag, at, parent) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); parent.appendChild(e); return e; };
+    const f = mk('filter', { id: 'lq-goo', x: '-20%', y: '-50%', width: '140%', height: '200%', 'color-interpolation-filters': 'sRGB' }, svg);
+    mk('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: 4, result: 'b' }, f);
+    mk('feColorMatrix', { in: 'b', type: 'matrix', values: '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 24 -11', result: 'g' }, f);
+    mk('feMorphology', { in: 'g', operator: 'erode', radius: 1.5, result: 'e' }, f);
+    mk('feComposite', { in: 'g', in2: 'e', operator: 'out', result: 'rim' }, f);
+    mk('feColorMatrix', { in: 'rim', type: 'matrix', values: '0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .85 0', result: 'hl' }, f);
+    mk('feColorMatrix', { in: 'g', type: 'matrix', values: '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 .5 0', result: 'body' }, f);   // see-through inside
+    const m = mk('feMerge', {}, f); mk('feMergeNode', { in: 'body' }, m); mk('feMergeNode', { in: 'hl' }, m);
+  }
+  const layers = new WeakMap();
+  // a goo layer in `host`, just before `before` (so the pills / chips paint over it), covering the rects
+  // (px in the layer's containing block) with one drop each
+  function gooLayer(host, before, rects, cls) {
+    const old = layers.get(host);
+    if (old) { if (old.getAnimations) old.getAnimations({ subtree: true }).forEach(a => a.cancel()); old.remove(); }
+    const pad = 16;
+    const x0 = Math.min(...rects.map(r => r.x)) - pad, y0 = Math.min(...rects.map(r => r.y)) - pad;
+    const x1 = Math.max(...rects.map(r => r.x + r.w)) + pad, y1 = Math.max(...rects.map(r => r.y + r.h)) + pad;
+    const L = document.createElement('div');
+    L.className = 'lq-goo ' + cls; L.setAttribute('aria-hidden', 'true');
+    L.style.cssText = 'left:' + x0 + 'px;top:' + y0 + 'px;width:' + (x1 - x0) + 'px;height:' + (y1 - y0) + 'px';
+    const drops = rects.map(r => {
+      const i = document.createElement('i');
+      i.style.cssText = 'left:' + (r.x - x0) + 'px;top:' + (r.y - y0) + 'px;width:' + r.w + 'px;height:' + r.h + 'px;border-radius:' + Math.min(r.w, r.h) / 2 + 'px';
+      L.appendChild(i);
+      return i;
+    });
+    host.insertBefore(L, before);
+    layers.set(host, L);
+    st.merges++;
+    const done = a => { a.onfinish = () => { if (layers.get(host) === L) layers.delete(host); L.remove(); }; };
+    return { L, drops, done };
+  }
+  // a drop's transform: scale (sx, sy) with the point ax (0 left .. 1 right) of it and its middle height kept in place
+  const dropT = (r, sx, sy, ax, tx) => 'translate(' + (r.w * (1 - sx) * ax + (tx || 0)).toFixed(2) + 'px,' + (r.h * (1 - sy) / 2).toFixed(2) + 'px) scale(' + sx.toFixed(4) + ',' + sy.toFixed(4) + ')';
+  const geo = (el, anc) => ({ x: el.offsetLeft - (el.offsetParent === anc ? 0 : anc.offsetLeft), y: el.offsetTop - (el.offsetParent === anc ? 0 : anc.offsetTop), w: el.offsetWidth, h: el.offsetHeight });
+
+  // Paste + Fetch: the pressed pill reaches over to its neighbour and they melt together; on release they split apart
+  function pills(p) {
+    const a = p.el, form = a.parentElement, b = document.getElementById(a.id === 'go' ? 'paste' : 'go');
+    if (!form || !b || b.parentElement !== form || !a.offsetWidth || !b.offsetWidth || a.offsetParent !== form) return;
+    const A = { x: a.offsetLeft, y: a.offsetTop, w: a.offsetWidth, h: a.offsetHeight }, Bn = { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight };
+    const dir = Bn.x > A.x ? 1 : -1, gap = dir > 0 ? Bn.x - A.x - A.w : A.x - Bn.x - Bn.w;
+    if (gap < 0 || gap > 24 || Math.abs(A.y - Bn.y) > 8) return;
+    const { L, drops, done } = gooLayer(form, a.compareDocumentPosition(b) & 4 ? a : b, [A, Bn], 'lq-pill');
+    const ea = (gap / 2 + 4) / A.w, eb = (gap / 2) / Bn.w;   // how far each reaches across the gap
+    const at = s => ({ transform: dropT(A, 1 + ea * s, 1 - .12 * s, dir > 0 ? 0 : 1) });
+    const bt = s => ({ transform: dropT(Bn, 1 + eb * s, 1 - .06 * s, dir > 0 ? 1 : 0, -dir * 1.5 * s) });
+    const o = { duration: 180, easing: 'cubic-bezier(.3,.7,.4,1)', fill: 'forwards' };
+    const anims = [drops[0].animate([at(0), at(1)], o), drops[1].animate([bt(0), bt(1)], o),
+                   L.animate([{ opacity: 0 }, { opacity: .75 }], { duration: 140, fill: 'forwards' })];
+    p.goo = amt => {
+      anims.forEach(x => x.cancel());
+      drops[0].animate(frames(SPRING, (t, end) => at(end ? 0 : amt * wob(t))), { duration: SPRING });
+      drops[1].animate(frames(SPRING, (t, end) => bt(end ? 0 : amt * wob(t))), { duration: SPRING });
+      done(L.animate([{ opacity: .75 }, { opacity: .75, offset: .45 }, { opacity: 0 }], { duration: SPRING, fill: 'forwards' }));
+    };
+  }
+  // a row of chips: a drop flows from the chip that was on to the new one; the leading edge runs ahead (a light
+  // spring), the trailing edge follows (critically damped), so it stretches on the way and the old chip's drop,
+  // shrinking, pinches off
+  const fast = t => { const s = t / 1000; return 1 - Math.exp(-25 * s) * Math.cos(17 * s); };   // overshoots ~2%
+  const slow = t => { const s = t / 1000 * 13; return 1 - (1 + s) * Math.exp(-s); };
+  // the chips' own fills follow the drop: the new chip's selected look is held back under a layer showing its old
+  // look until the drop's leading edge is there, then fades in; the old chip's selected look fades as its drop shrinks
+  function was(chip, on, kf, o) {
+    if (!chip || !chip.isConnected) return;
+    const i = document.createElement('i');
+    i.className = 'lq-was' + (on ? ' lq-on' : ''); i.setAttribute('aria-hidden', 'true');
+    chip.appendChild(i);
+    const a = i.animate(kf, o);
+    a.onfinish = a.oncancel = () => i.remove();
+  }
+  function flow(box, A, Bg, oldEl, newEl) {
+    const host = box.parentElement;
+    if (!host || !box.offsetParent || (A.x === Bg.x && A.y === Bg.y)) return;
+    const ox = box.offsetLeft, oy = box.offsetTop, g = 2;
+    const R = r => ({ x: r.x + ox - g, y: r.y + oy - g, w: r.w + 2 * g, h: r.h + 2 * g });
+    const a = R(A), b = R(Bg);
+    const { L, drops, done } = gooLayer(host, box, [a, a], 'lq-flow');
+    const D = 600, right = b.x >= a.x, down = b.y >= a.y;
+    const edge = (p0, p1, lead, t) => p0 + (p1 - p0) * (lead ? fast(t) : slow(t));
+    drops[1].animate(frames(D, (t, end) => {
+      if (end) return { transform: 'translate(' + (b.x - a.x) + 'px,' + (b.y - a.y) + 'px) scale(' + b.w / a.w + ',' + b.h / a.h + ')' };
+      const l = edge(a.x, b.x, !right, t), rr = edge(a.x + a.w, b.x + b.w, right, t);
+      const tp = edge(a.y, b.y, !down, t), bt = edge(a.y + a.h, b.y + b.h, down, t);
+      return { transform: 'translate(' + (l - a.x).toFixed(2) + 'px,' + (tp - a.y).toFixed(2) + 'px) scale(' + Math.max(.05, (rr - l) / a.w).toFixed(4) + ',' + Math.max(.05, (bt - tp) / a.h).toFixed(4) + ')' };
+    }), { duration: D, fill: 'forwards' });
+    drops[0].animate([{ transform: dropT(a, 1, 1, .5) }, { transform: dropT(a, .02, .3, .5) }], { duration: 320, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'forwards' });
+    was(newEl, false, [{ opacity: 1 }, { opacity: 1, offset: .45, easing: 'cubic-bezier(.3,.1,.4,1)' }, { opacity: 0 }], { duration: 280 });
+    was(oldEl, true, [{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: 'cubic-bezier(.5,0,.8,.4)' });
+    done(L.animate([{ opacity: 0 }, { opacity: 1, offset: .08 }, { opacity: 1, offset: .7 }, { opacity: 0 }], { duration: D, fill: 'forwards' }));
+  }
+  // which chip was on before a click (chips redraw themselves on click, so this is read first, in the capture phase)
+  let note = null;
+  addEventListener('click', e => {
+    note = null;
+    if (!ok()) return;
+    const el = e.target && e.target.closest && e.target.closest('.chip'), box = el && el.parentElement;
+    if (!box || !box.classList.contains('chips') || el.disabled) return;
+    const kids = [...box.children];
+    note = { box, idx: kids.indexOf(el), ons: kids.map(k => k.classList.contains('on')), geo: kids.map(k => geo(k, box)) };
+  }, true);
+  addEventListener('click', () => {
+    // a chip that was pressed and then redrawn by the click: its wobble carries on in the chip that replaced it
+    const p = lastRel; lastRel = null;
+    if (p && p.sEl && !p.sEl.isConnected && p.box && p.box.isConnected) {
+      const n = p.box.children[p.idx], t = performance.now() - p.sT;
+      if (n && n.matches(CTRL) && t < SPRING) { p.springs.forEach(a => a.cancel()); wobble(p, n, t); }
+    }
+    const c = note; note = null;
+    if (!c || !c.box.isConnected || !ok()) return;
+    const kids = [...c.box.children], now = kids[c.idx];
+    if (!now || !now.classList.contains('on') || c.ons[c.idx]) return;
+    let from = -1;   // the nearest chip that was on and is off now
+    c.ons.forEach((on, i) => { if (on && kids[i] && !kids[i].classList.contains('on') && (from < 0 || Math.abs(i - c.idx) < Math.abs(from - c.idx))) from = i; });
+    if (from >= 0) flow(c.box, c.geo[from], geo(now, c.box), kids[from], now);
+  });
+
+  // ======== 3. ripple ========
+  let fx = null, nRip = 0;
+  function ripple(el, x, y, ctrl) {
+    if (nRip >= 3) return;
+    const r = el.getBoundingClientRect();
+    if (r.width < 16 || r.height < 16) return;
+    if (!fx || !fx.isConnected) { fx = document.createElement('div'); fx.id = 'lq-fx'; fx.setAttribute('aria-hidden', 'true'); document.body.appendChild(fx); }
+    const lx = x - r.left, ly = y - r.top;
+    const R = Math.min(ctrl ? 400 : 240, Math.hypot(Math.max(lx, r.width - lx), Math.max(ly, r.height - ly)));
+    const b = document.createElement('div'), i = document.createElement('i');
+    b.className = 'lq-rip';
+    b.style.cssText = 'left:' + (r.left + scrollX) + 'px;top:' + (r.top + scrollY) + 'px;width:' + r.width + 'px;height:' + r.height +
+      'px;border-radius:' + getComputedStyle(el).borderTopLeftRadius;
+    i.style.cssText = 'left:' + (lx - R) + 'px;top:' + (ly - R) + 'px;width:' + 2 * R + 'px;height:' + 2 * R + 'px';
+    b.appendChild(i); fx.appendChild(b); nRip++; st.ripples++;
+    // the ring races out and slows down (ease-out over the whole ripple) while it fades evenly after a quick flash
+    const a = i.animate([{ transform: 'scale(.06)', opacity: 0, easing: 'cubic-bezier(.2,.65,.3,1)' },
+                         { opacity: ctrl ? .8 : .75, offset: .12, easing: 'cubic-bezier(.3,0,.7,1)' }, { transform: 'scale(1)', opacity: 0 }],
+                        { duration: ctrl ? 500 : 700 });
+    a.onfinish = a.oncancel = () => { b.remove(); nRip--; };
+  }
+
+  // ---- the pointer ----
+  // a finger: the ripple (and a panel's jelly) wait until it lifts without having moved, so scrolling makes none
+  const taps = new Map();
+  addEventListener('pointerdown', e => {
+    if (!ok() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const ctrl = ctrlOf(e.target), el = ctrl || (!(e.target.closest && e.target.closest(CTRL)) && panelOf(e.target));
+    if (!el) return;
+    release(e.pointerId); taps.delete(e.pointerId);
+    const touch = e.pointerType !== 'mouse';
+    if (touch) taps.set(e.pointerId, { el, ctrl: !!ctrl, x: e.clientX, y: e.clientY });
+    if (touch && !ctrl) return;
+    // a click into the link field: one quick squash + wobble and the ripple, not a squash held while selecting text
+    if (!ctrl && e.target.id === 'url') { tapJelly(el, e.clientX, e.clientY); ripple(el, e.clientX, e.clientY, false); return; }
+    const p = press(e, el, !!ctrl);
+    if (!p) return;
+    presses.set(e.pointerId, p);
+    if (!touch) ripple(el, e.clientX, e.clientY, !!ctrl);
+    if (ctrl && (ctrl.id === 'paste' || ctrl.id === 'go')) pills(p);
+  }, { passive: true, capture: true });
+  const up = e => {
+    const t = taps.get(e.pointerId), p = presses.get(e.pointerId);
+    taps.delete(e.pointerId);
+    if (p) {
+      if (lean === p.el && e.pointerType !== 'mouse') unlean();
+      release(e.pointerId);
+    }
+    if (t && e.type === 'pointerup' && t.el.isConnected && ok()) {
+      if (!t.ctrl) tapJelly(t.el, t.x, t.y);
+      ripple(t.el, t.x, t.y, t.ctrl);
+    }
+  };
+  addEventListener('pointerup', up, { passive: true, capture: true });
+  addEventListener('pointercancel', up, { passive: true, capture: true });
+  const all = () => { [...presses.keys()].forEach(release); taps.clear(); unlean(); };
+  addEventListener('blur', all);
+  document.addEventListener('visibilitychange', all);
+  const hover = mm('(hover: hover)');
+  addEventListener('pointermove', e => {
+    if (!st.on) return;
+    const t = taps.get(e.pointerId);
+    if (t && Math.hypot(e.clientX - t.x, e.clientY - t.y) > 12) taps.delete(e.pointerId);   // a drag / scroll, not a tap
+    const p = presses.get(e.pointerId);
+    if (p) { if (p.ctrl && p.el.isConnected) leanTo(p.el, e.clientX, e.clientY); return; }   // a finger dragged over a pressed control
+    if (e.pointerType !== 'mouse' || !hover) return;
+    const el = ctrlOf(e.target);
+    if (el && ok()) leanTo(el, e.clientX, e.clientY); else if (lean) unlean();
+  }, { passive: true });
+  document.documentElement.addEventListener('pointerleave', () => { if (lean) unlean(); });
+
+  // ======== 4. scroll ========
+  // the panels on screen stretch along the scroll (the edge in front leads, the one behind lags) by up to 2.2% /
+  // 8 px at a fling, re-aimed only when the speed clearly changes, and spring back once the scroll stops
+  let sy = scrollY, sT = 0, burst = null, endT = 0;
+  function aim(bu, a) {
+    bu.list.forEach(q => {
+      const k0 = q.k * bu.a, k1 = q.k * a;
+      if (q.anim) q.anim.cancel();
+      q.anim = q.el.animate([{ transform: T(0, q.oy, 1 - k0 * .4, 1 + k0) }, { transform: T(0, q.oy, 1 - k1 * .4, 1 + k1) }],
+                            { duration: 160, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'forwards' });
+    });
+    bu.a = a;
+  }
+  function settle() {
+    const bu = burst;
+    burst = null;
+    if (!bu) return;
+    bu.list.forEach(q => {
+      if (q.anim) q.anim.cancel();
+      if (!bu.a) return;
+      q.el.animate(frames(SPRING, (t, end) => { const s = end ? 0 : q.k * bu.a * wob(t); return { transform: T(0, q.oy, 1 - s * .4, 1 + s) }; }), { duration: SPRING });
+    });
+    if (bu.a) st.stretches++;
+  }
+  addEventListener('scroll', () => {
+    const now = performance.now(), y = scrollY, dy = y - sy, dt = now - sT;
+    sy = y; sT = now;
+    if (lean) unlean();
+    if (!st.on || dt > 160 || !dy || presses.size || !ok()) return;
+    const v = dy / Math.max(8, dt);                          // px per ms
+    clearTimeout(endT); endT = setTimeout(settle, 110);
+    const a = clamp((Math.abs(v) - .6) / 3, 0, 1);           // 0.6 px/ms: nothing .. 3.6 px/ms (a fling): the most
+    const dir = v > 0 ? 1 : -1;
+    if (burst && burst.dir !== dir) settle();
+    if (!burst) {
+      if (!a) return;
+      const H = innerHeight, list = [];
+      document.querySelectorAll('main > .glass').forEach(el => {
+        if (!el.offsetParent || list.length > 5) return;
+        const r = el.getBoundingClientRect(), h = el.offsetHeight;
+        if (r.bottom < 0 || r.top > H || !h) return;
+        list.push({ el, k: Math.min(.022, 8 / h), oy: -dir * h / 2, anim: null });   // scrolling down: the top leads
+      });
+      if (!list.length) return;
+      burst = { dir, a: 0, list };
+    }
+    if (a > burst.a * 1.25 + .04 || a < burst.a * .6) aim(burst, a);
+  }, { passive: true });
 })();
 </script>
 <script>
