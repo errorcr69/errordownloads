@@ -1718,6 +1718,236 @@
     .lg-rc-dl { scale: none !important; transition: none !important; }
   }
 </style>
+<style id="ed-unlock-css">
+  /* =================== Glass unlock: the entrance (built by the script below, first visit per tab session) ===================
+     A thick, clear liquid-glass slab sits over the wallpaper with the time, the date and the wordmark in it; after a
+     moment (or on a tap / swipe up) it springs up and melts into the link box while the page rises in behind it.
+     The overlay is not in the page source and is aria-hidden; the page under it stays focusable the whole time. */
+  html.ed-intro main { transform-origin: 50% 40vh; }
+  html.ed-intro :is(h1, .sub, #form, footer) { animation: none; }       /* the page's own "rise" is replaced by the unlock */
+  html.ed-lock main { opacity: 0; transform: scale(.965); animation: ed-safe .3s 3.4s forwards; }   /* never stuck hidden */
+  @keyframes ed-safe { to { opacity: 1; transform: none; } }
+  #ed-unlock { position: fixed; inset: 0; z-index: 80; pointer-events: auto; touch-action: none; overflow: hidden;
+               -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+               animation: ed-gone 1ms 3.4s forwards; }
+  #ed-unlock.edu-go { pointer-events: none; }
+  @keyframes ed-gone { to { visibility: hidden; } }   /* visibility only: an opacity effect here would cut the slab's lens off */
+  .edu-slab { position: absolute; left: 50%; top: 50%; width: min(620px, 86vw); height: min(560px, 76vh); margin: 0;
+    translate: -50% -50%; border-radius: 48px; isolation: isolate; overflow: hidden; will-change: transform;
+    background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.015) 38%, rgba(255,255,255,.04)), rgba(10,12,30,.08);
+    box-shadow: 0 30px 80px rgba(0,0,24,.45), 0 4px 14px rgba(0,0,24,.3),
+                inset 0 1.5px 0 rgba(255,255,255,.85), inset 0 -1px 0 rgba(255,255,255,.22),
+                inset 1px 0 0 rgba(255,255,255,.18), inset -1px 0 0 rgba(255,255,255,.12), inset 0 0 44px rgba(255,255,255,.07);
+    animation: edu-in .42s cubic-bezier(.2,.9,.25,1.12) both; }
+  @keyframes edu-in { from { opacity: 0; transform: scale(1.04); } to { opacity: 1; transform: none; } }
+  /* the light-catching rim: bright at the top-left, a faint cyan/magenta fringe further round */
+  .edu-slab::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none; z-index: 2;
+    background: linear-gradient(140deg, rgba(255,255,255,.95), rgba(255,255,255,.3) 22%, rgba(0,255,249,.16) 46%, transparent 60%,
+                rgba(255,0,193,.18) 82%, rgba(255,255,255,.45));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  /* lens (Chromium computers): the slab bends what's behind it; until its map is ready it is plain clear glass */
+  .edu-slab.edu-lens { -webkit-backdrop-filter: var(--edu-bf); backdrop-filter: var(--edu-bf); }
+  /* refract (iPhone, Safari, other phones): the same lens drawn into a canvas from the wallpaper */
+  .edu-rc { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; border-radius: inherit; pointer-events: none; display: none; }
+  .edu-refract .edu-rc { display: block; }
+  /* frosted: every other browser, or a device that can't keep the lens smooth */
+  .edu-slab.edu-frost { -webkit-backdrop-filter: blur(18px) saturate(170%) brightness(1.06); backdrop-filter: blur(18px) saturate(170%) brightness(1.06);
+    background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.03) 40%), rgba(10,12,30,.3); }
+  .edu-face { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 4px; padding: 28px 24px; color: #fff; text-align: center;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    text-shadow: 0 1px 2px rgba(0,0,0,.55), 0 2px 22px rgba(0,0,20,.5); }
+  .edu-face > * { animation: edu-rise .55s cubic-bezier(.2,.8,.2,1) both; }
+  .edu-face > :nth-child(2) { animation-delay: .05s; } .edu-face > :nth-child(n+3) { animation-delay: .12s; }
+  @keyframes edu-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  .edu-date { font-size: 19px; font-weight: 600; letter-spacing: .01em; color: rgba(255,255,255,.9); }
+  .edu-time { font-size: clamp(84px, 13vw, 136px); font-weight: 200; line-height: 1; letter-spacing: -.035em;
+    font-variant-numeric: tabular-nums; margin: 2px 0 10px; color: rgba(255,255,255,.97); }
+  .edu-word { font-size: 22px; font-weight: 700; letter-spacing: -.02em; margin-top: 18px;
+    text-shadow: -1.5px 0 rgba(0,255,249,.75), 1.5px 0 rgba(255,0,193,.75), 0 2px 18px rgba(0,0,20,.6); }
+  .edu-hint { margin-top: 26px; font-size: 14px; font-weight: 500; color: rgba(255,255,255,.78); }
+  .edu-hint::after { content: ""; display: block; width: 120px; height: 5px; margin: 12px auto 0; border-radius: 99px;
+    background: rgba(255,255,255,.82); box-shadow: 0 1px 6px rgba(0,0,0,.35); }
+  /* phones: a lock screen, the slab inset from the edges; date and time near the top, the hint at the bottom */
+  @media (pointer: coarse), (max-width: 820px) {
+    .edu-slab { left: max(18px, env(safe-area-inset-left)); right: max(18px, env(safe-area-inset-right)); width: auto;
+      top: max(18px, env(safe-area-inset-top)); bottom: max(18px, env(safe-area-inset-bottom)); height: auto; translate: none; border-radius: 44px; }
+    .edu-face { justify-content: flex-start; padding: 16% 20px 22px; }
+    .edu-time { font-size: clamp(76px, 25vw, 120px); }
+    .edu-word { margin-top: auto; }
+    .edu-hint { margin-top: 14px; }
+    /* no live blur on phones (see #lite): a deeper tint instead */
+    .edu-slab.edu-frost { -webkit-backdrop-filter: none; backdrop-filter: none;
+      background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,.02) 40%), rgba(12,14,28,.62); }
+  }
+</style>
+<script>
+// Glass unlock (styles in #ed-unlock-css). On the first visit of a tab session a clear liquid-glass slab with the time,
+// the date and the wordmark covers the wallpaper; after 1.1 s, or straight away on a tap / swipe up, it springs up and
+// melts into the link box (FLIP: transform, opacity and border-radius only) while the page rises in behind it.
+// A key, the wheel, a scroll or a second tap ends it at once. The lens itself is added by the "real liquid glass" script
+// (the same lens as the link box: url() backdrop-filter on Chromium computers, the canvas on phones / Safari, frosted
+// otherwise). Skipped for less motion, Data Saver, "reduce transparency", the solid / lite glass levels, ?url= / ?text=
+// links, a download being picked up after a reload, links to a section, bots and background tabs.
+(() => {
+  const root = document.documentElement, mm = q => matchMedia(q).matches;
+  const ua = navigator.userAgent, conn = navigator.connection || {}, qp = new URLSearchParams(location.search);
+  const KEY = 'ed-unlock';
+  let seen = true;
+  try { seen = !!sessionStorage.getItem(KEY) || !!sessionStorage.getItem('ed-active'); } catch (e) {}   // storage blocked: skip
+  const phone = mm('(pointer: coarse), (max-width: 820px)');
+  const canvasOK = (() => { try { return !!document.createElement('canvas').getContext('2d'); } catch (e) { return false; } })();
+  if (seen || mm('(prefers-reduced-motion: reduce)') || mm('(prefers-reduced-transparency: reduce)') || conn.saveData
+      || /^(solid|plain)$/.test(qp.get('glass') || '')                                 // the solid / plain glass levels
+      || (phone && (/SamsungBrowser/.test(ua) || !canvasOK))                           // phones on the #lite panels
+      || qp.get('url') || qp.get('text') || location.hash
+      || /bot|crawl|spider|slurp|preview|lighthouse|headless|facebookexternalhit|embedly|pagespeed/i.test(ua)
+      || document.visibilityState !== 'visible' || innerHeight < 460 || innerWidth < 300 || window.top !== window
+      || !window.Element || !Element.prototype.animate) return;
+  try { sessionStorage.setItem(KEY, '1'); } catch (e) { return; }
+
+  // ---- the overlay (built here, so it is never in the page source) ----
+  const mk = (cls, text, parent) => { const e = document.createElement('div'); e.className = cls; if (text) e.textContent = text; if (parent) parent.appendChild(e); return e; };
+  const ov = mk('');
+  ov.id = 'ed-unlock'; ov.setAttribute('aria-hidden', 'true');
+  const slab = mk('edu-slab', '', ov), face = mk('edu-face', '', slab);
+  const now = new Date();
+  let time = '', date = '';
+  try {   // the time without AM/PM, like a lock screen
+    time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).formatToParts(now)
+      .filter(p => p.type !== 'dayPeriod').map(p => p.value).join('').trim();
+    date = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  } catch (e) {}
+  if (!time) time = now.getHours() + ':' + String(now.getMinutes()).padStart(2, '0');
+  mk('edu-date', date, face); mk('edu-time', time, face); mk('edu-word', 'errordownloads', face);
+  mk('edu-hint', phone ? 'Swipe up or tap to enter' : 'Click or press any key to enter', face);
+  root.classList.add('ed-intro', 'ed-lock');
+  document.body.appendChild(ov);
+  // the unlocking tap is only for the overlay: the overlay stops catching taps as soon as it starts unlocking, so
+  // without this the same touch's click (and its focus) would land on the link box under it (the keyboard would pop
+  // up, Paste or Fetch would run). Touch events stay with the element they started on, so cancelling the touchend
+  // here drops that touch's mouse events and click; a mouse press here keeps the focus where it is. Taps that start
+  // on the page during the unlock are not touched.
+  ov.addEventListener('touchend', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  ov.addEventListener('mousedown', e => e.preventDefault());
+  ov.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); });
+
+  // ---- shared with the glass script: which slab, how thick its rim, and when it's over ----
+  const after = [];
+  const U = window.edUnlock = { slab, bezel: phone ? 34 : 46, radius: phone ? 44 : 48, busy: true, frozen: false, done: false, t0: performance.now(),
+    after: f => { if (U.done) f(); else after.push(f); },
+    frost: () => { slab.classList.remove('edu-lens', 'edu-refract'); slab.style.removeProperty('--edu-bf'); slab.classList.add('edu-frost'); U.frozen = true; } };
+
+  let phase = 'lock', autoT = 0, endT = 0, y0 = scrollY, w0 = innerWidth;
+  const anims = [];
+  const play = (el, kf, o) => { const a = el.animate(kf, o); anims.push(a); return a; };
+
+  // ---- the unlock: the slab springs up and melts into the link box (FLIP), the page rises in behind it ----
+  function unlock(quick) {
+    if (phase !== 'lock') return;
+    phase = 'morph';
+    clearTimeout(autoT);
+    ov.classList.add('edu-go');                              // from here on nothing on the overlay takes a tap
+    const main = document.querySelector('main'), form = document.getElementById('form');
+    if (!main || !form) return finish();
+    slab.getAnimations().forEach(a => a.finish());           // the slab's own entrance, if still going
+    // the url() lens map was made for the resting slab; squashed with it, it would mirror and smear what's behind (and
+    // so does a light blur, which Chromium reads in the slab's squashed space). While it morphs the slab is clear glass
+    // instead: per-pixel colour and light only, which stay right at any scale (the link box's own lens takes over when it lands)
+    if (slab.classList.contains('edu-lens')) slab.style.setProperty('--edu-bf', 'saturate(1.4) brightness(1.06)');
+    root.classList.remove('ed-lock');
+    const t = form.getBoundingClientRect();                  // where the link box really is (no transforms on it now)
+    const s = slab.getBoundingClientRect();
+    const D = quick ? 460 : 540;                             // a tap: a little quicker
+    play(face, [{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-in', fill: 'forwards' });
+    // the page: a slight zoom-in and fade, done before the slab lands so the link box is exactly in place by then
+    play(main, [{ transform: 'scale(.965)' }, { transform: 'none' }], { duration: D - 100, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    [...main.children].forEach((el, i) => {
+      if (el === form || el.tagName === 'SCRIPT') return;
+      play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 380, delay: 70 + Math.min(i, 5) * 25, easing: 'ease-out', fill: 'backwards' });
+    });
+    const onScreen = t.width > 20 && t.bottom > 0 && t.top < innerHeight && s.width > 20;
+    if (!onScreen) {                                          // link box scrolled away: the slab just lifts and fades
+      play(form, [{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 80, fill: 'backwards' });
+      play(slab, [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-6%) scale(.9)', opacity: 0 }],
+           { duration: 380, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
+      endT = setTimeout(finish, 400);
+      return;
+    }
+    // FLIP: from the slab's box to the link box's box, about the centres; a lift first, an overshoot, a bounce, then rest
+    const sx = t.width / s.width, sy = t.height / s.height;
+    const dx = (t.left + t.width / 2) - (s.left + s.width / 2), dy = (t.top + t.height / 2) - (s.top + s.height / 2);
+    const r0 = parseFloat(getComputedStyle(slab).borderTopLeftRadius) || 44, r1 = t.height / 2;
+    // the path: [offset, x, y, scale x, scale y, corner radius on screen, easing to the next point]
+    const P = [
+      [0, 0, 0, 1, 1, r0, [.3, 0, .4, 1]],
+      [.16, 0, -s.height * .035, .955, 1.02, r0, [.25, .6, .3, 1]],                     // gathers itself and lifts
+      [.6, dx, dy - t.height * .32, sx * 1.045, sy * .78, r1 * .8, [.4, 0, .5, 1]],       // overshoots, wide and thin
+      [.82, dx, dy + t.height * .07, sx * .99, sy * 1.1, r1 * 1.05, [.4, 0, .4, 1]],      // settles back
+      [1, dx, dy, sx, sy, r1]
+    ];
+    // sampled every ~18 ms, so the corner radius follows the scale all the way: at every step the on-screen corner is
+    // round (never more than half the on-screen width / height), undone by the unequal scale, and the shape stays a
+    // smooth rounded box / pill instead of the tall ellipses that interpolating radius and scale apart would give
+    const bez = (c, u) => {                                  // cubic-bezier(c) at time u (Newton, then bisection)
+      const f = (a, b, t) => 3 * a * (1 - t) * (1 - t) * t + 3 * b * (1 - t) * t * t + t * t * t;
+      let t = u;
+      for (let i = 0; i < 6; i++) { const e = f(c[0], c[2], t) - u, d = (f(c[0], c[2], t + 1e-4) - f(c[0], c[2], t - 1e-4)) / 2e-4; if (Math.abs(e) < 1e-5 || !d) break; t = Math.min(1, Math.max(0, t - e / d)); }
+      return f(c[1], c[3], t);
+    };
+    const n = Math.max(12, Math.round(D / 18)), kf = [];
+    for (let i = 0; i <= n; i++) {
+      const u = i / n;
+      let j = 0;
+      while (j < P.length - 2 && u >= P[j + 1][0]) j++;
+      const a = P[j], b = P[j + 1], e = bez(a[6], (u - a[0]) / (b[0] - a[0])), L = m => a[m] + (b[m] - a[m]) * e;
+      const ax = L(3), ay = L(4), rad = Math.max(0, Math.min(L(5), s.width * ax / 2, s.height * ay / 2));
+      kf.push({ offset: u, easing: 'linear',
+        transform: 'translate(' + L(1).toFixed(1) + 'px,' + L(2).toFixed(1) + 'px) scale(' + ax.toFixed(4) + ',' + ay.toFixed(4) + ')',
+        borderRadius: (rad / ax).toFixed(1) + 'px / ' + (rad / ay).toFixed(1) + 'px' });
+    }
+    play(slab, kf, { duration: D, fill: 'forwards' });
+    // the real link box takes over exactly as the slab lands, then the slab fades off it (90 ms) and the overlay goes
+    play(form, [{ opacity: 0 }, { opacity: 0, offset: .97 }, { opacity: 1 }], { duration: D });
+    play(slab, [{ opacity: 1 }, { opacity: 1, offset: D / (D + 90) }, { opacity: 0 }], { duration: D + 90, fill: 'forwards' });
+    // ...without a backdrop of its own from just before then: squashed to the link box's height, the slab's blur would
+    // read the link box's lens under it and smear it into stripes
+    const nobf = { backdropFilter: 'none', webkitBackdropFilter: 'none' };
+    play(slab, [nobf, nobf], { delay: Math.round(D * .95), duration: 400, fill: 'forwards' });
+    endT = setTimeout(finish, D + 100);
+  }
+
+  // ---- the end: everything back to normal, the overlay removed, nothing left that could catch a tap ----
+  function finish() {
+    if (phase === 'done') return;
+    phase = 'done'; U.frozen = true;
+    clearTimeout(autoT); clearTimeout(endT);
+    ov.classList.add('edu-go');
+    root.classList.remove('ed-lock');
+    ['pointerdown', 'keydown', 'wheel', 'scroll', 'resize', 'visibilitychange'].forEach(ev => removeEventListener(ev, input, true));
+    document.removeEventListener('visibilitychange', input, true);
+    for (const a of anims) if (a.effect && a.effect.target !== slab && a.effect.target !== face) a.cancel();   // the page: as it is
+    ov.remove();
+    U.busy = false; U.done = true;
+    after.splice(0).forEach(f => { try { f(); } catch (e) {} });
+  }
+
+  // a tap / click / swipe on the slab unlocks; any other input (a key, Escape, the wheel, scrolling, a tap while it is
+  // unlocking, leaving the tab, a rotation) ends it at once. Keys are never swallowed: the link box keeps its autofocus.
+  function input(e) {
+    const ty = e.type;
+    if (ty === 'pointerdown') { if (phase === 'lock' && e.isPrimary !== false) unlock(true); else finish(); return; }
+    if (ty === 'scroll' && Math.abs(scrollY - y0) < 3) return;
+    if (ty === 'resize' && innerWidth === w0) return;
+    finish();
+  }
+  ['pointerdown', 'keydown', 'wheel', 'scroll', 'resize'].forEach(ev => addEventListener(ev, input, { capture: true, passive: true }));
+  document.addEventListener('visibilitychange', input, true);
+  // the clock starts once the slab is on screen
+  requestAnimationFrame(() => { if (phase === 'lock') autoT = setTimeout(() => unlock(false), 1100); });
+})();
+</script>
 <main>
   <h1><span data-text="errordownloads">errordownloads</span></h1>
   <p class="sub">Paste a link from YouTube, Instagram, TikTok, X, Vimeo, Reddit, Facebook and 1000+ other sites.</p>
@@ -2108,6 +2338,13 @@
   if (/^(lens|refract|frost|solid|plain)$/.test(pick || '')) tier = pick === 'lens' && !canLens ? 'plain' : pick;
   if (tier !== 'plain') root.classList.add('lg-' + tier);
   const stats = window.lgGlass = { tier, surfaces: 0, maps: 0, buildMs: [], checks: [] };
+  // the glass unlock entrance (see #ed-unlock-css): its slab gets this level's lens, or frosted glass on other levels
+  // and on weak devices (2 GB / 2 cores or less)
+  const U = window.edUnlock && !window.edUnlock.done ? window.edUnlock : null;
+  if (U && (tier !== 'lens' && tier !== 'refract' || (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2)) {
+    U.frost(); stats.intro = 'frost';
+  }
+  const intro = U && !U.frozen ? U : null;
   if (tier !== 'lens' && tier !== 'refract') return;
 
   // 2a. the bezel profile, once: a squircle-shaped convex edge h(x) = (1 - (1 - x)^4)^(1/4), x = 0 at the outer edge,
@@ -2170,7 +2407,7 @@
   function frameCheck(label, done) {
     if (pick === tier) return;                              // ?glass=... keeps the level on, for testing
     checks.push({ label, done });
-    if (!checking) nextCheck();
+    if (!checking) { checking = true; if (U) U.after(nextCheck); else nextCheck(); }   // not during the entrance
   }
   function nextCheck() {
     const job = checks.shift();
@@ -2190,6 +2427,22 @@
     requestAnimationFrame(tick);
   }
   const idle = window.requestIdleCallback ? f => requestIdleCallback(f, { timeout: 300 }) : f => setTimeout(f, 30);
+  // the entrance slab's quick check: 8 frames once its lens shows; slower than `limit` ms a frame (or `cost` says the
+  // drawing itself is too slow) -> frosted for the rest of the entrance
+  function introProbe(limit, cost) {
+    if (pick === tier) return;                              // ?glass=... keeps the lens on, for testing
+    const gaps = []; let last = 0;
+    const tick = t => {
+      if (intro.frozen) return;
+      if (last) gaps.push(t - last);
+      last = t;
+      if (gaps.length < 8) { requestAnimationFrame(tick); return; }
+      gaps.sort((a, b) => a - b);
+      stats.introFrameMs = +gaps[4].toFixed(1);
+      if (gaps[4] > limit || (cost && cost() > 10)) { intro.frost(); stats.intro = 'frost (slow)'; }
+    };
+    requestAnimationFrame(tick);
+  }
 
   if (tier === 'lens') lensLevel(); else refractLevel();
 
@@ -2246,6 +2499,27 @@
       surfaces.push({ el, id, cls, key: '', big: sel === '#info', seen: false, off: false, parts: makeFilter(id, blur, disperse) });
     }
     stats.surfaces = surfaces.length;
+    // the entrance slab: one more filter, its map built once at the slab's size with a thicker rim; the slab is clear
+    // glass until the map is decoded, then it bends what's behind it
+    if (intro) {
+      const el = intro.slab, g = shape(el);
+      g.b = intro.bezel; g.shift = profMax * g.b;
+      if (g.w && g.h) {
+        const parts = makeFilter('lens-intro', 2, 1), t0 = performance.now(), url = buildMap(g);
+        stats.buildMs.push(+(performance.now() - t0).toFixed(1)); stats.maps++; stats.intro = 'lens';
+        const { f, im, dm } = parts;
+        f.setAttribute('width', g.w); f.setAttribute('height', g.h);
+        for (const [k, v] of Object.entries({ href: url, x: 0, y: 0, width: g.w, height: g.h })) im.setAttribute(k, v);
+        dm.forEach((d, i) => d.setAttribute('scale', (2 * g.shift * [.92, .96, 1][i]).toFixed(2)));
+        const pre = new Image(); pre.src = url;
+        (pre.decode ? pre.decode() : Promise.resolve()).catch(() => {}).then(() => {
+          if (intro.frozen || !on()) return;
+          el.style.setProperty('--edu-bf', 'url(#lens-intro)'); el.classList.add('edu-lens');
+          introProbe(24);
+        });
+        intro.after(() => f.remove());
+      }
+    }
     const cache = new Map(), on = () => root.classList.contains('lg-lens');
     // point the surface's filter at its map, at the surface's current size
     function apply(s, m) {
@@ -2324,23 +2598,63 @@
     stats.surfaces = S.length;
     const small = document.createElement('canvas'), sx = small.getContext('2d');
     const big = document.createElement('canvas'), bx = big.getContext('2d', { willReadFrequently: true });
+    // the entrance slab: its own canvas (a thicker rim, its resting corner radius so the table is built once even while
+    // the unlock animates the radius), drawn ~30 times a second until it is gone. Only its rim is drawn ("ring"): the
+    // flat middle of the canvas stays transparent, so the real wallpaper shows through it sharp, like thick clear glass;
+    // the rim is read from a full-size copy of the wallpaper (no half-size blur) at ~0.5 px per CSS px and fades into
+    // the clear middle. While it morphs, the wallpaper is read behind its moving, shrinking box and the canvas moves with it.
+    if (intro) {
+      const c = mkc('edu-rc'), es = { el: intro.slab, c, key: '', bezel: intro.bezel, radius: intro.radius, cap: 72000, tint: .06, ring: true };
+      intro.slab.prepend(c); es.x = c.getContext('2d');
+      intro.slab.classList.add('edu-refract'); stats.intro = 'refract';
+      // the drawing's own cost is judged on the draws after the first two (the first builds the table, the next ones
+      // still run the pixel loop cold): over 10 ms a draw -> frosted for the rest of the entrance
+      const cost = [];
+      let last = 0, n = 0;
+      const loop = t => {
+        if (intro.frozen || !live) return;
+        requestAnimationFrame(loop);
+        if (t - last < 32) return;
+        last = t;
+        const t0 = performance.now();
+        try { draw(es, t); } catch (e) { intro.frost(); return; }
+        if (++n <= 2) return;
+        cost.push(performance.now() - t0);
+        const med = cost.slice().sort((a, b) => a - b)[cost.length >> 1];
+        stats.introDrawMs = +med.toFixed(2);
+        if (cost.length === 4 && med > 10 && pick !== tier) { intro.frost(); stats.intro = 'frost (slow)'; }
+      };
+      requestAnimationFrame(loop);
+      introProbe(40);
+      intro.after(() => run());                              // the page's own lens loop starts once it's over
+    }
 
     // the lens table of one surface: per pixel, the shift (dx, dy) in table px and the specular rim (0..255)
     function layout(s) {
       const el = s.el, w = el.offsetWidth, h = el.offsetHeight;
       if (!w || !h) return false;
-      const k = Math.min(1, Math.sqrt(24000 / (w * h))), W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k));   // <= ~24k px
+      const k = Math.min(1, Math.sqrt((s.cap || 24000) / (w * h))), W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k));   // <= ~24k px
       const inn = s.inner && s.inner.offsetWidth ? [s.inner.offsetLeft, s.inner.offsetTop, s.inner.offsetWidth, s.inner.offsetHeight] : null;
-      const key = [w, h, getComputedStyle(el).borderTopLeftRadius].concat(inn || []).join();
+      const key = [w, h, s.radius || getComputedStyle(el).borderTopLeftRadius].concat(inn || []).join();
       if (key === s.key) return true;
       const t0 = performance.now();
       s.key = key; s.W = W; s.H = H;
       s.c.width = W; s.c.height = H;
       const dx = new Float32Array(W * H), dy = new Float32Array(W * H), sp = new Uint8ClampedArray(W * H);
       const g = shape(el);
+      if (s.bezel) { g.b = s.bezel; g.shift = profMax * g.b; }
+      if (s.radius) g.r = Math.min(s.radius, w / 2, h / 2);
       field(w, h, g.r, g.b, k, W, H, (i, x, y, m, nx, ny, spec) => {
         dx[i] = -nx * m * g.shift * k; dy[i] = -ny * m * g.shift * k; sp[i] = spec * 230;
       });
+      if (s.ring) {   // the rim only: the pixels that bend or shine, with an alpha that fades out towards the clear middle
+        const al = new Uint8ClampedArray(W * H), idx = [];
+        for (let i = 0; i < W * H; i++) {
+          const a = Math.min(1, Math.hypot(dx[i], dy[i]) / (g.shift * k * .06 || 1) + sp[i] / 40);
+          if (a > .004) { al[i] = a * 255; idx.push(i); }
+        }
+        s.al = al; s.idx = Uint32Array.from(idx);
+      }
       if (inn) {   // the Fetch button: its own convex glass on top of the link box's
         const gi = shape(s.inner), [ox, oy] = inn;
         const x0 = Math.max(0, Math.floor(ox * k)), y0 = Math.max(0, Math.floor(oy * k));
@@ -2376,11 +2690,11 @@
       if (!layout(s)) return false;
       const R = el.getBoundingClientRect();
       if (R.bottom < 0 || R.top > innerHeight || R.width < 2) return false;
-      const W = s.W, H = s.H, sw = Math.max(1, W >> 1), sh = Math.max(1, H >> 1);
+      const W = s.W, H = s.H, sw = s.ring ? W : Math.max(1, W >> 1), sh = s.ring ? H : Math.max(1, H >> 1);
       if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
       if (big.width !== W || big.height !== H) { big.width = W; big.height = H; }
       if (now - bgT > 1000) { bgT = now; bgCol = getComputedStyle(scene).backgroundColor; }
-      // the wallpaper behind the surface, half size: every wallpaper layer at its current opacity, then the vignette
+      // the wallpaper behind the surface, half size (the slab's rim: full size): every wallpaper layer at its current opacity, then the vignette
       sx.globalAlpha = 1; sx.fillStyle = bgCol || '#0a0a0f'; sx.fillRect(0, 0, sw, sh);
       for (const layer of scene.children) {
         const cv = layer.querySelector('canvas.live');
@@ -2403,15 +2717,16 @@
       sx.fillStyle = vg; sx.fillRect(-4, -4, 8, 8);
       sx.restore();
       bx.drawImage(small, 0, 0, W, H);
-      const src = bx.getImageData(0, 0, W, H).data, out = s.out, d = out.data, dx = s.dx, dy = s.dy, sp = s.sp;
+      const src = bx.getImageData(0, 0, W, H).data;
+      const out = s.out, d = out.data, dx = s.dx, dy = s.dy, sp = s.sp, al = s.al, idx = s.idx, n = idx ? idx.length : W * H;
       const tint = s.tint || 0, keep = 1 - tint;
       // bilinear sample of one colour channel at (x, y)
       const smp = (x, y, c) => {
         const x0 = Math.min(x | 0, W - 2), y0 = Math.min(y | 0, H - 2), ax = x - x0, ay = y - y0, i = (y0 * W + x0) * 4 + c, j = i + W * 4;
         return (src[i] * (1 - ax) + src[i + 4] * ax) * (1 - ay) + (src[j] * (1 - ax) + src[j + 4] * ax) * ay;
       };
-      for (let y = 0, p = 0; y < H; y++) for (let x = 0; x < W; x++, p++) {
-        const o = p * 4, ux = dx[p], uy = dy[p];
+      for (let q0 = 0; q0 < n; q0++) {
+        const p = idx ? idx[q0] : q0, x = p % W, y = (p / W) | 0, o = p * 4, ux = dx[p], uy = dy[p];
         let r, g, b;
         if (ux === 0 && uy === 0) { r = src[o]; g = src[o + 1]; b = src[o + 2]; }
         else {                                              // the rim: bent, R/G/B a little apart
@@ -2422,7 +2737,7 @@
         if (tint) { r = r * keep + 8 * tint; g = g * keep + 10 * tint; b = b * keep + 26 * tint; }
         const q = sp[p];
         if (q) { r += q * (255 - r) / 255; g += q * (255 - g) / 255; b += q * (255 - b) / 255; }   // specular, screen
-        d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = 255;
+        d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = al ? al[p] : 255;
       }
       s.x.putImageData(out, 0, 0);
       return true;
@@ -2431,10 +2746,10 @@
     // the loop: only while a lensed surface is on screen and the page is shown; ~30 frames a second
     const shown = new Set();
     let raf = 0, last = 0, live = true, costs = [];
-    const run = () => { if (!raf && live && shown.size && !document.hidden) raf = requestAnimationFrame(frame); };
+    const run = () => { if (!raf && live && shown.size && !document.hidden && !(U && U.busy)) raf = requestAnimationFrame(frame); };
     function frame(t) {
       raf = 0;
-      if (!live || !shown.size || document.hidden) return;
+      if (!live || !shown.size || document.hidden || (U && U.busy)) return;
       raf = requestAnimationFrame(frame);
       if (t - last < 32) return;
       last = t;
