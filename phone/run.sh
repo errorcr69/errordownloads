@@ -1,5 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Runs ErrorDownloads + a free Cloudflare tunnel, restarts them if they stop, and publishes the public link.
+# Keeps itself up to date from GitHub (see "Auto-update" below).
 cd ~/errordownloads || exit 1
 [ -f ~/.errordownloads.env ] && . ~/.errordownloads.env
 git pull -q --ff-only 2>/dev/null || true   # pick up fixes automatically
@@ -26,6 +27,62 @@ old_pids=$(pgrep -f "phone/run.sh")
 for p in $old_pids; do [ "$p" != "$$" ] && kill "$p" 2>/dev/null; done
 pkill -f "python server.py" 2>/dev/null; pkill -f "cloudflared tunnel" 2>/dev/null; sleep 2
 ( while true; do [ -s ~/.ed_topic ] && export NTFY_TOPIC=$(cat ~/.ed_topic); python server.py; echo "server stopped, restarting in 5s"; sleep 5; done ) &
+srv_loop=$!
+
+# Auto-update: every UPDATE_EVERY seconds (default 600; 0 = off) look for new code on GitHub. When there is some,
+# wait until nothing is running (/health says active=0), take it, and restart only the server (back in ~5 s; the
+# tunnel and its link stay up). If run.sh itself changed, this whole script starts again instead (new link).
+UPDATE_EVERY=${UPDATE_EVERY:-600}
+case $UPDATE_EVERY in ''|*[!0-9]*) UPDATE_EVERY=600 ;; esac
+trap 'exec bash phone/run.sh' USR1   # the update loop asks for this when run.sh changed
+if [ "$UPDATE_EVERY" -gt 0 ]; then
+  ( nap=""; trap '[ -n "$nap" ] && kill $nap 2>/dev/null; exit 0' TERM INT HUP   # no sleep left behind
+    pause() { sleep "$1" & nap=$!; wait $nap; nap=""; }
+    idle() {   # nothing running: the server says active=0 (or no server is answering at all)
+      h=$(curl -sS -m 10 "http://127.0.0.1:$PORT/health" 2>/dev/null); rc=$?
+      [ $rc = 7 ] && return 0
+      [ $rc = 0 ] && [ "$(printf '%s' "$h" | sed -n 's/.* active=\([0-9-]*\).*/\1/p')" = 0 ]
+    }
+    wait_idle() {   # poll every 30 s, give up after 30 min (the next round tries again)
+      tries=0
+      while ! idle; do
+        tries=$((tries + 1))
+        [ $tries -gt 60 ] && { echo "auto-update: server busy for 30 min, trying again later"; return 1; }
+        pause 30
+      done
+    }
+    said=""; pending=""   # pending: new code taken but the server not restarted yet (it got busy again)
+    while true; do
+      pause "$UPDATE_EVERY"
+      if git fetch -q origin main 2>/dev/null && new=$(git rev-parse -q --verify origin/main) \
+          && ! git merge-base --is-ancestor "$new" HEAD; then
+        files=$(git diff --name-only HEAD "$new")
+        code=$(printf '%s\n' "$files" | grep -v '\.md$')   # only .md text changed: no restart, no wait
+        if [ -n "$code" ] && git merge-base --is-ancestor HEAD "$new"; then wait_idle || continue; fi
+        if ! git merge -q --ff-only origin/main >/dev/null 2>&1; then
+          [ "$said" != "$new" ] && echo "auto-update: can't update, this copy has its own changes (see: git status)"
+          said=$new; continue
+        fi
+        echo "auto-update: now on $(git log -1 --format='%h %s')"
+        pending=$(printf '%s\n%s\n' "$pending" "$code" | grep .)
+      fi
+      [ -z "$pending" ] && continue
+      wait_idle || continue   # checked again right before the restart: a job may have started meanwhile
+      bye=""
+      if printf '%s\n' "$pending" | grep -qx 'phone/run.sh'; then
+        bye=1; kill $srv_loop 2>/dev/null; pkill -f "python server.py"   # nothing new can start from here on
+        kill -USR1 $$   # the main script starts the new run.sh (it stops this loop and the tunnel)
+        [ -n "$CF_TUNNEL_TOKEN" ] && pkill -f "cloudflared tunnel"   # its tunnel runs in front: let it go
+      else
+        pkill -f "python server.py"   # the loop above starts it again with the new code
+      fi
+      pending=""
+      [ -s ~/.ed_topic ] && NTFY_TOPIC=$(cat ~/.ed_topic)
+      [ -n "$NTFY_TOPIC" ] && curl -fsS -m 15 -H "Title: ErrorDownloads updated" \
+        -d "Now on $(git log -1 --format='%h %s')" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 &
+      [ -n "$bye" ] && exit 0   # the new run.sh starts its own update loop
+    done ) &
+fi
 
 # Ask the Worker for the private alert topic (it answers only once it can read our key), then restart the
 # server so its alerts use it.

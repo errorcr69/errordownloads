@@ -243,6 +243,22 @@ jobs = {}        # download jobs
 info_jobs = {}   # link lookups
 lock = threading.Lock()
 
+
+class _Sending:
+    """Counts finished files and ZIPs being sent to visitors right now (part of "active" in /health)."""
+    n = 0
+
+    def __enter__(self):
+        with lock:
+            _Sending.n += 1
+
+    def __exit__(self, *exc):
+        with lock:
+            _Sending.n -= 1
+
+
+SENDING = _Sending()
+
 # ---------- limits that keep the small free server (512 MB memory) from overloading ----------
 # Each yt-dlp run (plus its Deno helper for YouTube) needs a lot of memory: two YouTube lookups at once, or a
 # lookup next to a download, crashed the server. So lookups and saved downloads take turns in ONE line.
@@ -1357,6 +1373,29 @@ def drop_cache_file(path):
 def active_for(table, ip):
     with lock:
         return sum(1 for j in table.values() if j.get("ip") == ip and j["proc"].poll() is None)
+
+
+def active_count():
+    """How many jobs are really working right now: downloads (also waiting in line, converting or adding AI
+    captions), lookups, streams and files being sent, AI caption jobs, a yt-dlp self-update. Shown in /health as
+    active=N; the phone's run.sh waits for 0 before it restarts the server with new code. -1 if it can't be
+    counted."""
+    try:
+        with lock:
+            n = _Sending.n
+            for j in jobs.values():
+                c = j.get("conv")
+                ai = j.get("ai")
+                if j["proc"].poll() is None or (c and c.get("proc") and c["proc"].poll() is None) \
+                        or (ai and ai.get("state") == "running"):
+                    n += 1
+            n += sum(1 for j in info_jobs.values() if j["proc"].poll() is None)
+            n += sum(1 for j in stream_jobs.values() if j.get("active"))
+            n += sum(1 for j in ai_jobs.values() if j["proc"].poll() is None or j.get("state") == "listening")
+        n += 1 if update_lock.locked() else 0   # yt-dlp updating itself (pip, test run, going back if broken)
+        return n
+    except Exception:
+        return -1
 
 
 BATCH_MAX = 15   # most videos one batch / playlist may hold
@@ -3695,7 +3734,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command == "HEAD":
             return
-        with open(path, "rb") as f:
+        with SENDING, open(path, "rb") as f:
             f.seek(start)
             left = end - start + 1
             while left > 0:
@@ -3741,7 +3780,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "HEAD":
             return
         # videos are already compressed, so they are stored as they are (fast, little CPU)
-        with zipfile.ZipFile(self.wfile, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
+        with SENDING, zipfile.ZipFile(self.wfile, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
             for path, name in files:
                 zf.write(path, name)
 
@@ -4154,7 +4193,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sstatus":
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode() + b" ytdlp=" + (ytdlp_info["version"] or "unknown").encode(), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode() + b" ytdlp=" + (ytdlp_info["version"] or "unknown").encode() + b" active=%d" % active_count(), "text/plain")
             if path.startswith(("/http:/", "/https:/")):
                 return self.shortcut(path, u.query, ip)
             return self.send_json(404, {"error": "Not found"})

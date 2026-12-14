@@ -362,7 +362,6 @@
 <div id="scene"></div>
 <canvas id="fx"></canvas>
 <a id="credit" class="hidden" target="_blank" rel="noopener"></a>
-<div class="cg-noise" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute">
   <!-- Liquid Glass lens: a thick convex glass edge that bends what's behind it (Snell's law, see the "real liquid glass"
        script, which fills this filter in for the link box and adds one filter per lensed surface next to it) -->
@@ -394,8 +393,8 @@
 </style>
 <style id="cyber">
   /* =================== Cyberpunk "RGB Split / Digital Shift" theme ===================
-     The "errordownloads" word glitches all the time, buttons glitch when hovered or tapped, and thin colour
-     bars flicker across the screen now and then. Nothing else moves or bends. Panels are liquid glass. */
+     The "errordownloads" word glitches all the time, buttons glitch when hovered or tapped. The background
+     never glitches. Nothing else moves or bends. Panels are liquid glass. */
   :root {
     --cg-bg: #0a0a0f; --cg-c: #00fff9; --cg-m: #ff00c1; --cg-text: #f0f0f5; --cg-muted: #a9a9bb;
     --cg-ui: "Chakra Petch", "Segoe UI", system-ui, sans-serif; --cg-head: Audiowide, "Chakra Petch", system-ui, sans-serif;
@@ -566,20 +565,6 @@
   .ch-toggle input:checked { background: var(--cg-c); }
   #chat.drop { box-shadow: inset 0 0 0 2px var(--cg-c); }
   #credit { border-radius: 2px; }
-
-  /* ---------- the normal screen glitch: now and then a few thin colour bars flicker across for a split second ----------
-     (only opacity and position change, on the graphics chip, so it costs nothing; the page underneath never moves) */
-  .cg-noise { position: fixed; inset: 0; z-index: 59; pointer-events: none; overflow: hidden; }
-  .cg-noise i { position: absolute; left: 0; right: 0; top: 0; height: 2px; opacity: 0; will-change: transform, opacity;
-                animation: cg-flash 6.5s steps(1) infinite; }
-  .cg-noise i:nth-child(1) { height: 3px; background: rgba(0,255,249,.55); animation-duration: 5.3s; animation-delay: -1.2s; }
-  .cg-noise i:nth-child(2) { background: rgba(255,0,193,.45); }
-  .cg-noise i:nth-child(3) { height: 6px; background: rgba(255,0,193,.3); animation-duration: 8.3s; animation-delay: -2.7s; }
-  .cg-noise i:nth-child(4) { height: 12px; background: rgba(255,255,255,.07); animation-duration: 9.7s; animation-delay: -5.1s; }
-  @keyframes cg-flash {
-    0% { opacity: 0; } 40% { opacity: 1; transform: translate3d(-12px, 22vh, 0); } 41.5% { opacity: 0; }
-    42.5% { opacity: 1; transform: translate3d(8px, 24vh, 0); } 44% { opacity: 0; }
-    82% { opacity: 1; transform: translate3d(0, 71vh, 0); } 83.5% { opacity: 0; } }
 
   @media (max-width: 560px) { h1 { font-size: 31px; } }
 </style>
@@ -1126,9 +1111,7 @@
     window.fxWeather = /^(snow|rain|none)$/.test(forced || '') ? forced : pick(['none', 'rain', 'snow', 'none', 'rain', 'snow']);
     const p = prepared && prepared.w === innerWidth && prepared.h === innerHeight && prepared.kind !== current ? prepared : build(pickKind());
     prepared = null;
-    const first = !current;
     show(p);
-    if (!first && window.tvChange) tvChange();   // switching "cameras": the big glitch + a new CAM number
   }
   // Preview a given wallpaper from the browser console, e.g. edWallpaper('harbor')
   window.edWallpaper = k => showLive(SCENES[k] ? k : 'synthwave');
@@ -1415,7 +1398,6 @@
   #faq details p { color: #d6d6e2; font-size: 15px; line-height: 1.6; }
   .faq-h { text-shadow: .5px 0 var(--cg-m), -.5px 0 var(--cg-c), 0 1px 2px #000; }
   .meta h2 { text-shadow: -.5px 0 rgba(0,255,249,.6), .5px 0 rgba(255,0,193,.6), 0 1px 2px #000; }
-  .cg-noise { opacity: .55; }
 </style>
 <style id="liquid">
   /* =================== Apple Liquid Glass (iOS 26 / macOS Tahoe style) ===================

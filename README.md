@@ -25,6 +25,10 @@ Only download videos you own or have permission to save.
 
 Runs on Render (free web service) using the Dockerfile in this folder.
 
+## Phone server (Android, Termux)
+
+`phone/setup.sh` installs it and `phone/run.sh` runs it behind a free Cloudflare tunnel. run.sh updates itself: every 10 minutes it checks GitHub for new code and, once nothing is downloading (`/health` shows `active=0`), takes it and restarts only the server (about 5 seconds; the link stays the same). A change to run.sh itself restarts the whole script. `UPDATE_EVERY=seconds` in `~/.errordownloads.env` changes the interval (`0` turns it off).
+
 ## Owner settings (Render -> Environment)
 
 - `NTFY_TOPIC`: secret ntfy channel name. Subscribe to it in the free ntfy phone app to get an alert for each new visitor (IP, country, language, referring site, device) and each lookup or download.
