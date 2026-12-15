@@ -2145,6 +2145,9 @@
     <nav class="foot-links"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="#faq">FAQ</a> · <a href="#suggest">Suggest</a></nav>
     <div class="foot-ver" id="ytv"></div></footer>
 </main>
+<!-- the floating "Paste a link" pill and the scroll edge under it (shown by the "layers and prism" script) -->
+<button type="button" id="ag-float" aria-hidden="true" tabindex="-1"><i class="ag-rim" aria-hidden="true"></i>&#8593; Paste a link</button>
+<div id="ag-edge" aria-hidden="true"></div>
 <script>
 // Suggestion box: sent to our own server, which mails it to the owner (the address stays on the server).
 (() => {
@@ -2229,8 +2232,11 @@
   const aim = (x, y) => { lx = x; ly = y; if (!queued) { queued = true; requestAnimationFrame(shine); } };
   addEventListener('pointermove', e => aim(e.clientX, e.clientY), { passive: true });
   addEventListener('scroll', () => aim(lx, ly), { passive: true });
+  let tg = 1e3, tb = 1e3;
   addEventListener('deviceorientation', e => {
     if (e.gamma == null) return;
+    if (Math.abs(e.gamma - tg) < 2 && Math.abs(e.beta - tb) < 2) return;   // sensor jitter: no restyle
+    tg = e.gamma; tb = e.beta;
     const tx = Math.max(-1, Math.min(1, e.gamma / 30)), ty = Math.max(-1, Math.min(1, (e.beta - 40) / 30));
     aim(innerWidth * (.5 + tx * .6), innerHeight * (.3 + ty * .6));
   }, { passive: true });
@@ -2293,6 +2299,9 @@
 //     down view ray bends by Snell's law and lands further in, so what's behind is magnified at the rim while the flat
 //     middle stays undistorted. Worked out once per size and cached.
 //  3. A light spot follows the finger / pointer on any button or chip while it is touched or hovered.
+//  4. Prism (the page's style for its control layer: the link box with Fetch, the Download button and the entrance
+//     slab): the same idea with a deliberately steep, folding bezel and a wide rainbow split, see 2a' and the filters.
+//     The content cards (the options card included) are calm frosted glass with no lens of their own (no glass on glass).
 (() => {
   const root = document.documentElement, mm = q => matchMedia(q).matches;
   const ua = navigator.userAgent, conn = navigator.connection || {};
@@ -2322,12 +2331,13 @@
   const canLens = !ios && !safari && brands.some(b => /Chrom/.test(b.brand)) && CSS.supports('backdrop-filter', 'url(#lens)');
   const canvasOK = (() => { try { return !!document.createElement('canvas').getContext('2d'); } catch (e) { return false; } })();
   // never Samsung Internet: live glass made it freeze (see #lite)
-  let tier = mm('(prefers-reduced-transparency: reduce)') || conn.saveData ? 'solid'
+  let tier = mm('(prefers-reduced-transparency: reduce)') || mm('(prefers-contrast: more)') || conn.saveData ? 'solid'
            : canLens && desk ? 'lens'
            : (ios || safari || phone) && canvasOK && !/SamsungBrowser/.test(ua) ? 'refract' : 'plain';
   if (/^(lens|refract|frost|solid|plain)$/.test(pick || '')) tier = pick === 'lens' && !canLens ? 'plain' : pick;
   if (tier !== 'plain') root.classList.add('lg-' + tier);
-  const stats = window.lgGlass = { tier, surfaces: 0, maps: 0, buildMs: [], checks: [] };
+  const stats = window.lgGlass = { tier, surfaces: 0, maps: 0, buildMs: [], checks: [], materialize: () => {} };
+  if (tier === 'lens' || tier === 'refract') root.classList.add('ag-prism');   // the rainbow rim etc. (#ag-css)
   // the glass unlock entrance (see #ed-unlock-css): its slab gets this level's lens, or frosted glass on other levels
   // and on weak devices (2 GB / 2 cores or less)
   const U = window.edUnlock && !window.edUnlock.done ? window.edUnlock : null;
@@ -2360,14 +2370,23 @@
   for (let i = 0; i <= N; i++) prof[i] /= profMax;          // 0..1; the shift in px is profMax x bezel width
   stats.lens = { depth: DEPTH, maxSlope: MAXSLOPE, shiftPerBezel: +profMax.toFixed(3) };
   const pf = x => { const f = Math.min(N, Math.max(0, x * N - .5)), i = f | 0, a = f - i; return prof[i] * (1 - a) + prof[Math.min(N, i + 1)] * a; };
-
+  // 2a'. Prism: a thick glass block whose edge is a steep ramp rather than a gentle dome. The inward shift (in bezel
+  //      widths) is S(x) = SM (1 - x)^2.4. Where a view ray lands, x + S(x), runs backwards over the outer part of the
+  //      rim (S' < -1): that strip shows what is further in mirrored (the fold), then a caustic line where it stretches
+  //      the most, then a magnified ramp that flattens into the clear, undistorted middle. With SM = 1 the fold covers
+  //      the outer 46% of the bezel and shows (mirrored) what lies 0.69..1 bezel widths in. Each colour band of the
+  //      split (see the filters) bends by a slightly different amount, so the fold and the ramp split into a rainbow.
+  const PP = 2.4;
+  const ppf = x => Math.pow(1 - Math.min(1, Math.max(0, x)), PP);
+  stats.prism = { power: PP, bands: { slab: 7, linkBox: 5, download: 5, canvas: 5 } };
   // 2b. the field of one rounded rectangle: for every pixel (sc pixels per CSS px) the distance in from the edge
   //     (signed distance field) and the outward normal. Pixels just outside the shape carry the rim value (the
   //     corners' anti-aliased pixels would otherwise jump from no shift to the full shift and tear).
   //     fn(index, x, y, m, nx, ny, spec): m = 0..1 of the full inward shift, spec = specular rim 0..1, bright where the
   //     edge faces the light (top-left), faint on the opposite edge, only near the outer rim.
   const Lx = -.55, Ly = -.835;
-  function field(w, h, r, b, sc, W, H, fn) {
+  function field(w, h, r, b, sc, W, H, fn, pr) {
+    const P = pr || pf;
     const hx = w / 2, hy = h / 2, ix = hx - r, iy = hy - r;
     for (let j = 0; j < H; j++) {
       const py = (j + .5) / sc - hy, qy = Math.abs(py) - iy;
@@ -2383,16 +2402,34 @@
         if (t >= b) { fn(j * W + i, i, j, 0, nx, ny, 0); continue; }
         const x = t / b, lit = nx * Lx + ny * Ly;
         const s = (Math.pow(Math.max(0, lit), 3) * .95 + Math.pow(Math.max(0, -lit), 3) * .3) * Math.pow(1 - x, 2.2) + .12 * Math.pow(1 - x, 10);
-        fn(j * W + i, i, j, pf(x), nx, ny, s);
+        fn(j * W + i, i, j, P(x), nx, ny, s);
       }
     }
   }
-  const shape = el => {
+  const shape = (el, prism) => {
     const w = el.offsetWidth, h = el.offsetHeight;
     const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
+    if (prism) {   // size -> thickness: a bigger block has a wider, deeper bezel and splits light wider
+      const m = Math.min(w, h), thick = Math.max(0, Math.min(1, (m - 40) / 420));
+      const b = Math.round(Math.max(14, Math.min(64, m * .5)));
+      return { w, h, r, b, shift: (1.25 + .3 * thick) * b, prof: ppf, spread: .45 + .15 * thick, thick };
+    }
     const b = Math.round(Math.max(14, Math.min(44, Math.min(w, h) * .5)));    // the bezel: a thick, rounded rim (a pill: all rim)
     return { w, h, r, b, shift: profMax * b };              // shift: the largest inward shift in px (at the outer edge)
   };
+  // a pressed / tinted control set into a bigger glass (Fetch in the link box): its own small convex bump, added to
+  // the bigger glass's shift where the control is (one glass under both: they melt together, no glass on glass)
+  function bump(inner, sc, W, H, add) {
+    const gi = shape(inner.el), x0 = Math.max(0, Math.floor(inner.x * sc)), y0 = Math.max(0, Math.floor(inner.y * sc));
+    const iw = Math.min(W - x0, Math.round(gi.w * sc)), ih = Math.min(H - y0, Math.round(gi.h * sc));
+    if (iw < 2 || ih < 2) return;
+    field(gi.w, gi.h, gi.r, gi.b, sc, iw, ih, (i, x, y, m, nx, ny, spec) => {
+      const px = (x + .5) / sc - gi.w / 2, py = (y + .5) / sc - gi.h / 2;   // only inside the control's rounded shape
+      const qx = Math.abs(px) - (gi.w / 2 - gi.r), qy = Math.abs(py) - (gi.h / 2 - gi.r);
+      if (Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - gi.r > 0) return;
+      add((y0 + y) * W + x0 + x, -nx * m * gi.shift, -ny * m * gi.shift, spec);
+    });
+  }
 
   // 2c. the smoothness check: 60 frames while the page is shown; one at a time
   const checks = [];
@@ -2442,22 +2479,37 @@
   // ======== lens: Chromium computers ========
   function lensLevel() {
     // one lens map per size: R/G = 128 + 127 x the inward shift (128 = none), B = specular rim. Big surfaces: half size.
-    function buildMap(g) {
+    // inner: a control set into this glass (Fetch in the link box): its bump is added in (see bump()).
+    function buildMap(g, inner) {
       const sc = g.w * g.h > 160000 ? .5 : 1, W = Math.max(2, Math.round(g.w * sc)), H = Math.max(2, Math.round(g.h * sc));
       const c = document.createElement('canvas'); c.width = W; c.height = H;
       const x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
-      field(g.w, g.h, g.r, g.b, sc, W, H, (k, i, j, m, nx, ny, s) => {
-        k *= 4; d[k] = 128 - nx * m * 127; d[k + 1] = 128 - ny * m * 127; d[k + 2] = Math.min(255, s * 255); d[k + 3] = 255;
-      });
+      const dx = new Float32Array(W * H), dy = new Float32Array(W * H), sp = new Float32Array(W * H);
+      field(g.w, g.h, g.r, g.b, sc, W, H, (k, i, j, m, nx, ny, s) => { dx[k] = -nx * m * g.shift; dy[k] = -ny * m * g.shift; sp[k] = s; }, g.prof);
+      if (inner) bump(inner, sc, W, H, (o, ax, ay, s) => { dx[o] += ax; dy[o] += ay; sp[o] = Math.max(sp[o], s * .8); });
+      const k1 = 127 / g.shift;
+      for (let k = 0, q = 0; k < W * H; k++, q += 4) {
+        d[q] = 128 + Math.max(-127, Math.min(127, dx[k] * k1)); d[q + 1] = 128 + Math.max(-127, Math.min(127, dy[k] * k1));
+        d[q + 2] = Math.min(255, sp[k] * 255); d[q + 3] = 255;
+      }
       x.putImageData(img, 0, 0);
       return c.toDataURL('image/png');
     }
     // one SVG filter per surface: light blur -> bend (R, G and B bent by 0.92 / 0.96 / 1.0 of the shift: a faint colour
     // fringe at the rim) -> a little more colour and light -> specular rim on top (screen). FR: R/G/B shares of the shift
   const FR = [.86, .93, 1];
+    // Prism: the bend is done 7 times, once per colour band (red .. violet), each by a slightly different share of the
+    // shift (red least, violet most, +-spread/2 around the full shift); each copy keeps only its band's colour and the 7
+    // are added back up. The band colours add up to white, so where nothing bends the picture is exactly as it was;
+    // where it bends, the copies drift apart into a smooth rainbow (wide at the fold, where the shift changes fastest).
+    // 7 bands for the entrance slab (big, shown for a moment), 5 for the link box and Download (always on screen:
+    // red, yellow, green, cyan, blue, the same split as the canvas version on phones)
+    const BANDS7 = [[1, 0, 0], [1, .5, 0], [1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1], [.5, 0, 1]];
+    const BANDS5 = [[1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1]];
+    const bandK = (spread, n) => Array.from({ length: n }, (b, i) => 1 + spread * (i / (n - 1) - .5));
     const NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('lens').ownerSVGElement;
     const mk = (tag, at, parent) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); parent.appendChild(e); return e; };
-    function makeFilter(id, blur, disperse) {
+    function makeFilter(id, blur, disperse, spread, nb) {
       const f = document.getElementById(id) || mk('filter', { id }, svg);
       f.replaceChildren();
       for (const [k, v] of Object.entries({ filterUnits: 'userSpaceOnUse', x: 0, y: 0, width: 1, height: 1, 'color-interpolation-filters': 'sRGB' })) f.setAttribute(k, v);
@@ -2466,49 +2518,86 @@
       const mg = mk('feMerge', { result: 'map' }, f); mk('feMergeNode', { in: 'flat' }, mg); mk('feMergeNode', { in: 'img' }, mg);
       mk('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: blur, result: 'soft' }, f);
       const dmap = res => mk('feDisplacementMap', { in: 'soft', in2: 'map', xChannelSelector: 'R', yChannelSelector: 'G', result: res }, f);
-      let dm;
-      if (disperse) {
+      let dm, ks = FR;
+      if (disperse === 'prism') {
+        const BANDS = nb === 7 ? BANDS7 : BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0));
+        ks = bandK(spread || .45, BANDS.length);
+        dm = BANDS.map((b, i) => dmap('d' + i));
+        BANDS.forEach((b, i) => {
+          const v = [0, 1, 2].map(c => (b[c] / BSUM[c]).toFixed(4));
+          mk('feColorMatrix', { in: 'd' + i, type: 'matrix', values: v[0] + ' 0 0 0 0 0 ' + v[1] + ' 0 0 0 0 0 ' + v[2] + ' 0 0 0 0 0 1 0', result: 'c' + i }, f);
+          if (i) mk('feComposite', { in: i > 1 ? 'a' + (i - 1) : 'c0', in2: 'c' + i, operator: 'arithmetic', k2: 1, k3: 1, result: i === BANDS.length - 1 ? 'rgb' : 'a' + i }, f);
+        });
+      } else if (disperse) {
         dm = ['R', 'G', 'B'].map(c => dmap('d' + c));
         const only = { R: '1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0', G: '0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0', B: '0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0' };
         for (const c of ['R', 'G', 'B']) mk('feColorMatrix', { in: 'd' + c, type: 'matrix', values: only[c], result: 'c' + c }, f);
         mk('feComposite', { in: 'cR', in2: 'cG', operator: 'arithmetic', k2: 1, k3: 1, result: 'rg' }, f);
         mk('feComposite', { in: 'rg', in2: 'cB', operator: 'arithmetic', k2: 1, k3: 1, result: 'rgb' }, f);
-      } else dm = [dmap('rgb')];                              // the big card: one pass (a third of the work), no fringe
-      mk('feColorMatrix', { in: 'rgb', type: 'saturate', values: 1.4, result: 'sat' }, f);
+      } else { dm = [dmap('rgb')]; ks = [1]; }                // one pass (a third of the work), no fringe
+      mk('feColorMatrix', { in: 'rgb', type: 'saturate', values: disperse === 'prism' ? 1.5 : 1.4, result: 'sat' }, f);
       const ct = mk('feComponentTransfer', { in: 'sat', result: 'lit' }, f);
       for (const c of ['R', 'G', 'B']) mk('feFunc' + c, { type: 'linear', slope: 1.06, intercept: .012 }, ct);
-      mk('feColorMatrix', { in: 'map', type: 'matrix', values: '0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 .9 0 0', result: 'spec' }, f);
+      const spec = mk('feColorMatrix', { in: 'map', type: 'matrix', values: '0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 .9 0 0', result: 'spec' }, f);
       mk('feBlend', { in: 'spec', in2: 'lit', mode: 'screen' }, f);
-      return { f, im, dm };
+      return { f, im, dm, ks, spec, amp: 1, shift: 0 };
     }
-    // the surfaces (at most 4). Panels that hold a lensed button carry the lens on their ::after layer ("lg-host", see
-    // #lg-real). The big card only on computers (and phones only with ?glass=lens). [selector, filter id, class, blur, fringe]
-    const list = [['#form', 'lens', 'lg-host', 1.5, 1], ['#go', 'lens-go', 'lg-btn', 1, 1], ['#dl', 'lens-dl', 'lg-btn', 1, 1]];
-    if (desk) list.splice(1, 0, ['#info', 'lens-info', 'lg-host', 2, 0]);
+    // the lens strength: every band's bend and the specular rim, times amp (0 = flat clear glass .. 1 = the full lens)
+    function setAmp(p, shift, amp) {
+      p.shift = shift; p.amp = amp;
+      p.dm.forEach((d, i) => d.setAttribute('scale', (2 * shift * p.ks[i] * amp).toFixed(2)));
+      p.spec.setAttribute('values', '0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 ' + (.9 * Math.min(1, amp)).toFixed(3) + ' 0 0');
+    }
+    // materializing: glass appears by its lens and rim light ramping up (a small overshoot, like a drop settling),
+    // not by fading in. ~520 ms of attribute changes, then nothing.
+    const ease = t => 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2);   // 0 -> ~1.06 -> 1
+    function ramp(p, el, ms) {
+      if (p.rampId) cancelAnimationFrame(p.rampId);
+      if (mm('(prefers-reduced-motion: reduce)')) { setAmp(p, p.shift, 1); return; }
+      const t0 = performance.now(), D = ms || 520;
+      if (el) { el.classList.remove('ag-mat'); void el.offsetWidth; el.classList.add('ag-mat'); }   // the rim light (#ag-css)
+      const step = t => {
+        const u = Math.min(1, (t - t0) / D);
+        setAmp(p, p.shift, u >= 1 ? 1 : Math.max(0, ease(u)));
+        p.rampId = u < 1 ? requestAnimationFrame(step) : 0;
+      };
+      setAmp(p, p.shift, 0);
+      p.rampId = requestAnimationFrame(step);
+    }
+    // the surfaces: only the control layer bends light. Prism: the link box (Fetch is set into its glass, see bump())
+    // and the Download button. The small floating "Paste a link" pill: the smooth lens (a prism this small would fold
+    // its whole face into a smear). A panel that holds a lensed button carries its glass on its ::after layer ("lg-host",
+    // see #lg-real). The options card is content: on computers it is lg-host too (so Download sees out through it) but
+    // its layer is plain frosted glass with no lens. [selector, filter id, class, blur, kind]
+    const list = [['#form', 'lens', 'lg-host', 1.2, 'prism'], ['#dl', 'lens-dl', 'lg-btn', 1, 'prism'], ['#ag-float', 'lens-fl', 'lg-btn', .8, 1]];
+    if (desk) { const info = document.getElementById('info'); if (info) info.classList.add('lg-host'); }
     const surfaces = [];
-    for (const [sel, id, cls, blur, disperse] of list) {
+    for (const [sel, id, cls, blur, kind] of list) {
       const el = document.querySelector(sel);
       if (!el) continue;
       el.classList.add(cls);
-      surfaces.push({ el, id, cls, key: '', big: sel === '#info', seen: false, off: false, parts: makeFilter(id, blur, disperse) });
+      surfaces.push({ el, id, cls, key: '', big: false, seen: false, off: false, prism: kind === 'prism', blur, kind,
+                      inner: sel === '#form' ? document.getElementById('go') : null, parts: makeFilter(id, blur, kind) });
     }
     stats.surfaces = surfaces.length;
+    stats.materialize = el => { const s = surfaces.find(x => x.el === el); if (s && s.key && !s.off && on()) ramp(s.parts, s.el); };
     // the entrance slab: one more filter, its map built once at the slab's size with a thicker rim; the slab is clear
     // glass until the map is decoded, then it bends what's behind it
     if (intro) {
-      const el = intro.slab, g = shape(el);
-      g.b = intro.bezel; g.shift = profMax * g.b;
+      const el = intro.slab, g = shape(el, true);
+      g.b = Math.round(intro.bezel * 1.45); g.shift = (1.25 + .3 * g.thick) * g.b;   // Prism: a wider bezel than the old lens
       if (g.w && g.h) {
-        const parts = makeFilter('lens-intro', 2, 1), t0 = performance.now(), url = buildMap(g);
+        const parts = makeFilter('lens-intro', 1.5, 'prism', g.spread, 7), t0 = performance.now(), url = buildMap(g);
         stats.buildMs.push(+(performance.now() - t0).toFixed(1)); stats.maps++; stats.intro = 'lens';
-        const { f, im, dm } = parts;
+        const { f, im } = parts;
         f.setAttribute('width', g.w); f.setAttribute('height', g.h);
         for (const [k, v] of Object.entries({ href: url, x: 0, y: 0, width: g.w, height: g.h })) im.setAttribute(k, v);
-        dm.forEach((d, i) => d.setAttribute('scale', (2 * g.shift * FR[i]).toFixed(2)));
+        setAmp(parts, g.shift, 0);
         const pre = new Image(); pre.src = url;
         (pre.decode ? pre.decode() : Promise.resolve()).catch(() => {}).then(() => {
           if (intro.frozen || !on()) return;
           el.style.setProperty('--edu-bf', 'url(#lens-intro)'); el.classList.add('edu-lens');
+          ramp(parts, null, 600);                            // the slab materializes: its prism bends in
           introProbe(24);
         });
         intro.after(() => f.remove());
@@ -2519,22 +2608,26 @@
     function apply(s, m) {
       const w = s.el.offsetWidth, h = s.el.offsetHeight;
       if (!w || !h || !on() || s.off) return;
-      const { f, im, dm } = s.parts;
+      const { f, im } = s.parts;
       f.setAttribute('width', w); f.setAttribute('height', h);   // the filter works in the surface's own px
       for (const [k, v] of Object.entries({ href: m.url, x: 0, y: 0, width: w, height: h })) im.setAttribute(k, v);
-      // feDisplacementMap moves by scale x (value - 0.5), so scale = 2 x the largest shift in px
-      dm.forEach((d, i) => d.setAttribute('scale', (2 * m.shift * (dm.length > 1 ? FR[i] : 1)).toFixed(2)));
+      // feDisplacementMap moves by scale x (value - 0.5), so scale = 2 x the largest shift in px (per band: x its share)
+      if (s.prism && m.spread && s.parts.spread !== m.spread) { s.parts.ks = bandK(m.spread, s.parts.dm.length); s.parts.spread = m.spread; }
+      setAmp(s.parts, m.shift, s.parts.rampId ? s.parts.amp : 1);
       s.h = h;
       if (!s.el.style.getPropertyValue('--lg-bf')) s.el.style.setProperty('--lg-bf', 'url(#' + s.id + ')');
+      if (!s.mat || s.back) { s.mat = true; s.back = false; ramp(s.parts, s.el); }   // first shown (or shown again): it materializes
       if (!s.seen) { s.seen = true; frameCheck(s.id, med => judge(med)); }   // measured with this surface showing
     }
     function refresh(s) {
       if (s.off || !on()) return;
-      const g = shape(s.el);
-      if (!g.w || !g.h) return;
+      const g = shape(s.el, s.prism);
+      if (!g.w || !g.h) { if (s.mat) s.back = true; return; }   // hidden: it materializes again when it comes back
       if (g.h > 240) g.h = Math.ceil(g.h / 8) * 8;           // tall card: a few px more or less reuse its map
-      const key = g.w + 'x' + g.h + 'r' + Math.round(g.r) + 'b' + g.b;
-      if (key === s.key) { const m = cache.get(key); if (m && s.el.offsetHeight !== s.h) apply(s, m); return; }
+      const inn = s.inner && s.inner.offsetWidth && s.inner.offsetParent === s.el
+        ? { el: s.inner, x: s.inner.offsetLeft, y: s.inner.offsetTop, w: s.inner.offsetWidth, h: s.inner.offsetHeight } : null;
+      const key = s.kind + g.w + 'x' + g.h + 'r' + Math.round(g.r) + 'b' + g.b + (inn ? 'i' + [inn.x, inn.y, inn.w, inn.h].join() : '');
+      if (key === s.key) { const m = cache.get(key); if (m && (s.el.offsetHeight !== s.h || s.back)) apply(s, m); return; }
       s.key = key;
       const hit = cache.get(key);
       if (hit) { apply(s, hit); return; }
@@ -2544,7 +2637,7 @@
         let m = cache.get(key);
         if (!m) {
           const t0 = performance.now();
-          m = { url: buildMap(g), shift: g.shift };
+          m = { url: buildMap(g, inn), shift: g.shift, spread: g.spread };
           stats.buildMs.push(+(performance.now() - t0).toFixed(1)); stats.maps++;
           cache.set(key, m);
           if (cache.size > 12) cache.delete(cache.keys().next().value);
@@ -2570,7 +2663,7 @@
       if (!rq) rq = requestAnimationFrame(() => { rq = 0; refreshAll(); });
       clearTimeout(rzT); rzT = setTimeout(refreshAll, 150);
     });
-    surfaces.forEach(s => ro.observe(s.el));
+    surfaces.forEach(s => { ro.observe(s.el); if (s.inner) ro.observe(s.inner); });
     refreshAll();
   }
 
@@ -2586,8 +2679,8 @@
     const form = document.getElementById('form'), go = document.getElementById('go'), dl = document.getElementById('dl');
     const mkc = cls => { const c = document.createElement('canvas'); c.className = 'lg-rc ' + cls; c.setAttribute('aria-hidden', 'true'); return c; };
     const S = [];
-    if (form) { form.classList.add('lg-host'); const c = mkc('lg-rc-form'); form.prepend(c); S.push({ el: form, c, inner: go }); }
-    if (dl) { const c = mkc('lg-rc-dl'); dl.before(c); S.push({ el: dl, c, place: true, tint: .32 }); }
+    if (form) { form.classList.add('lg-host'); const c = mkc('lg-rc-form'); form.prepend(c); S.push({ el: form, c, inner: go, prism: true }); }
+    if (dl) { const c = mkc('lg-rc-dl'); dl.before(c); S.push({ el: dl, c, place: true, tint: .26, prism: true }); }
     S.forEach(s => { s.key = ''; s.x = s.c.getContext('2d'); });
     stats.surfaces = S.length;
     const small = document.createElement('canvas'), sx = small.getContext('2d');
@@ -2598,7 +2691,13 @@
     // the rim is read from a full-size copy of the wallpaper (no half-size blur) at ~0.5 px per CSS px and fades into
     // the clear middle. While it morphs, the wallpaper is read behind its moving, shrinking box and the canvas moves with it.
     if (intro) {
-      const c = mkc('edu-rc'), es = { el: intro.slab, c, key: '', bezel: intro.bezel, radius: intro.radius, cap: 72000, tint: .06, ring: true };
+      const c = mkc('edu-rc'), es = { el: intro.slab, c, key: '', bezel: Math.round(intro.bezel * 1.45), radius: intro.radius, cap: 60000, tint: .06, ring: true, prism: true,
+                                      dim: () => {   // the Clear glass's dimming layer (#ag-css), fading out (300 ms) as it unlocks
+                                        const ov = intro.slab.parentNode;
+                                        if (!ov || !ov.classList.contains('edu-go')) return .72;
+                                        if (!es.goT) es.goT = performance.now();
+                                        return .72 + .28 * Math.min(1, (performance.now() - es.goT) / 300);
+                                      } };
       intro.slab.prepend(c); es.x = c.getContext('2d');
       intro.slab.classList.add('edu-refract'); stats.intro = 'refract';
       // the drawing's own cost is judged on the draws after the first two (the first builds the table, the next ones
@@ -2623,6 +2722,7 @@
       intro.after(() => run());                              // the page's own lens loop starts once it's over
     }
 
+    const bandK7 = sp => [0, 1, 2, 3, 4, 5, 6].map(i => 1 + sp * (i / 6 - .5));
     // the lens table of one surface: per pixel, the shift (dx, dy) in table px and the specular rim (0..255)
     function layout(s) {
       const el = s.el, w = el.offsetWidth, h = el.offsetHeight;
@@ -2635,12 +2735,13 @@
       s.key = key; s.W = W; s.H = H;
       s.c.width = W; s.c.height = H;
       const dx = new Float32Array(W * H), dy = new Float32Array(W * H), sp = new Uint8ClampedArray(W * H);
-      const g = shape(el);
-      if (s.bezel) { g.b = s.bezel; g.shift = profMax * g.b; }
+      const g = shape(el, s.prism);
+      if (s.bezel) { g.b = s.bezel; g.shift = (s.prism ? 1.25 + .3 * g.thick : profMax) * g.b; }
       if (s.radius) g.r = Math.min(s.radius, w / 2, h / 2);
       field(w, h, g.r, g.b, k, W, H, (i, x, y, m, nx, ny, spec) => {
         dx[i] = -nx * m * g.shift * k; dy[i] = -ny * m * g.shift * k; sp[i] = spec * 230;
-      });
+      }, g.prof);
+      s.spread = g.spread || 0;
       if (s.ring) {   // the rim only: the pixels that bend or shine, with an alpha that fades out towards the clear middle
         const al = new Uint8ClampedArray(W * H), idx = [];
         for (let i = 0; i < W * H; i++) {
@@ -2649,21 +2750,31 @@
         }
         s.al = al; s.idx = Uint32Array.from(idx);
       }
-      if (inn) {   // the Fetch button: its own convex glass on top of the link box's
-        const gi = shape(s.inner), [ox, oy] = inn;
-        const x0 = Math.max(0, Math.floor(ox * k)), y0 = Math.max(0, Math.floor(oy * k));
-        const iw = Math.min(W - x0, Math.round(gi.w * k)), ih = Math.min(H - y0, Math.round(gi.h * k));
-        field(gi.w, gi.h, gi.r, gi.b, k, iw, ih, (i, x, y, m, nx, ny, spec) => {
-          const px = (x + .5) / k - gi.w / 2, py = (y + .5) / k - gi.h / 2;   // only inside the button's rounded shape
-          const qx = Math.abs(px) - (gi.w / 2 - gi.r), qy = Math.abs(py) - (gi.h / 2 - gi.r);
-          if (Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - gi.r > 0) return;
-          const o = (y0 + y) * W + x0 + x;
-          dx[o] += -nx * m * gi.shift * k; dy[o] += -ny * m * gi.shift * k; sp[o] = Math.max(sp[o], spec * 200);
-        });
+      if (inn) {   // the Fetch button: its own small convex bump in the link box's glass (one glass under both)
+        bump({ el: s.inner, x: inn[0], y: inn[1] }, k, W, H, (o, ax, ay, spec) => { dx[o] += ax * k; dy[o] += ay * k; sp[o] = Math.max(sp[o], spec * 200); });
       }
       // keep every sample inside the copied strip
       for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
         dx[i] = Math.min(W - 1.001 - x, Math.max(-x, dx[i])); dy[i] = Math.min(H - 1.001 - y, Math.max(-y, dy[i]));
+      }
+      // Prism: 5 colour bands (red, yellow, green, cyan, blue), each bent by its own share of the shift (red least);
+      // red = the mean of the red and yellow copies' red, green = yellow / green / cyan, blue = cyan / blue. Where the
+      // copies agree that is the picture unchanged; at the fold they drift apart into a rainbow. The sample spots are
+      // worked out here once (nearest pixel of the already smoothed strip), so a frame is 7 reads per bent pixel.
+      // The entrance slab (big, its rim only, in drawing order) gets 7 bands, the same as the computers' filter (see draw()).
+      s.bi = null;
+      if (s.prism && s.spread) {
+        const nb = s.ring ? 7 : 5, ks = s.ring ? bandK7(s.spread) : [-.5, -.25, 0, .25, .5].map(f => 1 + s.spread * f);
+        const list = s.idx, n = list ? list.length : W * H, bi = new Int32Array(n * nb);
+        for (let q0 = 0; q0 < n; q0++) {
+          const i = list ? list[q0] : q0, x = i % W, y = (i / W) | 0;
+          if (dx[i] === 0 && dy[i] === 0) continue;
+          for (let j = 0; j < nb; j++) {
+            const X = Math.min(W - 1, Math.max(0, Math.round(x + dx[i] * ks[j]))), Y = Math.min(H - 1, Math.max(0, Math.round(y + dy[i] * ks[j])));
+            bi[q0 * nb + j] = (Y * W + X) * 4;
+          }
+        }
+        s.bi = bi;
       }
       s.dx = dx; s.dy = dy; s.sp = sp; s.out = s.x.createImageData(W, H);
       stats.maps++; stats.buildMs.push(+(performance.now() - t0).toFixed(1));
@@ -2673,7 +2784,7 @@
     let bgCol = '', bgT = 0;
     function draw(s, now) {
       const el = s.el;
-      if (!el.offsetWidth) { if (s.place) s.c.style.display = 'none'; return false; }
+      if (!el.offsetWidth) { if (s.place) s.c.style.display = 'none'; s.gone = true; return false; }
       if (s.place) {   // the Download button's canvas sits right behind it, in the card
         const st = s.c.style, v = [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight].map(n => n + 'px');
         if (st.left !== v[0] || st.top !== v[1] || st.width !== v[2] || st.height !== v[3] || st.display) {
@@ -2681,10 +2792,18 @@
           st.borderRadius = getComputedStyle(el).borderRadius;
         }
       }
-      if (!layout(s)) return false;
+      if (!layout(s)) { s.gone = true; return false; }
       const R = el.getBoundingClientRect();
       if (R.bottom < 0 || R.top > innerHeight || R.width < 2) return false;
-      const W = s.W, H = s.H, sw = s.ring ? W : Math.max(1, W >> 1), sh = s.ring ? H : Math.max(1, H >> 1);
+      if (s.gone !== false) {   // first drawn, or back after being hidden: the lens materializes (amp ramps up, below)
+        s.gone = false;
+        s.m0 = mm('(prefers-reduced-motion: reduce)') ? 0 : now;
+      }
+      // the lens strength: 0 (flat clear glass: the wallpaper as it is) -> a small overshoot -> 1, over ~520 ms; the
+      // bent picture's share, the specular rim light, the extra colour and the tint all follow it. Then it stays at 1.
+      let amp = 1;
+      if (s.m0) { const u = (now - s.m0) / 520; if (u < 1) amp = Math.max(0, 1 + 2.2 * Math.pow(u - 1, 3) + 1.2 * Math.pow(u - 1, 2)); else s.m0 = 0; }
+      const W = s.W, H = s.H, sw = s.ring ? Math.round(W * .6) : Math.max(1, W >> 1), sh = s.ring ? Math.round(H * .6) : Math.max(1, H >> 1);
       if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
       if (big.width !== W || big.height !== H) { big.width = W; big.height = H; }
       if (now - bgT > 1000) { bgT = now; bgCol = getComputedStyle(scene).backgroundColor; }
@@ -2713,23 +2832,46 @@
       bx.drawImage(small, 0, 0, W, H);
       const src = bx.getImageData(0, 0, W, H).data;
       const out = s.out, d = out.data, dx = s.dx, dy = s.dy, sp = s.sp, al = s.al, idx = s.idx, n = idx ? idx.length : W * H;
-      const tint = s.tint || 0, keep = 1 - tint;
-      // bilinear sample of one colour channel at (x, y)
-      const smp = (x, y, c) => {
-        const x0 = Math.min(x | 0, W - 2), y0 = Math.min(y | 0, H - 2), ax = x - x0, ay = y - y0, i = (y0 * W + x0) * 4 + c, j = i + W * 4;
+      // amp < 1 (materializing): the bent picture is mixed with the unbent one (a = amp), the extra colour, tint and
+      // specular rim light scale with it (the rim light overshoots a little with amp); no extra reads per pixel
+      const a = Math.min(1, amp), na = 1 - a, tint = (s.tint || 0) * a, keep = 1 - tint, bi = s.bi, dim = s.dim ? s.dim() : 1;
+      const sat = 1 + .4 * a, lit = 1 + .06 * a, add = 3 * a, spA = amp, ring7 = s.ring && bi;
+      // bilinear sample of one colour channel at (x, y), kept inside the strip
+      const bs = (x, y, c) => {
+        x = x < 0 ? 0 : x > W - 1.001 ? W - 1.001 : x; y = y < 0 ? 0 : y > H - 1.001 ? H - 1.001 : y;
+        const x0 = x | 0, y0 = y | 0, ax = x - x0, ay = y - y0, i = (y0 * W + x0) * 4 + c, j = i + W * 4;
         return (src[i] * (1 - ax) + src[i + 4] * ax) * (1 - ay) + (src[j] * (1 - ax) + src[j + 4] * ax) * ay;
       };
+      // Prism on the entrance slab: 7 colour bands (red .. violet, the same as the computers' filter), each bent by its
+      // own share of the shift, then each channel is the weighted mean of the bands that carry it: red = red, orange,
+      // yellow, violet; green = orange, yellow, green, cyan; blue = cyan, blue, violet. With more bands blended per
+      // channel (and its strip read at 0.6 size, so a little soft) the colours change gradually, a smooth rainbow
+      // instead of blocks. Where the bands agree that is the picture unchanged; at the fold they drift apart. 11 reads
+      // per rim pixel from the cached table (layout()). While a lens materializes (~15 frames, its strength changing
+      // every frame) the bent picture is mixed with the unbent one.
       for (let q0 = 0; q0 < n; q0++) {
-        const p = idx ? idx[q0] : q0, x = p % W, y = (p / W) | 0, o = p * 4, ux = dx[p], uy = dy[p];
+        const p = idx ? idx[q0] : q0, o = p * 4, ux = dx[p], uy = dy[p];
         let r, g, b;
         if (ux === 0 && uy === 0) { r = src[o]; g = src[o + 1]; b = src[o + 2]; }
-        else {                                              // the rim: bent, R/G/B a little apart
-          r = smp(x + ux * .86, y + uy * .86, 0); g = smp(x + ux * .93, y + uy * .93, 1); b = smp(x + ux, y + uy, 2);
+        else if (ring7) {
+          const q = q0 * 7, i0 = bi[q], i1 = bi[q + 1], i2 = bi[q + 2], i3 = bi[q + 3], i4 = bi[q + 4], i5 = bi[q + 5], i6 = bi[q + 6];
+          r = (src[i0] + src[i1] + src[i2] + .5 * src[i6]) * .2857;
+          g = (.5 * src[i1 + 1] + src[i2 + 1] + src[i3 + 1] + src[i4 + 1]) * .2857;
+          b = (src[i4 + 2] + src[i5 + 2] + src[i6 + 2]) * .3333;
         }
+        else if (bi) {                                      // Prism: the 5 bands (see layout)
+          const q = q0 * 5;
+          r = (src[bi[q]] + src[bi[q + 1]]) * .5; g = (src[bi[q + 1] + 1] + src[bi[q + 2] + 1] + src[bi[q + 3] + 1]) * .3333; b = (src[bi[q + 3] + 2] + src[bi[q + 4] + 2]) * .5;
+        } else {                                            // the rim: bent, R/G/B a little apart
+          const x = p % W, y = (p / W) | 0;
+          r = bs(x + ux * .86, y + uy * .86, 0); g = bs(x + ux * .93, y + uy * .93, 1); b = bs(x + ux, y + uy, 2);
+        }
+        if (na) { r = r * a + src[o] * na; g = g * a + src[o + 1] * na; b = b * a + src[o + 2] * na; }
         const L = .213 * r + .715 * g + .072 * b;           // a little more colour and light
-        r = (L + (r - L) * 1.4) * 1.06 + 3; g = (L + (g - L) * 1.4) * 1.06 + 3; b = (L + (b - L) * 1.4) * 1.06 + 3;
+        r = (L + (r - L) * sat) * lit + add; g = (L + (g - L) * sat) * lit + add; b = (L + (b - L) * sat) * lit + add;
         if (tint) { r = r * keep + 8 * tint; g = g * keep + 10 * tint; b = b * keep + 26 * tint; }
-        const q = sp[p];
+        if (dim !== 1) { r *= dim; g *= dim; b *= dim; }
+        const q = sp[p] * spA;
         if (q) { r += q * (255 - r) / 255; g += q * (255 - g) / 255; b += q * (255 - b) / 255; }   // specular, screen
         d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = al ? al[p] : 255;
       }
@@ -3232,6 +3374,484 @@
     }
     if (a > burst.a * 1.25 + .04 || a < burst.a * .6) aim(burst, a);
   }, { passive: true });
+})();
+</script>
+<style id="ag-css">
+  /* =================== Layers and Prism (the "layers and prism" script below) ===================
+     Two layers, like a glass control panel floating over a page:
+       control layer (glass that bends light): the link box with Paste + Fetch, the Download button, the floating
+         "Paste a link" pill and the entrance slab. Prism glass (a steep, folding edge that splits light into a
+         rainbow) on the link box, Download and the slab; the small pill gets the smooth lens.
+       content layer (calm "regular" material, no lens of its own): the cards. What sits on a card is a fill, not
+         glass of its own (no glass on glass): chips and secondary buttons are light see-through fills, fields are
+         recessed fills. Only the two primary actions, Fetch and Download, are tinted.
+     Glass appears by its lens and rim light ramping up (script), not by fading. Only transform / opacity animate. */
+
+  /* ---------- quiet at rest: no more neon rim flicker on the cards (the title keeps its glitch), cards don't swell ---------- */
+  .glass::before { animation: none; opacity: .9; will-change: opacity; }   /* its own layer, as it had while it flickered: the
+     masked rim is then drawn once, not again with everything that repaints near it */
+  main > section.glass:hover, main > section.glass:active { scale: none; }
+
+  /* ---------- content cards: regular material, a soft neutral rim, depth from their size ---------- */
+  main > section.glass {
+    box-shadow: 0 28px 60px -30px rgba(0,0,14,.75), 0 3px 10px -4px rgba(0,0,14,.34),
+                inset 0 1px 0 rgba(255,255,255,.2), inset 0 0 0 .5px rgba(255,255,255,.1), inset 0 0 24px rgba(255,255,255,.04);
+  }
+  main > section.glass:hover, main > section.glass:focus-within {
+    box-shadow: 0 30px 64px -30px rgba(0,0,14,.78), 0 3px 10px -4px rgba(0,0,14,.36),
+                inset 0 1px 0 rgba(255,255,255,.26), inset 0 0 0 .5px rgba(255,255,255,.14), inset 0 0 26px rgba(255,255,255,.06);
+  }
+  /* regular material stays legible over the brightest parts of the city: a slightly deeper tint than the old panels */
+  main > section.glass { background: radial-gradient(60% 90% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,calc(var(--lg-hi, .16) * .6)), transparent 62%),
+                linear-gradient(135deg, rgba(255,255,255,.1), rgba(255,255,255,.02)),
+                rgba(8,10,26,clamp(.66, calc(var(--lg-tint, .34) + .26), .88)); }
+  @media (pointer: coarse), (max-width: 820px) {   /* phones (#lite, no live blur): the same, a touch deeper than #lite's */
+    main > section.glass { background: radial-gradient(120% 120% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.1), transparent 50%),
+                linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.02) 40%), rgba(12,14,28,.8) !important; }
+  }
+  main > section.glass::before {
+    background: radial-gradient(220px 140px at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.5), transparent 70%),
+                linear-gradient(180deg, rgba(255,255,255,.42), rgba(255,255,255,.08) 30%, rgba(255,255,255,.03) 70%, rgba(255,255,255,.12));
+  }
+  /* the options card on computers keeps its glass on its ::after layer (so Download can see out through it), frosted, no lens */
+  html.lg-lens #info.lg-host::after {
+    -webkit-backdrop-filter: blur(16px) saturate(170%); backdrop-filter: blur(16px) saturate(170%);
+    background: radial-gradient(60% 90% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,calc(var(--lg-hi, .16) * .6)), transparent 62%),
+                linear-gradient(135deg, rgba(255,255,255,.1), rgba(255,255,255,.02)),
+                linear-gradient(rgba(8,10,26,clamp(.66, calc(var(--lg-tint, .34) + .26), .88)), rgba(8,10,26,clamp(.66, calc(var(--lg-tint, .34) + .26), .88))),
+                radial-gradient(75% 85% at var(--lx, 50%) var(--ly, 100%), var(--lg-glow, transparent), transparent 72%);   /* the lights behind glow under the tint */
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.2), inset 0 0 0 .5px rgba(255,255,255,.1), inset 0 0 24px rgba(255,255,255,.04);
+  }
+
+  /* ---------- on a card: fills, not glass ---------- */
+  .chip, button.ghost, #paste, #ph-zip {
+    background: rgba(255,255,255,.07);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 0 0 .5px rgba(255,255,255,.2);
+  }
+  .chip:hover, button.ghost:hover, #paste:hover, #ph-zip:hover {
+    background: rgba(255,255,255,.16);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.22), inset 0 0 0 .5px rgba(255,255,255,.3);
+  }
+  /* the chosen chip: a brighter fill with a light ring (white words stay well over AA) */
+  .chip.on, .chip.on:hover {
+    background: rgba(255,255,255,.15);
+    box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.78), 0 2px 8px -3px rgba(0,0,0,.45);
+  }
+  .chip small, .chip.on small { color: rgba(255,255,255,.9); }   /* the fills are lighter than the old dark pills: brighter small words */
+  /* the chip-flow layers of the liquid feel follow the new look */
+  .lq-was { background: rgb(36,39,54); box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 0 0 .5px rgba(255,255,255,.2); }
+  .lq-was.lq-on { background: rgb(66,69,86); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.78); }
+  .lq-goo.lq-flow > i { background: rgb(150,156,182); }
+  /* secondary buttons (Add to queue, Send, Download selected...): untinted fills */
+  button:where(:not(.ghost, .chip, .linkish, .info-btn, .ch-ico, #go, #dl)), .btn, .btn:hover, #ph-sel {
+    color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.45);
+    background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.04)), rgba(255,255,255,.1);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.26), inset 0 0 0 .5px rgba(255,255,255,.3), 0 4px 12px -6px rgba(0,0,0,.5);
+  }
+  button:where(:not(.ghost, .chip, .linkish, .info-btn, .ch-ico, #go, #dl)):hover, .btn:hover, #ph-sel:hover {
+    background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.06)), rgba(255,255,255,.14);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.32), inset 0 0 0 .5px rgba(255,255,255,.4), 0 6px 16px -6px rgba(0,0,0,.55);
+  }
+  /* fields on a card: recessed */
+  #b-in, #sg-form input, #sg-form textarea, #ch-form {
+    background: rgba(0,0,12,.3);
+    box-shadow: inset 0 1px 3px rgba(0,0,0,.38), inset 0 0 0 .5px rgba(255,255,255,.16);
+  }
+  #b-in:focus, #sg-form input:focus, #sg-form textarea:focus, #ch-form:focus-within {
+    box-shadow: inset 0 1px 3px rgba(0,0,0,.38), inset 0 0 0 1.5px rgba(10,132,255,.9);
+  }
+  /* a switch's knob lifts into glass only while it is held */
+  .ch-toggle input:active::after { background: rgba(255,255,255,.42);
+    box-shadow: 0 4px 12px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.9), inset 0 0 0 .5px rgba(255,255,255,.7); }
+
+  /* the "saved" box sits on the options card: a green status fill with a hairline, no blur or lifted glass rim of its own */
+  #info .msg { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  #done { background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,0) 45%), rgba(4,34,26,.72);
+          box-shadow: inset 0 0 0 .5px rgba(61,255,176,.38), inset 0 1px 0 rgba(190,255,225,.16); }
+
+  /* ---------- concentric corners: inner radius = the card's 32px - how far in it sits ---------- */
+  #b-in, .b-pick, .ph-item { border-radius: 14px; }                                   /* 18px in */
+  .sp-cell, #info .group, #info .meta img, #done, .info-panel { border-radius: 12px; } /* 20px in */
+  #sg-form textarea { border-radius: 8px; }                                           /* 24px in */
+
+  /* ---------- the primary actions: tinted glass (see-through enough for the prism under them) ---------- */
+  html.ag-prism :is(#go, #dl, #go:hover, #dl:hover) {
+    background: linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,.05) 46%, rgba(255,255,255,0) 54%, rgba(255,255,255,.06)),
+                linear-gradient(120deg, rgba(0,100,124,.6), rgba(84,48,166,.58) 55%, rgba(146,0,114,.6));
+  }
+
+  /* ---------- Prism: the rainbow rim ----------
+     Thin colour bands stacked along the edge that faces the light (the pointer, or the phone's tilt): violet at the
+     very edge, then blue, cyan, green, yellow, orange, red further in; a fainter reversed copy on the far edge.
+     --ag-cx / --ag-cy: a unit vector towards the light (set per element by the script), --ag-w: how wide (bigger glass,
+     wider bands). Box shadows only, nothing animates. */
+  html.ag-prism { --ag-cx: -.55; --ag-cy: -.83; }
+  html.ag-prism :is(#go, #dl, #form, .edu-slab) {
+    --ag-w: 1;
+    --ag-rb: inset calc(var(--ag-cx) * var(--ag-w) * -1px) calc(var(--ag-cy) * var(--ag-w) * -1px) 0 -.2px rgba(186,120,255,.6),
+             inset calc(var(--ag-cx) * var(--ag-w) * -1.7px) calc(var(--ag-cy) * var(--ag-w) * -1.7px) 0 -.2px rgba(90,140,255,.58),
+             inset calc(var(--ag-cx) * var(--ag-w) * -2.4px) calc(var(--ag-cy) * var(--ag-w) * -2.4px) 0 -.2px rgba(40,226,255,.55),
+             inset calc(var(--ag-cx) * var(--ag-w) * -3.1px) calc(var(--ag-cy) * var(--ag-w) * -3.1px) 0 -.2px rgba(96,255,150,.5),
+             inset calc(var(--ag-cx) * var(--ag-w) * -3.8px) calc(var(--ag-cy) * var(--ag-w) * -3.8px) 0 -.2px rgba(255,236,96,.5),
+             inset calc(var(--ag-cx) * var(--ag-w) * -4.5px) calc(var(--ag-cy) * var(--ag-w) * -4.5px) 0 -.2px rgba(255,158,64,.46),
+             inset calc(var(--ag-cx) * var(--ag-w) * -5.2px) calc(var(--ag-cy) * var(--ag-w) * -5.2px) 0 -.2px rgba(255,72,96,.42),
+             inset calc(var(--ag-cx) * var(--ag-w) * 1px) calc(var(--ag-cy) * var(--ag-w) * 1px) 0 -.2px rgba(255,90,110,.26),
+             inset calc(var(--ag-cx) * var(--ag-w) * 1.8px) calc(var(--ag-cy) * var(--ag-w) * 1.8px) 0 -.2px rgba(255,230,100,.22),
+             inset calc(var(--ag-cx) * var(--ag-w) * 2.6px) calc(var(--ag-cy) * var(--ag-w) * 2.6px) 0 -.2px rgba(60,220,255,.2),
+             inset calc(var(--ag-cx) * var(--ag-w) * 3.4px) calc(var(--ag-cy) * var(--ag-w) * 3.4px) 0 -.2px rgba(170,110,255,.18);
+  }
+  html.ag-prism #form { --ag-w: 1.15; }
+  html.ag-prism .edu-slab { --ag-w: 2; }
+  /* size -> thickness: the small tinted buttons cast a light shadow, the link box a deeper one, the slab the deepest */
+  html.ag-prism :is(#go, #dl), html.ag-prism :is(#go, #dl):hover {
+    box-shadow: var(--ag-rb), inset 0 1px 0 rgba(255,255,255,.55), 0 8px 20px -10px rgba(0,0,20,.7), 0 2px 5px -2px rgba(0,0,0,.4);
+  }
+  html.ag-prism :is(#form.lg-host)::after {
+    box-shadow: var(--ag-rb), inset 0 1.5px 0 -.25px rgba(255,255,255,.62), inset 0 0 22px rgba(255,255,255,.06);
+  }
+  html.ag-prism .edu-slab:not(.edu-frost) {
+    box-shadow: 0 40px 90px -20px rgba(0,0,24,.6), 0 6px 18px rgba(0,0,24,.32),
+                inset 0 1.5px 0 rgba(255,255,255,.85), inset 0 -1px 0 rgba(255,255,255,.22), inset 0 0 44px rgba(255,255,255,.07);
+  }
+  /* the slab's rainbow bands on their own layer: above its lens canvas (phones draw the bent rim into a canvas that
+     would otherwise cover inset shadows), below its words */
+  html.ag-prism .edu-slab:not(.edu-frost)::after { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit;
+    pointer-events: none; box-shadow: var(--ag-rb); }
+  /* the link box over its prism: the dark tint only behind the words (two crossed fades), the bent rim left clear */
+  html.ag-prism #form.lg-host::after {
+    background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,0) 40%),
+                linear-gradient(90deg, rgba(8,10,26,0), rgba(8,10,26,.34) 30px, rgba(8,10,26,.34) calc(100% - 30px), rgba(8,10,26,0)),
+                linear-gradient(180deg, rgba(8,10,26,0), rgba(8,10,26,.34) 30%, rgba(8,10,26,.34) 70%, rgba(8,10,26,0)),
+                radial-gradient(75% 85% at var(--lx, 50%) var(--ly, 100%), var(--lg-glow, transparent), transparent 72%);
+  }
+  /* adapts to what's under it: over a bright patch of the wallpaper a deeper tint behind its words */
+  html.ag-prism #form.lg-host.ag-bright::after {
+    background: linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,0) 40%),
+                linear-gradient(90deg, rgba(8,10,26,0), rgba(8,10,26,.5) 30px, rgba(8,10,26,.5) calc(100% - 30px), rgba(8,10,26,0)),
+                linear-gradient(180deg, rgba(8,10,26,0), rgba(8,10,26,.5) 30%, rgba(8,10,26,.5) 70%, rgba(8,10,26,0)),
+                radial-gradient(75% 85% at var(--lx, 50%) var(--ly, 100%), var(--lg-glow, transparent), transparent 72%);
+  }
+  /* the link box's own white rim light ramps up as its prism materializes */
+  @keyframes ag-rim { 0% { opacity: 0; } 55% { opacity: 1; } 100% { opacity: .9; } }
+  #form.ag-mat::before { animation: ag-rim .6s ease-out both; }
+
+  /* the lens canvases on their own layer: redrawing one (~30 times a second) then never repaints the glass around it
+     (its rims, shadows and words) */
+  .edu-rc, html.lg-refract .lg-rc { will-change: transform; }
+  /* ---------- the entrance slab: Clear glass over the wallpaper needs a dimming layer; it materializes (no fade) ---------- */
+  #ed-unlock::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: rgba(2,3,10,.28); transition: opacity .3s ease; }
+  #ed-unlock.edu-go::before { opacity: 0; }
+  @keyframes edu-in { from { transform: scale(1.04); } to { transform: none; } }
+  .edu-slab::before { animation: ag-rim .7s ease-out both; }
+
+  /* ---------- the options card grows out of the link box (where Fetch is) instead of rising from nowhere ---------- */
+  @keyframes ag-grow { from { opacity: 0; transform: translateY(-16px) scale(.95, .86); } to { opacity: 1; transform: none; } }
+  #info:not(.hidden), #photos:not(.hidden) { transform-origin: calc(100% - 64px) -40px; animation: ag-grow .62s cubic-bezier(.2,.9,.25,1.06) both; }
+
+  /* ---------- the floating "Paste a link" pill (control layer, over the content) + the scroll edge under it ---------- */
+  #ag-float { position: fixed; left: 0; right: 0; bottom: max(14px, calc(env(safe-area-inset-bottom) + 8px)); z-index: 60;
+    width: max-content; max-width: calc(100vw - 32px); margin: 0 auto; min-height: 44px; padding: 0 20px; border-radius: 999px;
+    font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5);
+    background: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.04) 50%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.08)), rgba(14,16,34,.44);
+    box-shadow: inset 1.25px 1.25px 0 -.25px rgba(255,255,255,.62), inset -1.25px -1.25px 0 -.25px rgba(150,195,255,.26), 0 6px 18px -8px rgba(0,0,12,.6);
+    visibility: hidden; opacity: 0; transform: translateY(14px) scale(.86);
+    transition: opacity .16s ease, transform .24s ease, translate .2s cubic-bezier(.2,.8,.3,1), scale .2s cubic-bezier(.2,.8,.3,1), visibility 0s .24s; }
+  #ag-float.ag-on { visibility: visible; opacity: 1; transform: none;
+    transition: opacity .1s ease, transform .55s var(--lg-spring), translate .2s cubic-bezier(.2,.8,.3,1), scale .2s cubic-bezier(.2,.8,.3,1), visibility 0s; }
+  /* it materializes: its rim light ramps up (a little overshoot) as it springs in, rather than the pill just fading in */
+  #ag-float > .ag-rim { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+    box-shadow: inset 1.5px 1.5px 0 -.25px rgba(255,255,255,.9), inset -1.25px -1.25px 0 -.25px rgba(170,210,255,.5), inset 0 0 14px rgba(255,255,255,.12); }
+  #ag-float.ag-on > .ag-rim { animation: ag-rim .6s ease-out both; }
+  /* adapts to what's under it: a deeper shadow over words, light glass (dark words) over a bright backdrop */
+  #ag-float.ag-text { box-shadow: inset 1.25px 1.25px 0 -.25px rgba(255,255,255,.62), inset -1.25px -1.25px 0 -.25px rgba(150,195,255,.26), 0 12px 30px -8px rgba(0,0,12,.85), 0 2px 6px rgba(0,0,12,.4);
+    /* over words it is Regular glass (Clear only over the wallpaper): a deeper fill, so the words under it don't read through */
+    background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.03) 50%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.06)), rgba(14,16,34,.76); }
+  #ag-float.ag-light { color: #0b0d1a; text-shadow: none;
+    background: linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,.2)), rgba(236,240,252,.74); }
+  @media (pointer: coarse), (max-width: 820px) {   /* no live blur on phones (#lite): a deeper fill */
+    #ag-float, #ag-float.ag-text { background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.04) 50%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.07)), rgba(16,18,36,.86); }
+    #ag-float.ag-light { background: rgba(236,240,252,.94); }
+  }
+  html:not(.lg-lens) #ag-float { -webkit-backdrop-filter: blur(14px) saturate(170%); backdrop-filter: blur(14px) saturate(170%); }
+  /* less transparency (or Data Saver / the solid level): frostier, i.e. near-solid, nothing reads through it */
+  html.lg-solid #ag-float, html.lg-solid #ag-float.ag-text { background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,0) 50%), rgba(16,18,36,.95); }
+  html.lg-solid #ag-float.ag-light { background: rgb(236,240,252); }
+  @media (prefers-reduced-transparency: reduce) {
+    #ag-float, #ag-float.ag-text { background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,0) 50%), rgba(16,18,36,.95) !important; }
+    #ag-float.ag-light { background: rgb(236,240,252) !important; }
+    #ag-edge { background: linear-gradient(to top, rgba(3,4,12,.82), rgba(3,4,12,.4) 45%, rgba(3,4,12,0)); }
+  }
+  #ag-edge { position: fixed; left: 0; right: 0; bottom: 0; height: 96px; z-index: 55; pointer-events: none; visibility: hidden; opacity: 0;
+    background: linear-gradient(to top, rgba(3,4,12,.6), rgba(3,4,12,.28) 45%, rgba(3,4,12,0));
+    transition: opacity .35s ease, visibility 0s .35s; }
+  #ag-edge.ag-on { visibility: visible; opacity: 1; transition: opacity .35s ease, visibility 0s; }
+  /* computers with the lens: the content also dissolves (a light blur fading in towards the edge) */
+  html.lg-lens #ag-edge:is(.ag-on, .ag-out) { -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+    -webkit-mask: linear-gradient(to top, #000 30%, transparent); mask: linear-gradient(to top, #000 30%, transparent); }
+  /* hidden, they read nothing behind them (a backdrop filter costs even while hidden) */
+  html #ag-float:not(.ag-on, .ag-out) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+  /* ---------- touch: light under the finger that spreads across the control and spills onto the glass next to it ---------- */
+  #ag-fx { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 46; pointer-events: none; }
+  .ag-en { position: absolute; overflow: hidden; pointer-events: none; mix-blend-mode: screen; contain: strict; }
+  .ag-en > i { position: absolute; display: block; border-radius: 50%; opacity: 0;
+    background: radial-gradient(closest-side, rgba(255,255,255,.66), rgba(205,236,255,.3) 42%, rgba(255,255,255,.08) 70%, rgba(255,255,255,0)); }
+  /* the held light under the finger spreads over the whole control while it's held (scale only) */
+  :is(button, .chip, .btn)::before { scale: 1; }
+  html.lq :is(button, .chip, .btn):not(:disabled):active::before { scale: 2.6; transition: opacity .08s, scale .45s cubic-bezier(.2,.8,.3,1); }
+
+  /* ---------- increased contrast: near-solid surfaces, a contrasting border, plain white words ---------- */
+  @media (prefers-contrast: more) {
+    :root { --cg-muted: #fff; --muted: #fff; }
+    .glass, main > section.glass { background: #06070d !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+      box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.92) !important; }
+    .glass::before, .glass::after { display: none !important; }
+    .chip, button:not(.linkish, .info-btn, .ch-ico, .ch-acts button, .ch-file button), .btn, #ph-sel {
+      background: #000 !important; color: #fff !important; text-shadow: none !important; box-shadow: inset 0 0 0 1.5px #fff !important; }
+    #go, #dl { background: #0b4fd0 !important; }
+    .chip.on, .chip.on:hover { background: #fff !important; color: #000 !important; }
+    .chip.on small { color: #000 !important; }
+    .label, .hint, .row, .group-title, .sp-lbl, .sub, footer, #faq details p, .link-badge, .sp-title small { color: #fff !important; }
+    #url::placeholder, #b-in::placeholder, #ch-in::placeholder { color: #e6e6ee !important; }
+    #b-in, #sg-form input, #sg-form textarea, #ch-form { background: #000 !important; box-shadow: inset 0 0 0 1.5px #fff !important; }
+    .edu-slab { background: #06070d !important; box-shadow: inset 0 0 0 2px #fff !important; }
+    .edu-slab::after, #ag-float > .ag-rim { display: none; }
+    #ag-float { background: #06070d !important; color: #fff !important; box-shadow: inset 0 0 0 1.5px #fff !important; }
+    #ag-edge { display: none; }
+  }
+  /* ---------- less motion: no springs, no light bursts, no growing ---------- */
+  @media (prefers-reduced-motion: reduce) {
+    #ag-fx { display: none; }
+    #photos { animation: none !important; }
+    #ag-float, #ag-float.ag-on, #ag-edge, #ag-edge.ag-on { transition: none !important; transform: none; }
+    #form.ag-mat::before, .edu-slab::before { animation: none; }
+    #ag-float.ag-on > .ag-rim { animation: none; opacity: .9; }
+    html.lq :is(button, .chip, .btn):not(:disabled):active::before { scale: 1; }
+  }
+</style>
+<script>
+// Layers and prism (styles in #ag-css):
+//  1. The prism's rainbow rim faces the light: one light (the mouse, a finger being dragged, or the phone's tilt; the
+//     top-left until then) gives each prism surface a unit vector towards it (--ag-cx / --ag-cy), measured in the
+//     surface's own proportions so a wide pill lights along its top as well as its ends. Once per frame at most, and
+//     only while the pointer moves.
+//  2. The floating "Paste a link" pill: shown while the link box is scrolled away above (never while typing or during
+//     the entrance); it materializes (its lens ramps up, see the real liquid glass script) and the content under it
+//     dims and dissolves (#ag-edge). It adapts to what's under it, checked when it shows and when a scroll stops
+//     (never per frame): a deeper shadow over words; light glass with dark words over a bright backdrop.
+//  3. Touch energises with light: a press lights up the control from the finger outwards and the light spills onto the
+//     glass right next to it (Paste <-> Fetch <-> the link box, neighbouring chips). One-shot, opacity / transform only;
+//     only where the liquid feel is on (not with less motion, less transparency, Data Saver, the lite / solid levels).
+//  4. Popovers grow out of what opened them: an explanation opens from its (i) button.
+(() => {
+  const root = document.documentElement, $ = id => document.getElementById(id), mm = q => matchMedia(q).matches;
+  const form = $('form'), go = $('go'), paste = $('paste'), url = $('url'), fl = $('ag-float'), edge = $('ag-edge');
+  const st = window.agGlass = { lights: 0, glows: 0, floatShown: 0, adapt: '' };
+  const still = () => mm('(prefers-reduced-motion: reduce)');
+
+  // ======== 1. the light on the prism rims ========
+  let lx = null, ly = null, lq = false;
+  const lit = () => [form, go, $('dl'), document.querySelector('.edu-slab')];
+  function light() {
+    lq = false;
+    if (!root.classList.contains('ag-prism') || lx === null) return;
+    for (const el of lit()) {
+      if (!el || !el.offsetWidth) continue;
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) continue;
+      const vx = (lx - r.left - r.width / 2) / (r.width / 2), vy = (ly - r.top - r.height / 2) / (r.height / 2), l = Math.hypot(vx, vy);
+      if (l < .08) continue;                                   // the light right over its middle: keep the last direction
+      // in steps of 0.05: a jittery tilt sensor or a tiny mouse move that doesn't change the step restyles nothing
+      const cx = (Math.round(vx / l * 20) / 20).toFixed(2), cy = (Math.round(vy / l * 20) / 20).toFixed(2);
+      if (el.dataset.agC === cx + cy) continue;
+      el.dataset.agC = cx + cy;
+      el.style.setProperty('--ag-cx', cx); el.style.setProperty('--ag-cy', cy);
+    }
+    st.lights++;
+  }
+  const aim = (x, y) => { lx = x; ly = y; if (!lq) { lq = true; requestAnimationFrame(light); } };
+  addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.buttons) aim(e.clientX, e.clientY); }, { passive: true });
+  let tg = 1e3, tb = 1e3;
+  addEventListener('deviceorientation', e => {
+    if (e.gamma == null || !root.classList.contains('ag-prism')) return;
+    if (Math.abs(e.gamma - tg) < 2 && Math.abs(e.beta - tb) < 2) return;   // sensor jitter (under 2 degrees): nothing to do
+    tg = e.gamma; tb = e.beta;
+    const tx = Math.max(-1, Math.min(1, e.gamma / 30)), ty = Math.max(-1, Math.min(1, (e.beta - 40) / 30));
+    aim(innerWidth * (.5 + tx * .6), innerHeight * (.3 + ty * .6));
+  }, { passive: true });
+
+  // ======== 2. the floating pill ========
+  if (fl && edge && form && url) {
+    let past = false, typing = false, on = false, adT = 0, outT = 0;
+    const busy = () => window.edUnlock && window.edUnlock.busy;
+    // what's under the pill: words? a bright wallpaper? (a 4 x 2 px read of the wallpaper there, no per-frame work)
+    const S = document.createElement('canvas'); S.width = 4; S.height = 2;
+    const sx = S.getContext('2d', { willReadFrequently: true });
+    const TEXT = 'p, li, summary, label, h1, h2, h3, footer, .label, .hint, .row, .sub, a, button, .chip, input, textarea, .ch-msg, dd, dt';
+    function adapt() {
+      if (!on) return;
+      const r = fl.getBoundingClientRect();
+      let words = false, card = false;
+      for (const f of [.15, .5, .85]) {
+        const hit = document.elementsFromPoint(r.left + r.width * f, r.top + r.height / 2)
+          .find(e => e !== fl && e !== edge && e.id !== 'fx' && !e.closest('#ag-fx, #lq-fx') && e !== root && e !== document.body);
+        if (!hit) continue;
+        if (hit.closest('main .glass, #form')) card = true;
+        if (hit.closest(TEXT) || hit.closest('main') && hit.children.length === 0 && hit.textContent.trim()) words = true;
+      }
+      let lum = .1;
+      if (!card) {   // over the wallpaper itself
+        const live = document.querySelectorAll('#scene canvas.live'), src = live[live.length - 1];
+        try {
+          if (src && src.width) {
+            const cr = src.getBoundingClientRect(), fx = src.width / cr.width, fy = src.height / cr.height;
+            sx.drawImage(src, (r.left - cr.left) * fx, (r.top - cr.top) * fy, r.width * fx, r.height * fy, 0, 0, 4, 2);
+            const d = sx.getImageData(0, 0, 4, 2).data;
+            let s = 0; for (let i = 0; i < d.length; i += 4) s += (d[i] * .2126 + d[i + 1] * .7152 + d[i + 2] * .0722) / 255;
+            lum = s / 8;
+          }
+        } catch (e) {}
+      }
+      fl.classList.toggle('ag-text', words);
+      fl.classList.toggle('ag-light', lum > .6);
+      st.adapt = (words ? 'words' : 'clear') + ' ' + (card ? 'card' : 'wallpaper') + ' ' + lum.toFixed(2);
+    }
+    function set() {
+      const want = past && !typing && !busy();
+      if (want === on) return;
+      on = want;
+      clearTimeout(outT);
+      [fl, edge].forEach(e => { e.classList.toggle('ag-on', on); e.classList.toggle('ag-out', !on); });
+      if (!on) outT = setTimeout(() => [fl, edge].forEach(e => e.classList.remove('ag-out')), 400);   // the glass stays until it has gone
+      fl.setAttribute('aria-hidden', on ? 'false' : 'true'); fl.tabIndex = on ? 0 : -1;
+      if (on) { st.floatShown++; adapt(); if (window.lgGlass && window.lgGlass.materialize) window.lgGlass.materialize(fl); }
+    }
+    new IntersectionObserver(es => { const e = es[es.length - 1]; past = !e.isIntersecting && e.boundingClientRect.bottom < 0; set(); }).observe(form);
+    const FIELD = 'input, textarea, select, [contenteditable]';
+    addEventListener('focusin', e => { if (e.target.matches && e.target.matches(FIELD)) { typing = true; set(); } });
+    addEventListener('focusout', () => setTimeout(() => { const a = document.activeElement; typing = !!(a && a.matches && a.matches(FIELD)); set(); }, 0));
+    addEventListener('scroll', () => { if (on) { clearTimeout(adT); adT = setTimeout(adapt, 160); } }, { passive: true });
+    if (window.edUnlock && !window.edUnlock.done) window.edUnlock.after(set);
+    // tapped: back up to the link box, ready to paste
+    fl.addEventListener('click', () => {
+      if (!on) return;
+      const y = Math.max(0, form.getBoundingClientRect().top + scrollY - Math.min(160, innerHeight * .25));
+      scrollTo({ top: y, behavior: still() ? 'auto' : 'smooth' });
+      try { url.focus({ preventScroll: true }); } catch (e) { url.focus(); }
+    });
+  }
+
+  // ======== 3. light from the finger, spilling onto the glass next to it ========
+  const SKIP = '.linkish, .info-btn, .ch-ico, .ch-acts button, .ch-file button, :disabled, [aria-disabled="true"], #ed-unlock *';
+  const CTRL = 'button, .chip, .btn';
+  let box = null, live = 0;
+  function glow(el, x, y, R, peak, delay, dur) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8 || live >= 6) return;
+    if (!box || !box.isConnected) { box = document.createElement('div'); box.id = 'ag-fx'; box.setAttribute('aria-hidden', 'true'); document.body.appendChild(box); }
+    const b = document.createElement('div'), i = document.createElement('i');
+    b.className = 'ag-en';
+    b.style.cssText = 'left:' + (r.left + scrollX) + 'px;top:' + (r.top + scrollY) + 'px;width:' + r.width + 'px;height:' + r.height + 'px;border-radius:' + getComputedStyle(el).borderTopLeftRadius;
+    i.style.cssText = 'left:' + (x - r.left - R) + 'px;top:' + (y - r.top - R) + 'px;width:' + 2 * R + 'px;height:' + 2 * R + 'px';
+    b.appendChild(i); box.appendChild(b); live++; st.glows++;
+    const a = i.animate([{ transform: 'scale(.15)', opacity: 0, easing: 'cubic-bezier(.2,.7,.3,1)' }, { opacity: peak, offset: .25, easing: 'ease-in' }, { transform: 'scale(1)', opacity: 0 }],
+                        { duration: dur, delay, fill: 'backwards' });
+    a.onfinish = a.oncancel = () => { b.remove(); live--; };
+  }
+  const dist = (r, x, y) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+  addEventListener('pointerdown', e => {
+    const lqs = window.lqGlass;
+    if (!lqs || !lqs.on || still() || (e.pointerType === 'mouse' && e.button !== 0) || document.hidden) return;
+    const t = e.target;
+    if (!t || !t.closest || t.closest('#ed-unlock')) return;
+    let el = t.closest(CTRL);
+    if (el && el.matches(SKIP)) return;
+    if (!el) { if (t.id === 'url' || t === form) el = form; else return; }
+    const x = e.clientX, y = e.clientY, r = el.getBoundingClientRect();
+    glow(el, x, y, Math.max(r.width, r.height) * 1.1, el === form ? .22 : .34, 0, 620);   // across the control itself
+    // the glass right next to it: the link box's group, or the other controls in the same row
+    const near = el === form || el.parentElement === form ? [form, paste, go] : el.parentElement ? [...el.parentElement.children] : [];
+    for (const n of near) {
+      if (!n || n === el || !n.offsetWidth || !n.matches(CTRL + ', #form') || n.matches(SKIP)) continue;
+      const d = dist(n.getBoundingClientRect(), x, y);
+      if (d > 150) continue;
+      glow(n, x, y, 120, n === form ? .16 : .24 * (1 - d / 200), 40 + d * .4, 640);
+    }
+  }, { capture: true, passive: true });
+
+  // ======== 4. popovers grow out of their button ========
+  if (Element.prototype.animate) {
+    const mo = new MutationObserver(ms => {
+      if (still() || !window.lqGlass || !window.lqGlass.on) return;
+      for (const m of ms) {
+        const p = m.target;
+        if (!p.classList.contains('info-panel') || p.classList.contains('hidden') || (m.oldValue || '').indexOf('hidden') < 0) continue;
+        const b = document.querySelector('[aria-controls="' + p.id + '"]');
+        if (!b || !p.offsetWidth) continue;
+        const pr = p.getBoundingClientRect(), br = b.getBoundingClientRect();
+        p.style.transformOrigin = Math.round(br.left + br.width / 2 - pr.left) + 'px ' + Math.round(br.top + br.height / 2 - pr.top) + 'px';
+        const a = p.animate([{ transform: 'scale(.4, .25)', opacity: 0 }, { opacity: 1, offset: .5 }, { transform: 'none', opacity: 1 }],
+                            { duration: 380, easing: 'cubic-bezier(.2,.9,.25,1.08)' });
+        a.onfinish = a.oncancel = () => { p.style.transformOrigin = ''; };
+      }
+    });
+    document.querySelectorAll('.info-panel').forEach(p => mo.observe(p, { attributes: true, attributeFilter: ['class'], attributeOldValue: true }));
+  }
+
+  // ======== 5. the link box adapts to the wallpaper under it ========
+  // A bright patch of the city behind it (a lit sign, a searchlight): the tint behind its words gets deeper, so the
+  // words keep their contrast; over the dark city it stays clear. A 4 x 2 px read of the
+  // wallpaper, when the entrance is over and whenever a scroll or resize settles (never per frame).
+  if (form) {
+    const L = document.createElement('canvas'); L.width = 4; L.height = 2;
+    const lx2 = L.getContext('2d', { willReadFrequently: true });
+    let fT = 0;
+    const formLum = () => {
+      if (document.hidden || !form.offsetWidth) return;
+      const r = form.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) return;
+      const live = document.querySelectorAll('#scene canvas.live'), src = live[live.length - 1];
+      if (!src || !src.width) return;
+      try {
+        const cr = src.getBoundingClientRect(), fx = src.width / cr.width, fy = src.height / cr.height;
+        lx2.drawImage(src, (r.left - cr.left) * fx, (r.top - cr.top) * fy, r.width * fx, r.height * fy, 0, 0, 4, 2);
+        const d = lx2.getImageData(0, 0, 4, 2).data;
+        let m = 0; for (let i = 0; i < d.length; i += 4) m = Math.max(m, (d[i] * .2126 + d[i + 1] * .7152 + d[i + 2] * .0722) / 255);
+        form.classList.toggle('ag-bright', m > .42);
+        st.formLum = +m.toFixed(2);
+      } catch (e) {}
+    };
+    const later = () => { clearTimeout(fT); fT = setTimeout(formLum, 220); };
+    addEventListener('scroll', later, { passive: true });
+    addEventListener('resize', later, { passive: true });
+    if (window.edUnlock && !window.edUnlock.done) window.edUnlock.after(later); else setTimeout(formLum, 600);
+  }
+
+  // ======== 6. the unlocking tap stays with the entrance ========
+  // On a slow or busy phone a tap can wait in the queue while the entrance unlocks by itself (its clock) or is skipped;
+  // by the time it is handled the overlay no longer takes taps, and it would land on the link box under it (focus,
+  // Paste, Fetch). A tap that began before the overlay let go was meant for the overlay: it is dropped here (its
+  // press, its release and its click). Taps that start after that are left alone. Only for the entrance (+1.5 s).
+  const U = window.edUnlock, ov = document.getElementById('ed-unlock');
+  if (U && !U.done && ov) {
+    let at = 0, until = 0;
+    const gone = () => ov.classList.contains('edu-go') || !ov.isConnected;
+    const obs = new MutationObserver(() => { if (!at && gone()) { at = st.unlockAt = performance.now(); obs.disconnect(); } });
+    obs.observe(ov, { attributes: true, attributeFilter: ['class'] });
+    const mine = e => e.target && e.target.closest && e.target.closest('#ed-unlock');
+    const eat = e => { if (e.cancelable) e.preventDefault(); e.stopImmediatePropagation(); };
+    const down = e => {
+      if (!at && gone()) at = st.unlockAt = performance.now();
+      if (!at || mine(e)) return;
+      if (!(e.timeStamp < at)) { if (e.type !== 'mousedown') until = 0; return; }   // a new tap: its own release and click are left alone
+      until = performance.now() + 900; st.eaten = (st.eaten || 0) + 1;
+      eat(e);
+    };
+    const rest = e => { if (performance.now() < until && !mine(e)) eat(e); };
+    const H = [['pointerdown', down], ['mousedown', down], ['touchstart', down], ['pointerup', rest], ['mouseup', rest], ['touchend', rest], ['click', rest]];
+    H.forEach(([t, f]) => addEventListener(t, f, { capture: true, passive: false }));
+    U.after(() => setTimeout(() => { obs.disconnect(); H.forEach(([t, f]) => removeEventListener(t, f, { capture: true })); }, 1500));
+  }
 })();
 </script>
 <script>
