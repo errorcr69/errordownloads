@@ -2370,22 +2370,34 @@
   for (let i = 0; i <= N; i++) prof[i] /= profMax;          // 0..1; the shift in px is profMax x bezel width
   stats.lens = { depth: DEPTH, maxSlope: MAXSLOPE, shiftPerBezel: +profMax.toFixed(3) };
   const pf = x => { const f = Math.min(N, Math.max(0, x * N - .5)), i = f | 0, a = f - i; return prof[i] * (1 - a) + prof[Math.min(N, i + 1)] * a; };
-  // 2a'. Prism: a thick glass block whose edge is a steep ramp rather than a gentle dome. The inward shift (in bezel
-  //      widths) is S(x) = SM (1 - x)^2.4. Where a view ray lands, x + S(x), runs backwards over the outer part of the
-  //      rim (S' < -1): that strip shows what is further in mirrored (the fold), then a caustic line where it stretches
-  //      the most, then a magnified ramp that flattens into the clear, undistorted middle. With SM = 1 the fold covers
-  //      the outer 46% of the bezel and shows (mirrored) what lies 0.69..1 bezel widths in. Each colour band of the
-  //      split (see the filters) bends by a slightly different amount, so the fold and the ramp split into a rainbow.
-  const PP = 2.4;
+  // 2a'. Prism: a thick block of perfectly clear glass whose edge is a steep ramp. The middle is flat (no shift, no
+  //      blur, no tint: what is behind passes straight through). Only the edge band (BAND, 22% of the short side)
+  //      bends, and hard: the inward shift (in band widths) is S(x) = SM (1 - x)^3 with SM = 2.2, more than twice the
+  //      band. Where a view ray lands, x + S(x), runs backwards over the outer ~60% of the band (S' < -1): that strip
+  //      (about 13% of the tile) shows what lies 0.74..2.2 band widths in (up to about half the tile), mirrored and
+  //      squeezed along the edge (a letter crossing the edge folds back into an upside-down copy hugging it), then a
+  //      caustic line, then a short, mildly magnified ramp (about 1.5x) that flattens into the clear middle, so a
+  //      letter in the middle stays whole. Each colour band of the split bends by a slightly different share of the
+  //      shift (a small spread), so colour appears only where the shift changes fast, i.e. at the folds: a thin warm
+  //      fringe on one side of a folded shape, a cool one on the other; nothing in the flat middle.
+  const PP = 3, SM = 2.2, BAND = .22, SPREAD = .14;
   const ppf = x => Math.pow(1 - Math.min(1, Math.max(0, x)), PP);
-  stats.prism = { power: PP, bands: { slab: 7, linkBox: 5, download: 5, canvas: 5 } };
+  stats.prism = { power: PP, reach: SM, band: BAND, spread: SPREAD, bands: 5 };
   // 2b. the field of one rounded rectangle: for every pixel (sc pixels per CSS px) the distance in from the edge
   //     (signed distance field) and the outward normal. Pixels just outside the shape carry the rim value (the
   //     corners' anti-aliased pixels would otherwise jump from no shift to the full shift and tear).
   //     fn(index, x, y, m, nx, ny, spec): m = 0..1 of the full inward shift, spec = specular rim 0..1, bright where the
   //     edge faces the light (top-left), faint on the opposite edge, only near the outer rim.
   const Lx = -.55, Ly = -.835;
-  function field(w, h, r, b, sc, W, H, fn, pr) {
+  //     pn: corners as a superellipse |x|^pn + |y|^pn = r^pn (a continuous-curvature "squircle" corner), else round.
+  //     an: the side edges' share of the pull (the tile: its left and right edges only smear, see 5.); 0 = the same
+  //     all round. With an, the pull is worked out per axis: the up / down pull from the depth below the top or above
+  //     the bottom straight edge, the sideways pull (times an) from the depth in from the side edges, so the bottom
+  //     fold is one even strip right into the corners (the corner curve only cuts it off): a letter near a corner
+  //     folds straight down with the rest of the line, as one copy, instead of being pulled out diagonally.
+  //     at: the top edge's share of the pull (the tile: its top band reaches less far in, so the letters' tall strokes
+  //     below it are not folded up into it); 1 = the same as the others.
+  function field(w, h, r, b, sc, W, H, fn, pr, pn, an, at) {
     const P = pr || pf;
     const hx = w / 2, hy = h / 2, ix = hx - r, iy = hy - r;
     for (let j = 0; j < H; j++) {
@@ -2393,7 +2405,11 @@
       for (let i = 0; i < W; i++) {
         const px = (i + .5) / sc - hx, qx = Math.abs(px) - ix;
         let dist, nx, ny;
-        if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy); dist = l - r; nx = qx / l; ny = qy / l; }
+        if (qx > 0 && qy > 0 && pn) {
+          const ax = Math.pow(qx / r, pn - 1), ay = Math.pow(qy / r, pn - 1), l = Math.pow(Math.pow(qx, pn) + Math.pow(qy, pn), 1 / pn), n = Math.hypot(ax, ay) || 1;
+          dist = l - r; nx = ax / n; ny = ay / n;
+        }
+        else if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy); dist = l - r; nx = qx / l; ny = qy / l; }
         else if (qx > qy) { dist = qx - r; nx = 1; ny = 0; }
         else { dist = qy - r; nx = 0; ny = 1; }
         if (px < 0) nx = -nx;
@@ -2402,17 +2418,21 @@
         if (t >= b) { fn(j * W + i, i, j, 0, nx, ny, 0); continue; }
         const x = t / b, lit = nx * Lx + ny * Ly;
         const s = (Math.pow(Math.max(0, lit), 3) * .95 + Math.pow(Math.max(0, -lit), 3) * .3) * Math.pow(1 - x, 2.2) + .12 * Math.pow(1 - x, 10);
-        fn(j * W + i, i, j, P(x), nx, ny, s);
+        if (!an) { fn(j * W + i, i, j, P(x), nx, ny, s, x); continue; }
+        const tv = hy - Math.abs(py), th = hx - Math.abs(px);
+        const mv = tv < b ? P(Math.max(0, tv) / b) * (py < 0 && at ? at : 1) : 0, mh = th < b ? P(Math.max(0, th) / b) * an : 0, mx = Math.max(mv, mh);
+        if (!mx) { fn(j * W + i, i, j, 0, nx, ny, s, x); continue; }
+        fn(j * W + i, i, j, mx, Math.sign(px) * mh / mx, Math.sign(py) * mv / mx, s, x);
       }
     }
   }
   const shape = (el, prism) => {
     const w = el.offsetWidth, h = el.offsetHeight;
-    const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
-    if (prism) {   // size -> thickness: a bigger block has a wider, deeper bezel and splits light wider
+    const r = Math.min(el.prR || parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
+    if (prism) {   // the edge band: BAND of the short side; the pull at the edge is SM band widths
       const m = Math.min(w, h), thick = Math.max(0, Math.min(1, (m - 40) / 420));
-      const b = Math.round(Math.max(14, Math.min(64, m * .5)));
-      return { w, h, r, b, shift: (1.25 + .3 * thick) * b, prof: ppf, spread: .45 + .15 * thick, thick };
+      const b = Math.round(Math.max(9, Math.min(80, m * BAND)));
+      return { w, h, r, b, shift: (SM + .15 * thick) * b, prof: ppf, spread: SPREAD, thick, pn: el.prN || 0, an: el.prA || 0, at: el.prT || 0 };
     }
     const b = Math.round(Math.max(14, Math.min(44, Math.min(w, h) * .5)));    // the bezel: a thick, rounded rim (a pill: all rim)
     return { w, h, r, b, shift: profMax * b };              // shift: the largest inward shift in px (at the outer edge)
@@ -2427,7 +2447,7 @@
       const px = (x + .5) / sc - gi.w / 2, py = (y + .5) / sc - gi.h / 2;   // only inside the control's rounded shape
       const qx = Math.abs(px) - (gi.w / 2 - gi.r), qy = Math.abs(py) - (gi.h / 2 - gi.r);
       if (Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - gi.r > 0) return;
-      add((y0 + y) * W + x0 + x, -nx * m * gi.shift, -ny * m * gi.shift, spec);
+      add((y0 + y) * W + x0 + x, -nx * m * gi.shift * .6, -ny * m * gi.shift * .6, spec);   // a gentle bump under the clear glass
     });
   }
 
@@ -2474,6 +2494,163 @@
     requestAnimationFrame(tick);
   }
 
+  // 5. One free-floating Prism tile (decorative): a small rounded-square block of the same clear glass, resting over the
+  //    right part of the title, that can be dragged along the title with a mouse or a finger and bends the words under
+  //    it. aria-hidden, never focusable; only the tile itself takes the pointer, and its drag is kept to the title's
+  //    band (never over the link box or anything below it). Shown once the entrance is over, only on the lens / refract
+  //    levels (hidden again if the level steps down), never on weak devices, Data Saver or Samsung Internet. It never
+  //    moves by itself (it only follows the pointer), so it is the same with less motion.
+  //    Shape: straight sides and superellipse ("squircle") corners, |x|^4.2 + |y|^4.2 = r^4.2; the same curve cuts the
+  //    tile (clip-path), draws its hairline rim (an SVG path) and shapes its lens (field()).
+  //    The title's letters are narrower than the edge band, so a full fold on the left / right edges would swallow a
+  //    whole letter where the word crosses them. Those two edges pull at a small share of the strength (SIDE): a
+  //    gentle stretch that keeps the letter; the bottom edge folds hard, as in the reel, and the top edge a little
+  //    less far in (its fold holds sky, not the tips of the tall letters under it). Its size follows the letters (as
+  //    in the reel, their x-height is about a third of the tile). At rest its left edge sits in the gap before the
+  //    last letters that fit in three quarters of it, its right band over the empty sky after the word, and its
+  //    bottom edge just far enough under the baseline that the letters stay whole above the line where the fold turns
+  //    while its bottom strip folds them back as one upside-down copy hugging the edge; always above the line below.
+  //    Dropped lower than that, it settles back up (it may pass over that line, it doesn't stay on it).
+  const tile = (() => {
+    if ((navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 || conn.saveData || /SamsungBrowser/.test(ua)) return null;
+    const h1 = document.querySelector('main h1'), word = h1 && h1.querySelector('span'), form = document.getElementById('form');
+    const sub = document.querySelector('main .sub');
+    if (!h1 || !word || !form || !window.ResizeObserver) return null;
+    // its size follows the title's letters, as in the reel (the letters' x-height about a third of the tile, so the
+    // fold carries a big copy): 56 px on phones (31 px letters), ~85 px on computers (46 px letters)
+    const fs0 = parseFloat(getComputedStyle(word).fontSize) || 40;
+    const T = Math.round(Math.max(56, Math.min(desk ? 112 : 96, fs0 * 1.85))), R = Math.round(T * .34), PN = 4.2, SIDE = .06;
+    const BW = Math.round(Math.max(9, T * BAND));
+    const el = document.createElement('div');
+    el.id = 'pr-tile'; el.className = 'pr-wait'; el.setAttribute('aria-hidden', 'true');
+    el.prR = R; el.prN = PN; el.prA = SIDE; el.prT = .6;
+    el.style.width = el.style.height = T + 'px';
+    const outline = ins => {                                  // the outline, ins px inside the edge, as points
+      const pts = [], r = R - ins, lo = ins + r, hi = T - ins - r;
+      [[hi, hi], [lo, hi], [lo, lo], [hi, lo]].forEach(([cx, cy], q) => {
+        for (let i = 0; i <= 16; i++) {
+          const t = (q + i / 16) * Math.PI / 2, co = Math.cos(t), si = Math.sin(t);
+          pts.push([cx + Math.sign(co) * r * Math.pow(Math.abs(co), 2 / PN), cy + Math.sign(si) * r * Math.pow(Math.abs(si), 2 / PN)]);
+        }
+      });
+      return pts.map(p => p[0].toFixed(2) + ' ' + p[1].toFixed(2));
+    };
+    el.style.clipPath = 'polygon(' + outline(0).map(p => p.replace(' ', 'px ') + 'px').join(', ') + ')';
+    // the hairline rim: one thin neutral line along the same curve, a little brighter at the top-left (the light)
+    const NS = 'http://www.w3.org/2000/svg', sv = document.createElementNS(NS, 'svg'), at = (e, o) => { for (const k in o) e.setAttribute(k, o[k]); return e; };
+    at(sv, { class: 'pr-rim', viewBox: '0 0 ' + T + ' ' + T, width: T, height: T, focusable: 'false' });
+    const gr = at(document.createElementNS(NS, 'linearGradient'), { id: 'pr-rim-g', x1: 0, y1: 0, x2: 1, y2: 1 });
+    [[0, .55], [.32, .42], [.68, .35], [1, .45]].forEach(([o, a]) => gr.appendChild(at(document.createElementNS(NS, 'stop'), { offset: o, 'stop-color': '#fff', 'stop-opacity': a })));
+    const defs = document.createElementNS(NS, 'defs'); defs.appendChild(gr); sv.appendChild(defs);
+    sv.appendChild(at(document.createElementNS(NS, 'path'), { d: 'M' + outline(.5).join(' L') + ' Z', fill: 'none', stroke: 'url(#pr-rim-g)', 'stroke-width': 1 }));
+    el.appendChild(sv);
+    // where it may be: along the title's band (page px, layout boxes, so the title's own entrance doesn't move it)
+    const box = e => { let x = 0, y = 0; for (let n = e; n; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; } return { x, y, w: e.offsetWidth, h: e.offsetHeight }; };
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const range = () => {
+      const hb = box(h1), fb = box(form), wb = box(word), sb = sub ? box(sub) : null;
+      // while dragged, at its lowest the title still runs through its middle and its bottom edge may dip a few px
+      // past the top of the line below's box; once let go it rests no lower than just above that line (yr)
+      const y0 = Math.max(2, hb.y - T * .55); let y1 = Math.max(y0, Math.min(hb.y + hb.h + T * .3 - T, fb.y - 10 - T));
+      const yr = clamp(sb && sb.h ? sb.y - 3 - T : y1, y0, y1);
+      y1 = Math.min(y1, yr + BW * .5);   // held, it goes only a few px lower than that (never deep into that line)
+      // across: along the word (from half off its first letter to its last letter's edge), inside the title's box
+      const x0 = Math.max(hb.x, wb.x - T * .5), x1 = Math.max(x0, Math.min(hb.x + hb.w - T, wb.x + wb.w - T * .3));
+      return { x0, x1, y0, y1, yr, hb, wb };
+    };
+    // the rest spot: the gap before the last letters that fit the clear middle (letter boxes in page px)
+    // and the letters' baseline (page px)
+    const rest = wb => {
+      const n = word.firstChild, rg = document.createRange(), wr = word.getBoundingClientRect(), ox = wb.x - wr.left, oy = wb.y - wr.top;
+      const cs = getComputedStyle(word), fs = parseFloat(cs.fontSize) || 40, end = wb.x + wb.w;
+      let x = end - T * .75, base = wb.y + wb.h / 2 + fs * .35;
+      if (!n || n.nodeType !== 3 || n.length < 2) return { x, base };
+      const cx = document.createElement('canvas').getContext('2d');
+      cx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      const mt = cx.measureText(n.nodeValue), asc = mt.fontBoundingBoxAscent, dsc = mt.fontBoundingBoxDescent;
+      rg.selectNodeContents(n); const lr = rg.getBoundingClientRect();
+      if (asc > 0 && lr.height) base = lr.top + oy + (lr.height - asc - dsc) / 2 + asc;
+      for (let i = 1; i < n.length; i++) {
+        rg.setStart(n, i - 1); rg.setEnd(n, i); const a = rg.getBoundingClientRect();
+        rg.setStart(n, i); rg.setEnd(n, i + 1); const c = rg.getBoundingClientRect();
+        const gap = (a.right + c.left) / 2 + ox;
+        if (end - gap <= T * .75) { x = gap; break; }
+      }
+      return { x, base };
+    };
+    let u = null, v = 0, X = 0, Y = 0, free = true, wait = 0;
+    const api = { el, words: [word, sub].filter(Boolean), moved: null };
+    const at2 = (x, y) => { X = x; Y = y; el.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)'; if (api.moved) api.moved(); };
+    function put() {
+      const r = range();
+      if (!r.hb.w) return;
+      // at rest (see above): whole letters in its clear middle, their feet folding at its bottom edge. Worked out
+      // again (fonts, resizes) until it is first dragged; never mid-glitch (the letters jump about then)
+      if (free && word.classList.contains('on')) {
+        if (!wait) wait = setTimeout(() => { wait = 0; put(); }, 160);
+        if (u === null) return;
+      } else if (free) {
+        // the bottom edge low enough that the line where its fold turns (it reads 0.74 of the band in) lies just
+        // under the letters' feet, so neither the feet nor their anti-aliased edges get smeared along it
+        const p = rest(r.wb), y = clamp(p.base + BW * .92 - T, r.y0, r.yr), x = clamp(p.x, r.x0, r.x1);
+        u = (x - r.x0) / ((r.x1 - r.x0) || 1); v = (y - r.y0) / ((r.y1 - r.y0) || 1);
+      }
+      at2(r.x0 + (r.x1 - r.x0) * u, Math.min(r.yr, r.y0 + (r.y1 - r.y0) * v));
+    }
+    // dragging: the tile follows the pointer (once per frame), kept to the band
+    let drag = null, raf = 0, px = 0, py = 0;
+    const step = () => {
+      raf = 0;
+      if (!drag) return;
+      const r = drag.r, x = clamp(px - drag.ox, r.x0, r.x1), y = clamp(py - drag.oy, r.y0, r.y1);
+      u = (x - r.x0) / ((r.x1 - r.x0) || 1); v = (y - r.y0) / ((r.y1 - r.y0) || 1);
+      at2(x, y);
+    };
+    el.addEventListener('pointerdown', e => {
+      if (e.button > 0 || drag) return;
+      e.preventDefault();                                     // no text selection, the link box keeps its focus
+      if (glide) { cancelAnimationFrame(glide); glide = 0; }
+      free = false;
+      drag = { id: e.pointerId, ox: e.pageX - X, oy: e.pageY - Y, r: range() };
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      el.classList.add('pr-held');
+    });
+    el.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      px = e.pageX; py = e.pageY;
+      if (!raf) raf = requestAnimationFrame(step);
+    });
+    // let go below its lowest rest: it glides back up (~0.2 s of transform; at once with less motion)
+    let glide = 0;
+    const settle = () => {
+      const r = range();
+      if (Y <= r.yr + .5) return;
+      const y0 = Y, y1 = r.yr, t0 = performance.now(), D = mm('(prefers-reduced-motion: reduce)') ? 0 : 220;
+      const fin = () => { v = (y1 - r.y0) / ((r.y1 - r.y0) || 1); at2(X, y1); glide = 0; };
+      if (!D) { fin(); return; }
+      const tick = t => {
+        if (drag) { glide = 0; return; }
+        const k = Math.min(1, (t - t0) / D);
+        if (k >= 1) { fin(); return; }
+        at2(X, y0 + (y1 - y0) * (1 - Math.pow(1 - k, 3)));
+        glide = requestAnimationFrame(tick);
+      };
+      glide = requestAnimationFrame(tick);
+    };
+    const end = e => { if (drag && e.pointerId === drag.id) { drag = null; el.classList.remove('pr-held'); settle(); } };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, end));
+    el.addEventListener('dragstart', e => e.preventDefault());
+    document.body.appendChild(el);
+    const ro = new ResizeObserver(() => { if (!drag) put(); });
+    [h1, sub, document.querySelector('main')].forEach(n => n && ro.observe(n));
+    addEventListener('resize', () => { if (!drag) put(); }, { passive: true });
+    put();
+    const show = () => { el.classList.remove('pr-wait'); put(); };
+    if (U) U.after(show); else show();
+    stats.tile = { size: T, radius: R, corner: PN };
+    return api;
+  })();
+
   if (tier === 'lens') lensLevel(); else refractLevel();
 
   // ======== lens: Chromium computers ========
@@ -2485,7 +2662,7 @@
       const c = document.createElement('canvas'); c.width = W; c.height = H;
       const x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
       const dx = new Float32Array(W * H), dy = new Float32Array(W * H), sp = new Float32Array(W * H);
-      field(g.w, g.h, g.r, g.b, sc, W, H, (k, i, j, m, nx, ny, s) => { dx[k] = -nx * m * g.shift; dy[k] = -ny * m * g.shift; sp[k] = s; }, g.prof);
+      field(g.w, g.h, g.r, g.b, sc, W, H, (k, i, j, m, nx, ny, s) => { dx[k] = -nx * m * g.shift; dy[k] = -ny * m * g.shift; sp[k] = s; }, g.prof, g.pn, g.an, g.at);
       if (inner) bump(inner, sc, W, H, (o, ax, ay, s) => { dx[o] += ax; dy[o] += ay; sp[o] = Math.max(sp[o], s * .8); });
       const k1 = 127 / g.shift;
       for (let k = 0, q = 0; k < W * H; k++, q += 4) {
@@ -2498,36 +2675,37 @@
     // one SVG filter per surface: light blur -> bend (R, G and B bent by 0.92 / 0.96 / 1.0 of the shift: a faint colour
     // fringe at the rim) -> a little more colour and light -> specular rim on top (screen). FR: R/G/B shares of the shift
   const FR = [.86, .93, 1];
-    // Prism: the bend is done 7 times, once per colour band (red .. violet), each by a slightly different share of the
-    // shift (red least, violet most, +-spread/2 around the full shift); each copy keeps only its band's colour and the 7
-    // are added back up. The band colours add up to white, so where nothing bends the picture is exactly as it was;
-    // where it bends, the copies drift apart into a smooth rainbow (wide at the fold, where the shift changes fastest).
-    // 7 bands for the entrance slab (big, shown for a moment), 5 for the link box and Download (always on screen:
-    // red, yellow, green, cyan, blue, the same split as the canvas version on phones)
-    const BANDS7 = [[1, 0, 0], [1, .5, 0], [1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1], [.5, 0, 1]];
+    // Prism: the bend is done 5 times, once per colour band (red, yellow, green, cyan, blue), each by a slightly
+    // different share of the shift (red least, blue most, +-spread/2 around the full shift); each copy keeps only its
+    // band's colour and the 5 are added back up. The band colours add up to white, so where nothing bends (the whole
+    // flat middle) the picture is exactly as it was: no blur, no tint, no extra colour or light. Where the shift
+    // changes fast (the folds) the copies drift a few px apart into a thin smooth fringe. No specular glow: the rim
+    // is a hairline drawn by CSS (#pr-css).
     const BANDS5 = [[1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1]];
     const bandK = (spread, n) => Array.from({ length: n }, (b, i) => 1 + spread * (i / (n - 1) - .5));
     const NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('lens').ownerSVGElement;
     const mk = (tag, at, parent) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); parent.appendChild(e); return e; };
-    function makeFilter(id, blur, disperse, spread, nb) {
+    function makeFilter(id, blur, disperse, spread) {
       const f = document.getElementById(id) || mk('filter', { id }, svg);
       f.replaceChildren();
       for (const [k, v] of Object.entries({ filterUnits: 'userSpaceOnUse', x: 0, y: 0, width: 1, height: 1, 'color-interpolation-filters': 'sRGB' })) f.setAttribute(k, v);
       mk('feFlood', { 'flood-color': 'rgb(128,128,0)', result: 'flat' }, f);           // no bend outside the map
       const im = mk('feImage', { preserveAspectRatio: 'none', result: 'img' }, f);
       const mg = mk('feMerge', { result: 'map' }, f); mk('feMergeNode', { in: 'flat' }, mg); mk('feMergeNode', { in: 'img' }, mg);
-      mk('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: blur, result: 'soft' }, f);
-      const dmap = res => mk('feDisplacementMap', { in: 'soft', in2: 'map', xChannelSelector: 'R', yChannelSelector: 'G', result: res }, f);
+      const prism = disperse === 'prism';
+      if (!prism) mk('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: blur, result: 'soft' }, f);
+      const dmap = res => mk('feDisplacementMap', { in: prism ? 'SourceGraphic' : 'soft', in2: 'map', xChannelSelector: 'R', yChannelSelector: 'G', result: res }, f);
       let dm, ks = FR;
-      if (disperse === 'prism') {
-        const BANDS = nb === 7 ? BANDS7 : BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0));
-        ks = bandK(spread || .45, BANDS.length);
+      if (prism) {
+        const BANDS = BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0));
+        ks = bandK(spread || SPREAD, BANDS.length);
         dm = BANDS.map((b, i) => dmap('d' + i));
         BANDS.forEach((b, i) => {
           const v = [0, 1, 2].map(c => (b[c] / BSUM[c]).toFixed(4));
           mk('feColorMatrix', { in: 'd' + i, type: 'matrix', values: v[0] + ' 0 0 0 0 0 ' + v[1] + ' 0 0 0 0 0 ' + v[2] + ' 0 0 0 0 0 1 0', result: 'c' + i }, f);
           if (i) mk('feComposite', { in: i > 1 ? 'a' + (i - 1) : 'c0', in2: 'c' + i, operator: 'arithmetic', k2: 1, k3: 1, result: i === BANDS.length - 1 ? 'rgb' : 'a' + i }, f);
         });
+        return { f, im, dm, ks, spec: null, amp: 1, shift: 0 };
       } else if (disperse) {
         dm = ['R', 'G', 'B'].map(c => dmap('d' + c));
         const only = { R: '1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0', G: '0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0', B: '0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0' };
@@ -2535,7 +2713,7 @@
         mk('feComposite', { in: 'cR', in2: 'cG', operator: 'arithmetic', k2: 1, k3: 1, result: 'rg' }, f);
         mk('feComposite', { in: 'rg', in2: 'cB', operator: 'arithmetic', k2: 1, k3: 1, result: 'rgb' }, f);
       } else { dm = [dmap('rgb')]; ks = [1]; }                // one pass (a third of the work), no fringe
-      mk('feColorMatrix', { in: 'rgb', type: 'saturate', values: disperse === 'prism' ? 1.5 : 1.4, result: 'sat' }, f);
+      mk('feColorMatrix', { in: 'rgb', type: 'saturate', values: 1.4, result: 'sat' }, f);
       const ct = mk('feComponentTransfer', { in: 'sat', result: 'lit' }, f);
       for (const c of ['R', 'G', 'B']) mk('feFunc' + c, { type: 'linear', slope: 1.06, intercept: .012 }, ct);
       const spec = mk('feColorMatrix', { in: 'map', type: 'matrix', values: '0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 .9 0 0', result: 'spec' }, f);
@@ -2546,7 +2724,7 @@
     function setAmp(p, shift, amp) {
       p.shift = shift; p.amp = amp;
       p.dm.forEach((d, i) => d.setAttribute('scale', (2 * shift * p.ks[i] * amp).toFixed(2)));
-      p.spec.setAttribute('values', '0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 ' + (.9 * Math.min(1, amp)).toFixed(3) + ' 0 0');
+      if (p.spec) p.spec.setAttribute('values', '0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 ' + (.9 * Math.min(1, amp)).toFixed(3) + ' 0 0');
     }
     // materializing: glass appears by its lens and rim light ramping up (a small overshoot, like a drop settling),
     // not by fading in. ~520 ms of attribute changes, then nothing.
@@ -2569,7 +2747,8 @@
     // its whole face into a smear). A panel that holds a lensed button carries its glass on its ::after layer ("lg-host",
     // see #lg-real). The options card is content: on computers it is lg-host too (so Download sees out through it) but
     // its layer is plain frosted glass with no lens. [selector, filter id, class, blur, kind]
-    const list = [['#form', 'lens', 'lg-host', 1.2, 'prism'], ['#dl', 'lens-dl', 'lg-btn', 1, 'prism'], ['#ag-float', 'lens-fl', 'lg-btn', .8, 1]];
+    const list = [['#form', 'lens', 'lg-host', 0, 'prism'], ['#dl', 'lens-dl', 'lg-btn', 0, 'prism'], ['#ag-float', 'lens-fl', 'lg-btn', .8, 1]];
+    if (tile) list.push(['#pr-tile', 'lens-tile', 'pr-lens', 0, 'prism']);   // the prism tile over the title (see 5.)
     if (desk) { const info = document.getElementById('info'); if (info) info.classList.add('lg-host'); }
     const surfaces = [];
     for (const [sel, id, cls, blur, kind] of list) {
@@ -2585,9 +2764,9 @@
     // glass until the map is decoded, then it bends what's behind it
     if (intro) {
       const el = intro.slab, g = shape(el, true);
-      g.b = Math.round(intro.bezel * 1.45); g.shift = (1.25 + .3 * g.thick) * g.b;   // Prism: a wider bezel than the old lens
+      g.b = Math.round(intro.bezel * 1.3); g.shift = (SM + .15 * g.thick) * g.b;   // Prism: a wide edge band on the big slab
       if (g.w && g.h) {
-        const parts = makeFilter('lens-intro', 1.5, 'prism', g.spread, 7), t0 = performance.now(), url = buildMap(g);
+        const parts = makeFilter('lens-intro', 0, 'prism', g.spread), t0 = performance.now(), url = buildMap(g);
         stats.buildMs.push(+(performance.now() - t0).toFixed(1)); stats.maps++; stats.intro = 'lens';
         const { f, im } = parts;
         f.setAttribute('width', g.w); f.setAttribute('height', g.h);
@@ -2626,7 +2805,7 @@
       if (g.h > 240) g.h = Math.ceil(g.h / 8) * 8;           // tall card: a few px more or less reuse its map
       const inn = s.inner && s.inner.offsetWidth && s.inner.offsetParent === s.el
         ? { el: s.inner, x: s.inner.offsetLeft, y: s.inner.offsetTop, w: s.inner.offsetWidth, h: s.inner.offsetHeight } : null;
-      const key = s.kind + g.w + 'x' + g.h + 'r' + Math.round(g.r) + 'b' + g.b + (inn ? 'i' + [inn.x, inn.y, inn.w, inn.h].join() : '');
+      const key = s.kind + g.w + 'x' + g.h + 'r' + Math.round(g.r) + 'b' + g.b + 'a' + (g.an || 1) + 't' + (g.at || 1) + (inn ? 'i' + [inn.x, inn.y, inn.w, inn.h].join() : '');
       if (key === s.key) { const m = cache.get(key); if (m && (s.el.offsetHeight !== s.h || s.back)) apply(s, m); return; }
       s.key = key;
       const hit = cache.get(key);
@@ -2669,29 +2848,40 @@
 
   // ======== refract: iPhone, iPad, Safari and other phones ========
   // WebKit can't use an SVG filter as backdrop-filter, but what's behind the glass is the page's own wallpaper (canvas
-  // scenes in #scene). So a small canvas sits behind the link box (it also draws the Fetch button's lens) and one behind
-  // the Download button. About 30 times a second, while one of them is on screen, the strip of wallpaper behind it is
-  // copied at half size (that is the light blur), read back, and every pixel is moved by the cached lens table: the rim
-  // magnifies, R/G/B shift by slightly different amounts (a faint fringe), a little more colour and light, the specular
-  // rim on top. ~20k pixels a frame for the link box; the wallpaper itself is not touched.
+  // scenes in #scene). So a small canvas sits in the link box, one behind the Download button, one in the entrance slab
+  // and one in the prism tile over the title. About 30 times a second, while one of them is on screen, the strip of
+  // wallpaper behind it is copied at full size (no blur; the tile also gets the words under it: the title and the line
+  // below it, drawn in at their real place, font and size), read back, and every pixel of the edge band is moved by
+  // the cached lens table, the same Prism as the computers' filter: 5 colour bands, each bent by its own share of the
+  // shift and sampled between pixels (bilinear), so the fold gets a smooth thin fringe and the flat middle none.
+  // The link box, the slab and the tile draw their edge band only ("ring"): their flat middle stays transparent, so
+  // the real page shows through it, sharp and untouched, like thick clear glass.
   function refractLevel() {
     const scene = document.getElementById('scene');
     const form = document.getElementById('form'), go = document.getElementById('go'), dl = document.getElementById('dl');
     const mkc = cls => { const c = document.createElement('canvas'); c.className = 'lg-rc ' + cls; c.setAttribute('aria-hidden', 'true'); return c; };
     const S = [];
-    if (form) { form.classList.add('lg-host'); const c = mkc('lg-rc-form'); form.prepend(c); S.push({ el: form, c, inner: go, prism: true }); }
-    if (dl) { const c = mkc('lg-rc-dl'); dl.before(c); S.push({ el: dl, c, place: true, tint: .26, prism: true }); }
+    if (form) { form.classList.add('lg-host'); const c = mkc('lg-rc-form'); form.prepend(c); S.push({ el: form, c, inner: go, prism: true, ring: true, cap: 40000 }); }
+    if (dl) { const c = mkc('lg-rc-dl'); dl.before(c); S.push({ el: dl, c, place: true, prism: true }); }
+    if (tile) {   // the tile: up to 2 canvas px per CSS px (it is small), its words drawn in
+      const c = mkc('pr-rc'); tile.el.prepend(c);
+      // the tile: drawn at the screen's own resolution (up to 3 canvas px per CSS px; it is small, and its fold is
+      // letters squeezed ~2.4x, which need the pixels to stay crisp strokes) and never from the 1/3-size copy
+      const ts = { el: tile.el, c, prism: true, ring: true, sharp: true, half: true, cap: 40000, kmax: Math.min(3, Math.max(1, devicePixelRatio || 1)), words: tile.words };
+      S.push(ts);
+      tile.moved = () => { if (live && !document.hidden) { try { draw(ts, performance.now()); } catch (e) {} } };   // the warp follows at once
+    }
     S.forEach(s => { s.key = ''; s.x = s.c.getContext('2d'); });
     stats.surfaces = S.length;
     const small = document.createElement('canvas'), sx = small.getContext('2d');
     const big = document.createElement('canvas'), bx = big.getContext('2d', { willReadFrequently: true });
+    const mc = document.createElement('canvas'), mx = mc.getContext('2d', { willReadFrequently: true });
     // the entrance slab: its own canvas (a thicker rim, its resting corner radius so the table is built once even while
     // the unlock animates the radius), drawn ~30 times a second until it is gone. Only its rim is drawn ("ring"): the
-    // flat middle of the canvas stays transparent, so the real wallpaper shows through it sharp, like thick clear glass;
-    // the rim is read from a full-size copy of the wallpaper (no half-size blur) at ~0.5 px per CSS px and fades into
-    // the clear middle. While it morphs, the wallpaper is read behind its moving, shrinking box and the canvas moves with it.
+    // flat middle of the canvas stays transparent, so the real wallpaper shows through it sharp, like thick clear glass.
+    // While it morphs, the wallpaper is read behind its moving, shrinking box and the canvas moves with it.
     if (intro) {
-      const c = mkc('edu-rc'), es = { el: intro.slab, c, key: '', bezel: Math.round(intro.bezel * 1.45), radius: intro.radius, cap: 60000, tint: .06, ring: true, prism: true,
+      const c = mkc('edu-rc'), es = { el: intro.slab, c, key: '', bezel: Math.round(intro.bezel * 1.3), radius: intro.radius, cap: 110000, ring: true, prism: true,
                                       dim: () => {   // the Clear glass's dimming layer (#ag-css), fading out (300 ms) as it unlocks
                                         const ov = intro.slab.parentNode;
                                         if (!ov || !ov.classList.contains('edu-go')) return .72;
@@ -2722,66 +2912,178 @@
       intro.after(() => run());                              // the page's own lens loop starts once it's over
     }
 
-    const bandK7 = sp => [0, 1, 2, 3, 4, 5, 6].map(i => 1 + sp * (i / 6 - .5));
-    // the lens table of one surface: per pixel, the shift (dx, dy) in table px and the specular rim (0..255)
+    // the lens table of one surface: per pixel, the shift (dx, dy) in table px
     function layout(s) {
       const el = s.el, w = el.offsetWidth, h = el.offsetHeight;
       if (!w || !h) return false;
-      const k = Math.min(1, Math.sqrt((s.cap || 24000) / (w * h))), W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k));   // <= ~24k px
+      const k = Math.min(s.kmax || 1, Math.sqrt((s.cap || 24000) / (w * h))), W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k));
       const inn = s.inner && s.inner.offsetWidth ? [s.inner.offsetLeft, s.inner.offsetTop, s.inner.offsetWidth, s.inner.offsetHeight] : null;
       const key = [w, h, s.radius || getComputedStyle(el).borderTopLeftRadius].concat(inn || []).join();
       if (key === s.key) return true;
       const t0 = performance.now();
-      s.key = key; s.W = W; s.H = H;
+      s.key = key; s.W = W; s.H = H; s.k = k;
       s.c.width = W; s.c.height = H;
-      const dx = new Float32Array(W * H), dy = new Float32Array(W * H), sp = new Uint8ClampedArray(W * H);
+      const dx = new Float32Array(W * H), dy = new Float32Array(W * H), sq = new Float32Array(W * H), mg = new Float32Array(W * H);
       const g = shape(el, s.prism);
-      if (s.bezel) { g.b = s.bezel; g.shift = (s.prism ? 1.25 + .3 * g.thick : profMax) * g.b; }
+      if (s.bezel) { g.b = s.bezel; g.shift = (s.prism ? SM + .15 * g.thick : profMax) * g.b; }
       if (s.radius) g.r = Math.min(s.radius, w / 2, h / 2);
-      field(w, h, g.r, g.b, k, W, H, (i, x, y, m, nx, ny, spec) => {
-        dx[i] = -nx * m * g.shift * k; dy[i] = -ny * m * g.shift * k; sp[i] = spec * 230;
-      }, g.prof);
+      // sq: how much of a 1/3-size copy of the strip a pixel reads (see draw). The outer strip of the band squeezes
+      // what it shows up to ~6x (the shift falls faster than the depth at the very edge): read at full size, along a
+      // curve neighbouring pixels read far-apart spots and the fold speckles. The share grows smoothly with the
+      // squeeze (none below 1.6x, all of it from 2.8x), so there is no line where the two meet.
+      field(w, h, g.r, g.b, k, W, H, (i, x, y, m, nx, ny, sp, xb) => {
+        dx[i] = -nx * m * g.shift * k; dy[i] = -ny * m * g.shift * k; mg[i] = m;
+        if (s.prism && !s.sharp && xb < 1) sq[i] = Math.min(1, Math.max(0, (Math.abs(1 - 3 * m * g.shift / ((1 - xb) * g.b)) - 1.6) / 1.2));
+      }, g.prof, g.pn, g.an, g.at);
       s.spread = g.spread || 0;
-      if (s.ring) {   // the rim only: the pixels that bend or shine, with an alpha that fades out towards the clear middle
+      if (inn) {   // the Fetch button: its own small convex bump in the link box's glass (one glass under both)
+        bump({ el: s.inner, x: inn[0], y: inn[1] }, k, W, H, (o, ax, ay) => { dx[o] += ax * k; dy[o] += ay * k; });
+      }
+      // keep every sample inside the copied strip (one px in, so a bilinear read never leaves it)
+      for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
+        dx[i] = Math.min(W - 1.001 - x, Math.max(-x, dx[i])); dy[i] = Math.min(H - 1.001 - y, Math.max(-y, dy[i]));
+      }
+      s.al = s.idx = null;
+      if (s.ring) {   // the edge band only: the pixels that bend, with an alpha that fades out towards the clear middle
+        // (by the depth in the band, not by how far a pixel moves: a weakly pulled side edge is still drawn opaque,
+        // so the drawn copy never sits half over the page's own letters as a ghost)
         const al = new Uint8ClampedArray(W * H), idx = [];
         for (let i = 0; i < W * H; i++) {
-          const a = Math.min(1, Math.hypot(dx[i], dy[i]) / (g.shift * k * .06 || 1) + sp[i] / 40);
+          const a = Math.min(1, mg[i] / .05);
           if (a > .004) { al[i] = a * 255; idx.push(i); }
         }
         s.al = al; s.idx = Uint32Array.from(idx);
       }
-      if (inn) {   // the Fetch button: its own small convex bump in the link box's glass (one glass under both)
-        bump({ el: s.inner, x: inn[0], y: inn[1] }, k, W, H, (o, ax, ay, spec) => { dx[o] += ax * k; dy[o] += ay * k; sp[o] = Math.max(sp[o], spec * 200); });
-      }
-      // keep every sample inside the copied strip
-      for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
-        dx[i] = Math.min(W - 1.001 - x, Math.max(-x, dx[i])); dy[i] = Math.min(H - 1.001 - y, Math.max(-y, dy[i]));
-      }
       // Prism: 5 colour bands (red, yellow, green, cyan, blue), each bent by its own share of the shift (red least);
       // red = the mean of the red and yellow copies' red, green = yellow / green / cyan, blue = cyan / blue. Where the
-      // copies agree that is the picture unchanged; at the fold they drift apart into a rainbow. The sample spots are
-      // worked out here once (nearest pixel of the already smoothed strip), so a frame is 7 reads per bent pixel.
-      // The entrance slab (big, its rim only, in drawing order) gets 7 bands, the same as the computers' filter (see draw()).
-      s.bi = null;
-      if (s.prism && s.spread) {
-        const nb = s.ring ? 7 : 5, ks = s.ring ? bandK7(s.spread) : [-.5, -.25, 0, .25, .5].map(f => 1 + s.spread * f);
-        const list = s.idx, n = list ? list.length : W * H, bi = new Int32Array(n * nb);
+      // copies agree that is the picture unchanged; at the folds they drift a few px apart into a thin fringe. Every
+      // sample spot (its pixel and the 2 fractions between pixels) is worked out here once.
+      s.bi = s.bw = s.lod = s.bi2 = s.bw2 = null;
+      if (s.prism) {
+        const ks = [-.5, -.25, 0, .25, .5].map(f => 1 + (s.spread || SPREAD) * f);
+        const list = s.idx, n = list ? list.length : W * H, bi = new Int32Array(n * 5), bw = new Float32Array(n * 10);
+        const MW = Math.max(2, Math.ceil(W / 3)), MH = Math.max(2, Math.ceil(H / 3)), lod = new Float32Array(n);
+        let bi2 = null, bw2 = null;
+        const spot = (I, Wt, X, Y, w0, h0, o) => {   // pixel index and the 2 fractions of one sample spot
+          const x0 = Math.min(w0 - 2, X | 0), y0 = Math.min(h0 - 2, Y | 0);
+          I[o] = (y0 * w0 + x0) * 4; Wt[o * 2] = X - x0; Wt[o * 2 + 1] = Y - y0;
+        };
         for (let q0 = 0; q0 < n; q0++) {
           const i = list ? list[q0] : q0, x = i % W, y = (i / W) | 0;
           if (dx[i] === 0 && dy[i] === 0) continue;
-          for (let j = 0; j < nb; j++) {
-            const X = Math.min(W - 1, Math.max(0, Math.round(x + dx[i] * ks[j]))), Y = Math.min(H - 1, Math.max(0, Math.round(y + dy[i] * ks[j])));
-            bi[q0 * nb + j] = (Y * W + X) * 4;
+          lod[q0] = sq[i];
+          if (sq[i] && !bi2) { bi2 = new Int32Array(n * 5); bw2 = new Float32Array(n * 10); }
+          for (let j = 0; j < 5; j++) {
+            const X = Math.min(W - 1.001, Math.max(0, x + dx[i] * ks[j])), Y = Math.min(H - 1.001, Math.max(0, y + dy[i] * ks[j]));
+            if (sq[i] < 1) spot(bi, bw, X, Y, W, H, q0 * 5 + j);
+            if (sq[i]) {   // the same spot in the 1/3-size copy (pixel centres: (X + .5) / 3 - .5)
+              spot(bi2, bw2, Math.min(MW - 1.001, Math.max(0, (X + .5) / 3 - .5)), Math.min(MH - 1.001, Math.max(0, (Y + .5) / 3 - .5)), MW, MH, q0 * 5 + j);
+            }
           }
         }
-        s.bi = bi;
+        s.bi = bi; s.bw = bw; s.bi2 = bi2; s.bw2 = bw2; s.lod = bi2 ? lod : null; s.MW = MW; s.MH = MH;
       }
-      s.dx = dx; s.dy = dy; s.sp = sp; s.out = s.x.createImageData(W, H);
+      s.dx = dx; s.dy = dy; s.out = s.x.createImageData(W, H);
       stats.maps++; stats.buildMs.push(+(performance.now() - t0).toFixed(1));
       return true;
     }
 
-    let bgCol = '', bgT = 0;
+    // the words under the tile, drawn into its strip at their real place, font and size (each word fitted to its box).
+    // Each element's words are measured once (page px) and again only when its text, size or place changes.
+    const wcache = new WeakMap(), ls = 'letterSpacing' in bx;
+    function words(s, R, k) {
+      for (const el of s.words) {
+        const er = el.getBoundingClientRect();
+        if (er.bottom < R.top || er.top > R.bottom || er.right < R.left || er.left > R.right) continue;
+        const key = el.textContent + '|' + [er.left + scrollX, er.top + scrollY, er.width, er.height].map(Math.round).join();
+        let c = wcache.get(el);
+        if (!c || c.key !== key) {
+          const cs = getComputedStyle(el);
+          c = { key, list: [], skip: cs.visibility !== 'visible' || +cs.opacity < .05 };
+          let col = cs.webkitTextFillColor || cs.color;
+          if (!col || /rgba\(.*,\s*0\)$|transparent/.test(col)) col = '#fff';
+          c.col = col; c.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+          // its crisp text-shadows (the title's steady cyan / magenta edges), drawn under it, the last one lowest
+          c.sh = [];
+          for (const m of (cs.textShadow || '').matchAll(/(rgba?\([^)]*\)|#[0-9a-f]+)\s+(-?[\d.]+)px\s+(-?[\d.]+)px(?:\s+([\d.]+)px)?/gi)) {
+            if (!(+m[4] > 1)) c.sh.unshift({ col: m[1], x: +m[2], y: +m[3] });
+          }
+          c.pseudo = el.hasAttribute('data-text');   // the title's glitch slices (::before cyan, ::after magenta)
+          // the letters' own spacing where the canvas can space them too (so each letter lands where the page puts it;
+          // elsewhere the word is fitted to its box)
+          c.ls = ls && /^-?[\d.]+px$/.test(cs.letterSpacing) ? cs.letterSpacing : '0px';
+          bx.font = c.font; if (ls) bx.letterSpacing = c.ls;
+          const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), rg = document.createRange();
+          for (let n = tw.nextNode(); n && !c.skip; n = tw.nextNode()) {
+            const t = n.nodeValue, re = /\S+/g;
+            for (let m = re.exec(t); m; m = re.exec(t)) {
+              rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length);
+              const b = rg.getBoundingClientRect();
+              if (!b.width) continue;
+              const mt = bx.measureText(m[0]), asc = mt.fontBoundingBoxAscent || parseFloat(cs.fontSize) * .93, dsc = mt.fontBoundingBoxDescent || parseFloat(cs.fontSize) * .24;
+              c.list.push({ t: m[0], x: b.left + scrollX, y: b.top + scrollY + (b.height - asc - dsc) / 2 + asc, top: b.top + scrollY, bot: b.bottom + scrollY, w: b.width, fx: mt.width ? b.width / mt.width : 1 });
+            }
+          }
+          wcache.set(el, c);
+        }
+        if (c.skip) continue;
+        bx.font = c.font; bx.textBaseline = 'alphabetic'; if (ls) bx.letterSpacing = c.ls;
+        const ox = R.left + scrollX, oy = R.top + scrollY;
+        const fill = (col, sx2, sy2) => {
+          bx.fillStyle = col;
+          for (const w of c.list) {
+            if (w.bot + 12 < oy || w.top - 12 > oy + R.height || w.x + w.w + 12 < ox || w.x - 12 > ox + R.width) continue;
+            bx.setTransform(k * w.fx, 0, 0, k, (w.x - ox + sx2) * k, (w.y - oy + sy2) * k);
+            bx.fillText(w.t, 0, 0);
+          }
+          bx.setTransform(1, 0, 0, 1, 0, 0);
+        };
+        for (const sh of c.sh) fill(sh.col, sh.x, sh.y);
+        fill(c.col, 0, 0);
+        // the glitch slices as they are this moment: each a coloured copy cut to a band (its clip-path inset) and
+        // pushed sideways (its transform), drawn on top like the page draws them
+        if (c.pseudo) for (const ps of ['::before', '::after']) {
+          const p = getComputedStyle(el, ps);
+          if (p.display === 'none' || p.content === 'none' || +p.opacity < .05) continue;
+          const H = er.height, px2 = v => /%$/.test(v) ? parseFloat(v) / 100 * H : parseFloat(v) || 0;
+          let t = 0, b = 0;
+          const ins = /^inset\(([^)]*)\)/.exec(p.clipPath);
+          if (ins) { const q = ins[1].split(/\s+/); t = px2(q[0]); b = px2(q.length > 2 ? q[2] : q[0]); }
+          if (t + b >= H - .5) continue;
+          const mt = /^matrix\(([^)]*)\)/.exec(p.transform), tx = mt ? parseFloat(mt[1].split(',')[4]) || 0 : 0;
+          bx.save(); bx.beginPath();
+          bx.rect(0, (er.top + t - R.top) * k, bx.canvas.width, Math.max(0, H - t - b) * k); bx.clip();
+          fill(p.color, tx, 0);
+          bx.restore();
+        }
+      }
+      bx.setTransform(1, 0, 0, 1, 0, 0); if (ls) bx.letterSpacing = '0px';
+    }
+
+    // the 5 colour bands of one pixel q0, read from src (rows W4 bytes long) between pixels (bilinear, written out:
+    // this is the hot loop); band j starts at bi[q0 * 5 + j], its fractions are bw[(q0 * 5 + j) * 2 ..]. Red = the
+    // mean of the red and yellow copies' red, green = yellow / green / cyan, blue = cyan / blue. -> C3
+    const C3 = new Float32Array(3);
+    function bands(src, W4, bi, bw, q0) {
+      const q = q0 * 5, w = q * 2;
+      let i = bi[q], u = bw[w], v = bw[w + 1], j = i + W4;          // red
+      const r0 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+      i = bi[q + 1]; u = bw[w + 2]; v = bw[w + 3]; j = i + W4;       // yellow: red + green
+      const r1 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+      i++; j++;
+      const g1 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+      i = bi[q + 2] + 1; u = bw[w + 4]; v = bw[w + 5]; j = i + W4;   // green
+      const g2 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+      i = bi[q + 3] + 1; u = bw[w + 6]; v = bw[w + 7]; j = i + W4;   // cyan: green + blue
+      const g3 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+      i++; j++;
+      const b3 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+      i = bi[q + 4] + 2; u = bw[w + 8]; v = bw[w + 9]; j = i + W4;   // blue
+      const b4 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+      C3[0] = (r0 + r1) * .5; C3[1] = (g1 + g2 + g3) * .3333; C3[2] = (b3 + b4) * .5;
+    }
+
+    let bgCol = '', bgT = 0, vg = null;
     function draw(s, now) {
       const el = s.el;
       if (!el.offsetWidth) { if (s.place) s.c.style.display = 'none'; s.gone = true; return false; }
@@ -2799,16 +3101,18 @@
         s.gone = false;
         s.m0 = mm('(prefers-reduced-motion: reduce)') ? 0 : now;
       }
-      // the lens strength: 0 (flat clear glass: the wallpaper as it is) -> a small overshoot -> 1, over ~520 ms; the
-      // bent picture's share, the specular rim light, the extra colour and the tint all follow it. Then it stays at 1.
+      // the lens strength: 0 (flat clear glass: the wallpaper as it is) -> a small overshoot -> 1, over ~520 ms. Then 1.
       let amp = 1;
       if (s.m0) { const u = (now - s.m0) / 520; if (u < 1) amp = Math.max(0, 1 + 2.2 * Math.pow(u - 1, 3) + 1.2 * Math.pow(u - 1, 2)); else s.m0 = 0; }
-      const W = s.W, H = s.H, sw = s.ring ? Math.round(W * .6) : Math.max(1, W >> 1), sh = s.ring ? Math.round(H * .6) : Math.max(1, H >> 1);
+      const W = s.W, H = s.H, sw = W, sh = H;
       if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
       if (big.width !== W || big.height !== H) { big.width = W; big.height = H; }
       if (now - bgT > 1000) { bgT = now; bgCol = getComputedStyle(scene).backgroundColor; }
-      // the wallpaper behind the surface, half size (the slab's rim: full size): every wallpaper layer at its current opacity, then the vignette
+      // the wallpaper behind the surface: every wallpaper layer at its current opacity, each with its own vignette
+      // (#scene .vignette: an ellipse at 50% 42% of the layer, clear to 42%, then darkening to the corners) when it has
+      // one, so the bent band matches the clear middle, which shows the real layers, exactly
       sx.globalAlpha = 1; sx.fillStyle = bgCol || '#0a0a0f'; sx.fillRect(0, 0, sw, sh);
+      const ex = sw / R.width, ey = sh / R.height;
       for (const layer of scene.children) {
         const cv = layer.querySelector('canvas.live');
         if (!cv || !cv.width) continue;
@@ -2819,60 +3123,59 @@
         const fx = cv.width / cr.width, fy = cv.height / cr.height;
         sx.globalAlpha = op;
         sx.drawImage(cv, (R.left - cr.left) * fx, (R.top - cr.top) * fy, R.width * fx, R.height * fy, 0, 0, sw, sh);
+        if (!layer.querySelector('.vignette')) continue;
+        if (!vg) { vg = sx.createRadialGradient(0, 0, 0, 0, 0, 1); vg.addColorStop(0, 'rgba(2,3,10,0)'); vg.addColorStop(.42, 'rgba(2,3,10,0)'); vg.addColorStop(1, 'rgba(2,3,10,.72)'); }
+        sx.save();
+        sx.setTransform(ex * cr.width * .5 * Math.SQRT2, 0, 0, ey * cr.height * .58 * Math.SQRT2, (cr.left + cr.width * .5 - R.left) * ex, (cr.top + cr.height * .42 - R.top) * ey);
+        sx.fillStyle = vg; sx.fillRect(-4, -4, 8, 8);
+        sx.restore();
       }
       sx.globalAlpha = 1;
-      const sr = scene.getBoundingClientRect(), cx = sr.left + sr.width * .5, cy = sr.top + sr.height * .42;
-      const ex = sw / R.width, ey = sh / R.height;
-      sx.save();
-      sx.setTransform(ex * sr.width * .5 * Math.SQRT2, 0, 0, ey * sr.height * .58 * Math.SQRT2, (cx - R.left) * ex, (cy - R.top) * ey);
-      const vg = sx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      vg.addColorStop(0, 'rgba(2,3,10,0)'); vg.addColorStop(.42, 'rgba(2,3,10,0)'); vg.addColorStop(1, 'rgba(2,3,10,.72)');
-      sx.fillStyle = vg; sx.fillRect(-4, -4, 8, 8);
-      sx.restore();
       bx.drawImage(small, 0, 0, W, H);
-      const src = bx.getImageData(0, 0, W, H).data;
-      const out = s.out, d = out.data, dx = s.dx, dy = s.dy, sp = s.sp, al = s.al, idx = s.idx, n = idx ? idx.length : W * H;
-      // amp < 1 (materializing): the bent picture is mixed with the unbent one (a = amp), the extra colour, tint and
-      // specular rim light scale with it (the rim light overshoots a little with amp); no extra reads per pixel
-      const a = Math.min(1, amp), na = 1 - a, tint = (s.tint || 0) * a, keep = 1 - tint, bi = s.bi, dim = s.dim ? s.dim() : 1;
-      const sat = 1 + .4 * a, lit = 1 + .06 * a, add = 3 * a, spA = amp, ring7 = s.ring && bi;
-      // bilinear sample of one colour channel at (x, y), kept inside the strip
-      const bs = (x, y, c) => {
-        x = x < 0 ? 0 : x > W - 1.001 ? W - 1.001 : x; y = y < 0 ? 0 : y > H - 1.001 ? H - 1.001 : y;
-        const x0 = x | 0, y0 = y | 0, ax = x - x0, ay = y - y0, i = (y0 * W + x0) * 4 + c, j = i + W * 4;
-        return (src[i] * (1 - ax) + src[i + 4] * ax) * (1 - ay) + (src[j] * (1 - ax) + src[j + 4] * ax) * ay;
-      };
-      // Prism on the entrance slab: 7 colour bands (red .. violet, the same as the computers' filter), each bent by its
-      // own share of the shift, then each channel is the weighted mean of the bands that carry it: red = red, orange,
-      // yellow, violet; green = orange, yellow, green, cyan; blue = cyan, blue, violet. With more bands blended per
-      // channel (and its strip read at 0.6 size, so a little soft) the colours change gradually, a smooth rainbow
-      // instead of blocks. Where the bands agree that is the picture unchanged; at the fold they drift apart. 11 reads
-      // per rim pixel from the cached table (layout()). While a lens materializes (~15 frames, its strength changing
-      // every frame) the bent picture is mixed with the unbent one.
+      if (s.words) words(s, R, W / R.width);
+      const full = bx.getImageData(0, 0, W, H).data;
+      let mip = full;
+      if (s.lod) {   // the 1/3-size copy the squeezed outer strip reads (a smooth average, so it doesn't speckle)
+        if (mc.width !== s.MW || mc.height !== s.MH) { mc.width = s.MW; mc.height = s.MH; }
+        mx.imageSmoothingEnabled = true; mx.imageSmoothingQuality = 'high';
+        mx.drawImage(big, 0, 0, W, H, 0, 0, s.MW, s.MH);
+        mip = mx.getImageData(0, 0, s.MW, s.MH).data;
+      }
+      const out = s.out, d = out.data, dx = s.dx, dy = s.dy, al = s.al, idx = s.idx, n = idx ? idx.length : W * H, lod = s.lod;
+      // amp < 1 (materializing): the bent picture is mixed with the unbent one (a = amp)
+      const a = Math.min(1, amp), na = 1 - a, dim = s.dim ? s.dim() : 1, FW4 = W * 4, MW4 = (s.MW || 0) * 4, bi = s.bi, bw = s.bw, bi2 = s.bi2, bw2 = s.bw2;
       for (let q0 = 0; q0 < n; q0++) {
-        const p = idx ? idx[q0] : q0, o = p * 4, ux = dx[p], uy = dy[p];
+        const p = idx ? idx[q0] : q0, o = p * 4;
         let r, g, b;
-        if (ux === 0 && uy === 0) { r = src[o]; g = src[o + 1]; b = src[o + 2]; }
-        else if (ring7) {
-          const q = q0 * 7, i0 = bi[q], i1 = bi[q + 1], i2 = bi[q + 2], i3 = bi[q + 3], i4 = bi[q + 4], i5 = bi[q + 5], i6 = bi[q + 6];
-          r = (src[i0] + src[i1] + src[i2] + .5 * src[i6]) * .2857;
-          g = (.5 * src[i1 + 1] + src[i2 + 1] + src[i3 + 1] + src[i4 + 1]) * .2857;
-          b = (src[i4 + 2] + src[i5 + 2] + src[i6 + 2]) * .3333;
+        if (dx[p] === 0 && dy[p] === 0) { r = full[o]; g = full[o + 1]; b = full[o + 2]; }
+        else {
+          const lw = lod ? lod[q0] : 0;
+          if (!lw || lw === 1) {   // most pixels: one strip only (written out here: this is the hot loop; see bands())
+            const one = !lw, src = one ? full : mip, B = one ? bi : bi2, F = one ? bw : bw2, W4 = one ? FW4 : MW4, q = q0 * 5, w = q * 2;
+            let i = B[q], u = F[w], v = F[w + 1], j = i + W4;
+            const r0 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+            i = B[q + 1]; u = F[w + 2]; v = F[w + 3]; j = i + W4;
+            const r1 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+            i++; j++;
+            const g1 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+            i = B[q + 2] + 1; u = F[w + 4]; v = F[w + 5]; j = i + W4;
+            const g2 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+            i = B[q + 3] + 1; u = F[w + 6]; v = F[w + 7]; j = i + W4;
+            const g3 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+            i++; j++;
+            const b3 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+            i = B[q + 4] + 2; u = F[w + 8]; v = F[w + 9]; j = i + W4;
+            const b4 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+            r = (r0 + r1) * .5; g = (g1 + g2 + g3) * .3333; b = (b3 + b4) * .5;
+          }
+          else {   // the narrow strip where the two meet: both, mixed by the share
+            bands(full, FW4, bi, bw, q0); r = C3[0]; g = C3[1]; b = C3[2];
+            bands(mip, MW4, bi2, bw2, q0);
+            r += (C3[0] - r) * lw; g += (C3[1] - g) * lw; b += (C3[2] - b) * lw;
+          }
+          if (na) { r = r * a + full[o] * na; g = g * a + full[o + 1] * na; b = b * a + full[o + 2] * na; }
         }
-        else if (bi) {                                      // Prism: the 5 bands (see layout)
-          const q = q0 * 5;
-          r = (src[bi[q]] + src[bi[q + 1]]) * .5; g = (src[bi[q + 1] + 1] + src[bi[q + 2] + 1] + src[bi[q + 3] + 1]) * .3333; b = (src[bi[q + 3] + 2] + src[bi[q + 4] + 2]) * .5;
-        } else {                                            // the rim: bent, R/G/B a little apart
-          const x = p % W, y = (p / W) | 0;
-          r = bs(x + ux * .86, y + uy * .86, 0); g = bs(x + ux * .93, y + uy * .93, 1); b = bs(x + ux, y + uy, 2);
-        }
-        if (na) { r = r * a + src[o] * na; g = g * a + src[o + 1] * na; b = b * a + src[o + 2] * na; }
-        const L = .213 * r + .715 * g + .072 * b;           // a little more colour and light
-        r = (L + (r - L) * sat) * lit + add; g = (L + (g - L) * sat) * lit + add; b = (L + (b - L) * sat) * lit + add;
-        if (tint) { r = r * keep + 8 * tint; g = g * keep + 10 * tint; b = b * keep + 26 * tint; }
         if (dim !== 1) { r *= dim; g *= dim; b *= dim; }
-        const q = sp[p] * spA;
-        if (q) { r += q * (255 - r) / 255; g += q * (255 - g) / 255; b += q * (255 - b) / 255; }   // specular, screen
         d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = al ? al[p] : 255;
       }
       s.x.putImageData(out, 0, 0);
@@ -2881,7 +3184,7 @@
 
     // the loop: only while a lensed surface is on screen and the page is shown; ~30 frames a second
     const shown = new Set();
-    let raf = 0, last = 0, live = true, costs = [];
+    let raf = 0, last = 0, live = true, costs = [], fr = 0;
     const run = () => { if (!raf && live && shown.size && !document.hidden && !(U && U.busy)) raf = requestAnimationFrame(frame); };
     function frame(t) {
       raf = 0;
@@ -2891,7 +3194,8 @@
       last = t;
       const t0 = performance.now();
       let any = false;
-      try { for (const s of S) if (draw(s, t)) { any = true; if (!s.seen) { s.seen = true; frameCheck('refract-' + s.el.id, judge); } } }
+      fr++;
+      try { for (const s of S) if ((!s.half || fr & 1) && draw(s, t)) { any = true; if (!s.seen) { s.seen = true; frameCheck('refract-' + s.el.id, judge); } } }
       catch (e) { stop(); return; }                         // e.g. a wallpaper the page can't read: frosted / #lite instead
       if (any) { costs.push(performance.now() - t0); if (costs.length > 60) costs.shift(); }
       stats.drawMs = costs.length ? +(costs.reduce((a, b) => a + b) / costs.length).toFixed(2) : 0;
@@ -3627,6 +3931,79 @@
     #form.ag-mat::before, .edu-slab::before { animation: none; }
     #ag-float.ag-on > .ag-rim { animation: none; opacity: .9; }
     html.lq :is(button, .chip, .btn):not(:disabled):active::before { scale: 1; }
+  }
+</style>
+<style id="pr-css">
+  /* =================== Prism as perfectly clear glass (the "real liquid glass" script, 2a' and 5) ===================
+     The link box, Download, the entrance slab and the prism tile over the title are one material: a block of clear
+     glass whose middle shows what is behind it untouched (no frost, no tint, no extra colour) and whose edge band
+     folds it hard, with a thin colour fringe only at the folds. Their rim is one light hairline, a little brighter where
+     the light is; no rainbow rim, no glow, at most a very faint shadow. Words on the clear glass carry their own soft
+     shadow instead of a panel-wide tint. Only transform / opacity animate; nothing loops. */
+  html.ag-prism :is(#go, #dl, #form, .edu-slab) { --ag-rb: 0 0 0 0 transparent; }   /* no rainbow rim */
+
+  /* ---------- the link box ---------- */
+  html.ag-prism #form.lg-host::after, html.ag-prism #form.lg-host.ag-bright::after { background: none; box-shadow: none; }
+  html.lg-lens.ag-prism #form.lg-host::after { -webkit-backdrop-filter: var(--lg-bf, none); backdrop-filter: var(--lg-bf, none); }
+  html.ag-prism #form, html.ag-prism #form:hover { box-shadow: 0 10px 26px -16px rgba(0,0,12,.42); }
+  html.ag-prism #form:focus-within { box-shadow: 0 0 0 2px rgba(10,132,255,.6), 0 10px 26px -16px rgba(0,0,12,.42); }
+  html.ag-prism #form::before { padding: 1px; opacity: 1;   /* brightest on the side facing the light (--ag-cx / --ag-cy) */
+    background: linear-gradient(146deg, rgba(255,255,255,.55), rgba(255,255,255,.42) 28%, rgba(255,255,255,.35) 72%, rgba(255,255,255,.45));
+    background: linear-gradient(calc(atan2(var(--ag-cy), var(--ag-cx)) - 90deg), rgba(255,255,255,.55), rgba(255,255,255,.42) 28%, rgba(255,255,255,.35) 72%, rgba(255,255,255,.45)); }
+  /* the typed link and the placeholder: a soft dark halo hugging the glyphs (a few tight shadows add up to a scrim the
+     size of the word), so they read even over big white shapes seen through the clear glass. A text field clips its
+     text to its content box, so that box is made roomier around the line (the same outer size and text position:
+     less padding, a taller line, the start pushed in by text-indent) and the halo stays within ~7px: no hard edge. */
+  html.ag-prism #url { padding: 4px 12px 4px 6px; line-height: 36px; text-indent: 10px;
+    text-shadow: 0 0 1px #000, 0 0 2px rgba(0,0,0,.9), 0 0 4px rgba(0,0,0,.8), 0 0 7px rgba(0,0,0,.55); }
+  html.ag-prism #url::placeholder { color: rgba(255,255,255,.92); font-weight: 500; line-height: 36px;
+    text-shadow: 0 0 1px #000, 0 0 2px rgba(0,0,0,.95), 0 0 4px rgba(0,0,0,.85), 0 0 7px rgba(0,0,0,.65); }
+  /* Paste: a faint see-through fill with a hairline; Fetch and Download keep their action tint, lighter, so the fold shows */
+  html.ag-prism #paste, html.ag-prism #paste:hover { background: rgba(255,255,255,.07); text-shadow: 0 1px 2px rgba(0,0,0,.8), 0 0 4px rgba(0,0,0,.7), 0 0 12px rgba(0,0,0,.55);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.34), inset 0 1px 0 rgba(255,255,255,.14); }
+  html.ag-prism #paste:hover { background: rgba(255,255,255,.13); }
+  html.ag-prism :is(#go, #dl, #go:hover, #dl:hover) { text-shadow: 0 1px 2px rgba(0,0,0,.7), 0 0 4px rgba(0,0,0,.5), 0 0 12px rgba(0,0,0,.4);
+    background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,0) 50%),
+                linear-gradient(120deg, rgba(0,96,122,.5), rgba(80,46,160,.48) 55%, rgba(140,0,110,.5)); }
+  html.ag-prism :is(#go, #dl), html.ag-prism :is(#go, #dl):hover {
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.44), inset 0 1px 0 rgba(255,255,255,.22), 0 6px 16px -10px rgba(0,0,20,.5); }
+  html.ag-prism :is(#go, #dl):hover { background: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,0) 50%),
+                linear-gradient(120deg, rgba(0,96,122,.58), rgba(80,46,160,.56) 55%, rgba(140,0,110,.58)); }
+
+  /* ---------- the entrance slab: clear (the page-wide dimming layer behind it keeps the clock readable) ---------- */
+  html.ag-prism .edu-slab:not(.edu-frost) { background: none; box-shadow: 0 30px 70px -36px rgba(0,0,24,.45); }
+  html.ag-prism .edu-slab:not(.edu-frost)::before { padding: 1px;
+    background: linear-gradient(150deg, rgba(255,255,255,.55), rgba(255,255,255,.42) 26%, rgba(255,255,255,.35) 72%, rgba(255,255,255,.46)); }
+  html.ag-prism .edu-slab:not(.edu-frost)::after { display: none; }
+  /* the clock and date on the clear slab: their own tight dark halo (no panel tint), so they read over a bright
+     backdrop too (big white words, a lit sky) */
+  html.ag-prism .edu-slab:not(.edu-frost) .edu-time {
+    text-shadow: 0 0 1px rgba(0,0,8,.9), 0 0 2px rgba(0,0,8,.85), 0 0 5px rgba(0,0,8,.75), 0 0 11px rgba(0,0,12,.6), 0 0 22px rgba(0,0,16,.5), 0 0 40px rgba(0,0,16,.35); }
+  html.ag-prism .edu-slab:not(.edu-frost) .edu-date {
+    text-shadow: 0 0 1px rgba(0,0,8,.85), 0 0 3px rgba(0,0,8,.75), 0 0 7px rgba(0,0,12,.6), 0 0 14px rgba(0,0,16,.45); }
+
+  /* ---------- the prism tile over the title (decorative; built by the script) ---------- */
+  #pr-tile { display: none; position: absolute; left: 0; top: 0; z-index: 30; pointer-events: auto; touch-action: none; cursor: grab;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+    will-change: transform; contain: layout paint; }
+  html:is(.lg-lens, .lg-refract) #pr-tile:not(.pr-wait) { display: block; animation: pr-in .5s .3s ease-out both; }
+  @keyframes pr-in { from { opacity: 0; } to { opacity: 1; } }
+  #pr-tile.pr-held { cursor: grabbing; }
+  html.lg-lens #pr-tile { -webkit-backdrop-filter: var(--lg-bf, none); backdrop-filter: var(--lg-bf, none); }
+  #pr-tile > .pr-rim { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+  #pr-tile > .pr-rc { pointer-events: none; }
+
+  /* ---------- less motion: it doesn't fade in; less transparency / more contrast: no decorative glass at all, and the
+     link box gets a frosted, readable layer back ---------- */
+  @media (prefers-reduced-motion: reduce) { #pr-tile { animation: none !important; } }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { #pr-tile { display: none !important; } }
+  /* (the page's own less-transparency rule hides every .glass::after, the link box's glass layer included: this one
+     brings it back as a frosted, near-solid layer, so the link box reads as a box and its words stay readable) */
+  @media (prefers-reduced-transparency: reduce) {
+    html.ag-prism #form.lg-host::after { opacity: 1 !important;
+      background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 45%), rgba(14,16,32,.86) !important;
+      -webkit-backdrop-filter: blur(16px) saturate(120%) !important; backdrop-filter: blur(16px) saturate(120%) !important; }
+    html.ag-prism #form .lg-rc { display: none; }
   }
 </style>
 <script>
