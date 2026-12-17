@@ -64,6 +64,57 @@ def _port_in_use(port):
 
 
 # Two copies must never share the work folder: a second copy would empty it (below) while the first is using it,
+@app.route("/convert", methods=["POST"])
+async def convert():
+    """Convert media files to different formats."""
+    from quart import request, send_file
+    import subprocess, tempfile, os, uuid
+    
+    data = await request.get_json()
+    if not data or 'url' not in data or 'format' not in data:
+        return {"error": "Need 'url' and 'format' (mp3, mp4, opus, webm)"}, 400
+    
+    url = data['url']
+    fmt = data['format'].lower()
+    valid_formats = {'mp3', 'mp4', 'opus', 'webm'}
+    if fmt not in valid_formats:
+        return {"error": f"Format must be one of: {valid_formats}"}, 400
+    
+    # Download to temp file
+    tmp_in = tempfile.mktemp(suffix=f".{fmt}")
+    tmp_out = tempfile.mktemp(suffix=f".{fmt}")
+    
+    try:
+        # yt-dlp download (reuse existing logic)
+        cmd = ["yt-dlp", "-f", "best", "-o", tmp_in, url]
+        proc = await asyncio.create_subprocess_exec(*cmd)
+        await proc.wait()
+        if proc.returncode != 0 or not os.path.exists(tmp_in):
+            return {"error": "Download failed"}, 500
+        
+        # FFmpeg convert
+        if fmt == 'mp3':
+            vcodec, acodec = 'none', 'libmp3lame'
+        elif fmt == 'opus':
+            vcodec, acodec = 'none', 'libopus'
+        elif fmt == 'mp4':
+            vcodec, acodec = 'libx264', 'aac'
+        else:  # webm
+            vcodec, acodec = 'libvpx-vp9', 'libopus'
+        
+        cmd = ["ffmpeg", "-i", tmp_in, "-c:v", vcodec, "-c:a", acodec, tmp_out]
+        proc = await asyncio.create_subprocess_exec(*cmd)
+        await proc.wait()
+        
+        if proc.returncode != 0 or not os.path.exists(tmp_out):
+            return {"error": "Conversion failed"}, 500
+        
+        return await send_file(tmp_out, as_attachment=True, download_name=f"converted.{fmt}")
+    
+    finally:
+        for f in (tmp_in, tmp_out):
+            if os.path.exists(f):
+                os.remove(f)
 # and every lookup and download running at that moment would then fail. So a second copy stops here, untouched.
 if __name__ == "__main__" and _port_in_use(PORT):
     print("Another errordownloads server is already running on port %d. Not starting a second one." % PORT,
@@ -4226,7 +4277,7 @@ if __name__ == "__main__":
     finally:
         with lock:
             for j in jobs.values():
-                kill_tree(j["proc"])
+              kill_tree(j["proc"])
                 if j["conv"]:
                     kill_tree(j["conv"]["proc"])
             for j in info_jobs.values():
