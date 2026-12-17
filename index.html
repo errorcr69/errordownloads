@@ -359,6 +359,28 @@
 </style>
 </head>
 <body>
+<script>
+// Every box (styles in #eb-css): the glass level for this device, set on <html> before anything is drawn.
+//   live (real backdrop blur) everywhere, except: Samsung Internet -> im (its live blur froze it: an imitation, never a
+//   real backdrop filter); weak devices (2 GB / 2 cores or less) -> tint; Data Saver, less transparency, more contrast
+//   -> off (the page's own solid / outlined panels). A phone that stepped down earlier in this tab session (the frame
+//   watchdog in the "every box" script) starts on that step. ?eb=live|l1|im|tint|off previews a level (no watchdog).
+(() => {
+  const root = document.documentElement, mm = q => matchMedia(q).matches, ua = navigator.userAgent, conn = navigator.connection || {};
+  const sam = /SamsungBrowser/i.test(ua), order = ['live', 'l1', 'im', 'tint'];
+  let pin = new URLSearchParams(location.search).get('eb'), kept = null;
+  if (!/^(live|l1|im|tint|off)$/.test(pin || '')) pin = null;
+  try { kept = sessionStorage.getItem('eb-step'); } catch (e) {}
+  let level = mm('(prefers-reduced-transparency: reduce)') || mm('(prefers-contrast: more)') || conn.saveData ? 'off'
+    : (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 ? 'tint' : sam ? 'im' : 'live';
+  if (level !== 'off' && order.indexOf(kept) > order.indexOf(level)) level = kept;
+  if (pin) level = sam && (pin === 'live' || pin === 'l1') ? 'im' : pin;
+  if (sam) root.classList.add('eb-sam');
+  if (level !== 'off') root.classList.add('eb', level === 'l1' ? 'eb-live' : 'eb-' + level);
+  if (level === 'l1') root.classList.add('eb-l1');
+  window.ebGlass = { level, pinned: !!pin, sam, steps: [] };
+})();
+</script>
 <div id="scene"></div>
 <canvas id="fx"></canvas>
 <a id="credit" class="hidden" target="_blank" rel="noopener"></a>
@@ -384,9 +406,10 @@
      (Samsung Internet could freeze or stop scrolling). No whole-page filters, no live blur behind panels. */
   @media (pointer: coarse), (max-width: 820px) {
     html, body { overscroll-behavior-y: auto; touch-action: pan-x pan-y; }
-    .glass, .msg, #credit, form, .ch-msg, .tag, .chip, button {
+    /* (only where the "every box" level has no live blur: Samsung Internet, weak devices, a phone that stepped down) */
+    html:not(.eb-live) :is(.glass, .msg, #credit, form, .ch-msg, .tag, .chip, button) {
       -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-    .glass { background: radial-gradient(120% 120% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.12), transparent 50%), linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 40%), rgba(12,14,28,.74) !important; }
+    html:not(.eb-live) .glass { background: radial-gradient(120% 120% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.12), transparent 50%), linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 40%), rgba(12,14,28,.74) !important; }
     #scene .blob { filter: blur(40px); }
     #scene .layer { will-change: auto; animation: none; }
   }
@@ -1081,6 +1104,7 @@
     const cleanup = () => {
       if (cleaned) return; cleaned = true;
       layer.style.opacity = '1';
+      if (layer.parentNode !== scene) return;   // a newer wallpaper already finished and removed this one (a busy phone)
       while (scene.firstElementChild !== layer) scene.firstElementChild.remove();
     };
     layer.addEventListener('transitionend', e => { if (e.target === layer && e.propertyName === 'opacity') cleanup(); });
@@ -2291,10 +2315,12 @@
 //                Fetch / Download buttons.
 //       refract  iPhone, iPad, Safari and other phones: the same lens, drawn into a small canvas behind the link box and
 //                the Download button from the page's own wallpaper (no url() backdrop-filter needed, so it works in WebKit).
-//       plain    everything else: frosted glass (computers) or the #lite panels (phones).
+//       plain    everything else, and weak devices: frosted glass (computers) or the #lite panels (phones).
 //       solid    Data Saver / "reduce transparency": solid, easy-to-read panels.
-//     A lens level is watched for 60 frames each time a new surface gets it; if the page can't stay smooth the biggest
-//     surface goes back to frosted first, then the whole level steps down to plain.
+//     A lens level is watched for 60 frames each time a new surface gets it (and every 20 s); if the page can't stay
+//     smooth the Prism eases (fewer colour bands; on phones also a lower canvas resolution and ~20 drawings a second)
+//     but stays live for the whole visit. Less transparency / more contrast and Data Saver never get it (solid), nor
+//     does Samsung Internet, nor weak devices (2 GB / 2 cores: the plain level, no tile, a frosted entrance).
 //  2. The lens maths, shared by both lens levels: over the curved edge (the bezel) of a thick convex glass slab a straight-
 //     down view ray bends by Snell's law and lands further in, so what's behind is magnified at the rim while the flat
 //     middle stays undistorted. Worked out once per size and cached.
@@ -2328,10 +2354,13 @@
   const desk = mm('(hover: hover) and (pointer: fine) and (min-width: 821px)');
   const phone = mm('(pointer: coarse), (max-width: 820px)');                 // the same test as #lite
   const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
-  const canLens = !ios && !safari && brands.some(b => /Chrom/.test(b.brand)) && CSS.supports('backdrop-filter', 'url(#lens)');
+  const canLens = !ios && !safari && !/SamsungBrowser/.test(ua) && brands.some(b => /Chrom/.test(b.brand)) && CSS.supports('backdrop-filter', 'url(#lens)');
   const canvasOK = (() => { try { return !!document.createElement('canvas').getContext('2d'); } catch (e) { return false; } })();
   // never Samsung Internet: live glass made it freeze (see #lite)
+  // weak devices (2 GB / 2 cores or less): no Prism at all (it redraws for the whole visit), the plain level instead
+  const weak = (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2;
   let tier = mm('(prefers-reduced-transparency: reduce)') || mm('(prefers-contrast: more)') || conn.saveData ? 'solid'
+           : weak ? 'plain'
            : canLens && desk ? 'lens'
            : (ios || safari || phone) && canvasOK && !/SamsungBrowser/.test(ua) ? 'refract' : 'plain';
   if (/^(lens|refract|frost|solid|plain)$/.test(pick || '')) tier = pick === 'lens' && !canLens ? 'plain' : pick;
@@ -2341,7 +2370,7 @@
   // the glass unlock entrance (see #ed-unlock-css): its slab gets this level's lens, or frosted glass on other levels
   // and on weak devices (2 GB / 2 cores or less)
   const U = window.edUnlock && !window.edUnlock.done ? window.edUnlock : null;
-  if (U && (tier !== 'lens' && tier !== 'refract' || (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2)) {
+  if (U && (tier !== 'lens' && tier !== 'refract' || weak)) {
     U.frost(); stats.intro = 'frost';
   }
   const intro = U && !U.frozen ? U : null;
@@ -2370,19 +2399,31 @@
   for (let i = 0; i <= N; i++) prof[i] /= profMax;          // 0..1; the shift in px is profMax x bezel width
   stats.lens = { depth: DEPTH, maxSlope: MAXSLOPE, shiftPerBezel: +profMax.toFixed(3) };
   const pf = x => { const f = Math.min(N, Math.max(0, x * N - .5)), i = f | 0, a = f - i; return prof[i] * (1 - a) + prof[Math.min(N, i + 1)] * a; };
-  // 2a'. Prism: a thick block of perfectly clear glass whose edge is a steep ramp. The middle is flat (no shift, no
-  //      blur, no tint: what is behind passes straight through). Only the edge band (BAND, 22% of the short side)
-  //      bends, and hard: the inward shift (in band widths) is S(x) = SM (1 - x)^3 with SM = 2.2, more than twice the
-  //      band. Where a view ray lands, x + S(x), runs backwards over the outer ~60% of the band (S' < -1): that strip
-  //      (about 13% of the tile) shows what lies 0.74..2.2 band widths in (up to about half the tile), mirrored and
-  //      squeezed along the edge (a letter crossing the edge folds back into an upside-down copy hugging it), then a
-  //      caustic line, then a short, mildly magnified ramp (about 1.5x) that flattens into the clear middle, so a
-  //      letter in the middle stays whole. Each colour band of the split bends by a slightly different share of the
-  //      shift (a small spread), so colour appears only where the shift changes fast, i.e. at the folds: a thin warm
-  //      fringe on one side of a folded shape, a cool one on the other; nothing in the flat middle.
-  const PP = 3, SM = 2.2, BAND = .22, SPREAD = .14;
-  const ppf = x => Math.pow(1 - Math.min(1, Math.max(0, x)), PP);
-  stats.prism = { power: PP, reach: SM, band: BAND, spread: SPREAD, bands: 5 };
+  // 2a'. Prism (fitted to the "Prism Warp" reel, frame by frame: the frames of the tile resting on its "m", the frame of
+  //      a letter crossing its bottom edge and the frame of the "s" folded at its left edge): a block of perfectly
+  //      clear glass whose edge folds back like a mirror. The middle is flat (no shift, no blur, no tint: what is behind
+  //      passes straight through). Only the edge band bends: b = BAND (22%) of the short side. A pixel x = t / b into
+  //      the band (t: its depth in from the edge) shows the spot x + S(x) band widths in, with
+  //        S(x) = (1 + FK) * ramp(XF - x),   XF = 1 - FW,
+  //        ramp(z) = 0 (z <= -FW), (z + FW)^2 / (4 FW) (|z| < FW), z (z >= FW)     (FW = .08, FK = .75)
+  //      Beyond the fold line (x > XF + FW = 1) nothing moves. Between it and the rim (the outer XF = 92% of the band,
+  //      about 20% of the tile) the glass is a mirror: a pixel shows what lies as far inside the fold line as it is
+  //      outside it, magnified 1 / FK (1.33x), so a letter crossing the edge comes back as ONE upside-down copy hugging
+  //      it, its strokes running on through the fold (a stem turns into a "U", a side's "d" into a "b"). The fold
+  //      itself is a short rounded turn (2 FW = 16% of the band) rather than a sharp crease, so it has no seam, and it
+  //      is narrow, so a stroke lying along it is only a thin line there, never a smeared white block. "In" (see
+  //      field(), co): on the sides straight in, along the edge's own normal (BS = 0: a row of letters crossing a
+  //      side comes back as a mirrored row of the same height); on the top and bottom edges turned most of the way
+  //      (BT = 30%) towards the shape's core (the centre of a square, the nearest point of a long box's middle line),
+  //      so the legs of a letter folding there fan out a little like the reel's "m"; between them round the corners.
+  //      Each colour band of the split bends by its own share of the shift (red most, blue least: spread -9%), so
+  //      colour appears only in the folded copy (none at all in the flat middle): a thin warm / cool fringe on its
+  //      strokes, growing a little towards the rim.
+  const BAND = .22, FW = .08, FK = .75, XF = 1 - FW, SPREAD = -.09, BS = 0, BT = .3;
+  const SM = (1 + FK) * XF;                                  // the largest shift (at the rim), in band widths
+  const ramp = z => z <= -FW ? 0 : z >= FW ? z : (z + FW) * (z + FW) / (4 * FW);
+  const ppf = x => (1 + FK) * ramp(XF - Math.min(1, Math.max(0, x))) / SM;   // 0..1 of the largest shift
+  stats.prism = { fold: XF, round: FW, mirror: FK, reach: +SM.toFixed(3), band: BAND, spread: SPREAD, side: BS, top: BT, bands: 5 };
   // 2b. the field of one rounded rectangle: for every pixel (sc pixels per CSS px) the distance in from the edge
   //     (signed distance field) and the outward normal. Pixels just outside the shape carry the rim value (the
   //     corners' anti-aliased pixels would otherwise jump from no shift to the full shift and tear).
@@ -2390,14 +2431,11 @@
   //     edge faces the light (top-left), faint on the opposite edge, only near the outer rim.
   const Lx = -.55, Ly = -.835;
   //     pn: corners as a superellipse |x|^pn + |y|^pn = r^pn (a continuous-curvature "squircle" corner), else round.
-  //     an: the side edges' share of the pull (the tile: its left and right edges only smear, see 5.); 0 = the same
-  //     all round. With an, the pull is worked out per axis: the up / down pull from the depth below the top or above
-  //     the bottom straight edge, the sideways pull (times an) from the depth in from the side edges, so the bottom
-  //     fold is one even strip right into the corners (the corner curve only cuts it off): a letter near a corner
-  //     folds straight down with the rest of the line, as one copy, instead of being pulled out diagonally.
-  //     at: the top edge's share of the pull (the tile: its top band reaches less far in, so the letters' tall strokes
-  //     below it are not folded up into it); 1 = the same as the others.
-  function field(w, h, r, b, sc, W, H, fn, pr, pn, an, at) {
+  //     co: the Prism's pull direction (see 2a'): the edge's own inward normal (taken from an outline whose corners are
+  //     at least the band deep, so it turns smoothly all through the band even on a box with tight corners), turned
+  //     towards the shape's core (a square's centre, the middle line of a long box): BT of the way on the top and
+  //     bottom edges, BS on the sides, smoothly between them round the corners.
+  function field(w, h, r, b, sc, W, H, fn, pr, pn, co) {
     const P = pr || pf;
     const hx = w / 2, hy = h / 2, ix = hx - r, iy = hy - r;
     for (let j = 0; j < H; j++) {
@@ -2414,25 +2452,39 @@
         else { dist = qy - r; nx = 0; ny = 1; }
         if (px < 0) nx = -nx;
         if (py < 0) ny = -ny;
+        if (co) {
+          let ux = nx, uy = ny;
+          const rr = Math.min(b * 1.05, hx, hy);
+          if (r < rr) {   // tight corners: the normal of the same box with corners the band deep (no kink inside the band)
+            const jx = Math.abs(px) - (hx - rr), jy = Math.abs(py) - (hy - rr);
+            if (jx > 0 && jy > 0) { const l = Math.hypot(jx, jy); ux = jx / l; uy = jy / l; }
+            else if (jx > jy) { ux = 1; uy = 0; } else { ux = 0; uy = 1; }
+            if (px < 0) ux = -ux;
+            if (py < 0) uy = -uy;
+          }
+          const cm = Math.min(hx, hy), cx = hx - cm, cy = hy - cm;
+          const ex = px - Math.max(-cx, Math.min(cx, px)), ey = py - Math.max(-cy, Math.min(cy, py)), el = Math.hypot(ex, ey);
+          if (el > 1e-6) {
+            const be = BS + (BT - BS) * uy * uy;
+            ux += (ex / el - ux) * be; uy += (ey / el - uy) * be;
+            const l = Math.hypot(ux, uy);
+            if (l > 1e-6) { nx = ux / l; ny = uy / l; }
+          }
+        }
         const t = Math.max(0, -dist);                       // px in from the edge
         if (t >= b) { fn(j * W + i, i, j, 0, nx, ny, 0); continue; }
         const x = t / b, lit = nx * Lx + ny * Ly;
         const s = (Math.pow(Math.max(0, lit), 3) * .95 + Math.pow(Math.max(0, -lit), 3) * .3) * Math.pow(1 - x, 2.2) + .12 * Math.pow(1 - x, 10);
-        if (!an) { fn(j * W + i, i, j, P(x), nx, ny, s, x); continue; }
-        const tv = hy - Math.abs(py), th = hx - Math.abs(px);
-        const mv = tv < b ? P(Math.max(0, tv) / b) * (py < 0 && at ? at : 1) : 0, mh = th < b ? P(Math.max(0, th) / b) * an : 0, mx = Math.max(mv, mh);
-        if (!mx) { fn(j * W + i, i, j, 0, nx, ny, s, x); continue; }
-        fn(j * W + i, i, j, mx, Math.sign(px) * mh / mx, Math.sign(py) * mv / mx, s, x);
+        fn(j * W + i, i, j, P(x), nx, ny, s, x);
       }
     }
   }
   const shape = (el, prism) => {
     const w = el.offsetWidth, h = el.offsetHeight;
     const r = Math.min(el.prR || parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
-    if (prism) {   // the edge band: BAND of the short side; the pull at the edge is SM band widths
-      const m = Math.min(w, h), thick = Math.max(0, Math.min(1, (m - 40) / 420));
-      const b = Math.round(Math.max(9, Math.min(80, m * BAND)));
-      return { w, h, r, b, shift: (SM + .15 * thick) * b, prof: ppf, spread: SPREAD, thick, pn: el.prN || 0, an: el.prA || 0, at: el.prT || 0 };
+    if (prism) {   // the edge band: BAND of the short side; the pull at the edge is SM band widths, towards the core
+      const b = Math.round(Math.max(9, Math.min(80, Math.min(w, h) * BAND)));
+      return { w, h, r, b, shift: SM * b, prof: ppf, spread: SPREAD, pn: el.prN || 0, co: 1 };
     }
     const b = Math.round(Math.max(14, Math.min(44, Math.min(w, h) * .5)));    // the bezel: a thick, rounded rim (a pill: all rim)
     return { w, h, r, b, shift: profMax * b };              // shift: the largest inward shift in px (at the outer edge)
@@ -2478,20 +2530,25 @@
   }
   const idle = window.requestIdleCallback ? f => requestIdleCallback(f, { timeout: 300 }) : f => setTimeout(f, 30);
   // the entrance slab's quick check: 8 frames once its lens shows; slower than `limit` ms a frame (or `cost` says the
-  // drawing itself is too slow) -> frosted for the rest of the entrance
-  function introProbe(limit, cost) {
-    if (pick === tier) return;                              // ?glass=... keeps the lens on, for testing
-    const gaps = []; let last = 0;
-    const tick = t => {
-      if (intro.frozen) return;
-      if (last) gaps.push(t - last);
-      last = t;
-      if (gaps.length < 8) { requestAnimationFrame(tick); return; }
-      gaps.sort((a, b) => a - b);
-      stats.introFrameMs = +gaps[4].toFixed(1);
-      if (gaps[4] > limit || (cost && cost() > 10)) { intro.frost(); stats.intro = 'frost (slow)'; }
+  // drawing itself is too slow) -> slow(step) eases the slab's Prism (cheaper, never off), then it is checked again;
+  // two steps at most
+  function introProbe(limit, cost, slow) {
+    if (pick === tier) return;                              // ?glass=... keeps the lens as it is, for testing
+    let n = 0;
+    const probe = () => {
+      const gaps = []; let last = 0;
+      const tick = t => {
+        if (intro.frozen || intro.done) return;
+        if (last) gaps.push(t - last);
+        last = t;
+        if (gaps.length < 8) { requestAnimationFrame(tick); return; }
+        gaps.sort((a, b) => a - b);
+        stats.introFrameMs = +gaps[4].toFixed(1);
+        if ((gaps[4] > limit || (cost && cost() > 10)) && n < 2) { slow(++n); stats.intro = 'eased ' + n; probe(); }
+      };
+      requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    probe();
   }
 
   // 5. One free-floating Prism tile (decorative): a small rounded-square block of the same clear glass, resting over the
@@ -2502,28 +2559,26 @@
   //    moves by itself (it only follows the pointer), so it is the same with less motion.
   //    Shape: straight sides and superellipse ("squircle") corners, |x|^4.2 + |y|^4.2 = r^4.2; the same curve cuts the
   //    tile (clip-path), draws its hairline rim (an SVG path) and shapes its lens (field()).
-  //    The title's letters are narrower than the edge band, so a full fold on the left / right edges would swallow a
-  //    whole letter where the word crosses them. Those two edges pull at a small share of the strength (SIDE): a
-  //    gentle stretch that keeps the letter; the bottom edge folds hard, as in the reel, and the top edge a little
-  //    less far in (its fold holds sky, not the tips of the tall letters under it). Its size follows the letters (as
-  //    in the reel, their x-height is about a third of the tile). At rest its left edge sits in the gap before the
-  //    last letters that fit in three quarters of it, its right band over the empty sky after the word, and its
-  //    bottom edge just far enough under the baseline that the letters stay whole above the line where the fold turns
-  //    while its bottom strip folds them back as one upside-down copy hugging the edge; always above the line below.
+  //    Every edge folds, the sides too (a row of letters crossing a side comes back mirrored, see 2a'). It rests the
+  //    way the reel's tile sits on its "m", sized so the title stays readable: the last letters that fit in its clear
+  //    middle (half its width; "ds") sit whole in it, centred, the letter before them is folded round against the
+  //    left rim, its right band is over the empty sky after the word, and its fold line (about 20% of the tile up
+  //    from its bottom edge, like the reel's) runs just under the baseline, so the letters stay whole above it while
+  //    the bottom strip brings their legs back as one upside-down copy hugging the edge; always above the line below.
   //    Dropped lower than that, it settles back up (it may pass over that line, it doesn't stay on it).
   const tile = (() => {
     if ((navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 || conn.saveData || /SamsungBrowser/.test(ua)) return null;
     const h1 = document.querySelector('main h1'), word = h1 && h1.querySelector('span'), form = document.getElementById('form');
     const sub = document.querySelector('main .sub');
     if (!h1 || !word || !form || !window.ResizeObserver) return null;
-    // its size follows the title's letters, as in the reel (the letters' x-height about a third of the tile, so the
-    // fold carries a big copy): 56 px on phones (31 px letters), ~85 px on computers (46 px letters)
+    // its size follows the title's letters: 2.35 times their size (73 px on phones for 31 px letters, 108 px on
+    // computers for 46 px), so the last two letters fit whole in its clear middle while every edge folds
     const fs0 = parseFloat(getComputedStyle(word).fontSize) || 40;
-    const T = Math.round(Math.max(56, Math.min(desk ? 112 : 96, fs0 * 1.85))), R = Math.round(T * .34), PN = 4.2, SIDE = .06;
+    const T = Math.round(Math.max(64, Math.min(desk ? 120 : 100, fs0 * 2.35))), R = Math.round(T * .34), PN = 4.2;
     const BW = Math.round(Math.max(9, T * BAND));
     const el = document.createElement('div');
     el.id = 'pr-tile'; el.className = 'pr-wait'; el.setAttribute('aria-hidden', 'true');
-    el.prR = R; el.prN = PN; el.prA = SIDE; el.prT = .6;
+    el.prR = R; el.prN = PN;
     el.style.width = el.style.height = T + 'px';
     const outline = ins => {                                  // the outline, ins px inside the edge, as points
       const pts = [], r = R - ins, lo = ins + r, hi = T - ins - r;
@@ -2570,11 +2625,13 @@
       const mt = cx.measureText(n.nodeValue), asc = mt.fontBoundingBoxAscent, dsc = mt.fontBoundingBoxDescent;
       rg.selectNodeContents(n); const lr = rg.getBoundingClientRect();
       if (asc > 0 && lr.height) base = lr.top + oy + (lr.height - asc - dsc) / 2 + asc;
-      for (let i = 1; i < n.length; i++) {
-        rg.setStart(n, i - 1); rg.setEnd(n, i); const a = rg.getBoundingClientRect();
-        rg.setStart(n, i); rg.setEnd(n, i + 1); const c = rg.getBoundingClientRect();
-        const gap = (a.right + c.left) / 2 + ox;
-        if (end - gap <= T * .75) { x = gap; break; }
+      // the last letters that fit its clear middle (half its width), centred in it
+      const L = n.length - 1;
+      rg.setStart(n, L); rg.setEnd(n, L + 1); const right = rg.getBoundingClientRect().right + ox;
+      for (let i = L; i >= 0; i--) {
+        rg.setStart(n, i); rg.setEnd(n, i + 1); const left = rg.getBoundingClientRect().left + ox;
+        if (right - left > T * .55) break;   // (letter boxes: their ink is a few px narrower)
+        x = (left + right) / 2 - T / 2;
       }
       return { x, base };
     };
@@ -2590,9 +2647,9 @@
         if (!wait) wait = setTimeout(() => { wait = 0; put(); }, 160);
         if (u === null) return;
       } else if (free) {
-        // the bottom edge low enough that the line where its fold turns (it reads 0.74 of the band in) lies just
-        // under the letters' feet, so neither the feet nor their anti-aliased edges get smeared along it
-        const p = rest(r.wb), y = clamp(p.base + BW * .92 - T, r.y0, r.yr), x = clamp(p.x, r.x0, r.x1);
+        // the bottom edge low enough that the fold line (XF of the band in) runs just under the letters' feet, so
+        // the letters stand whole on it and their stems run on, mirrored, into the copy below it
+        const p = rest(r.wb), y = clamp(p.base + BW * (XF - .04) - T, r.y0, r.yr), x = clamp(p.x, r.x0, r.x1);
         u = (x - r.x0) / ((r.x1 - r.x0) || 1); v = (y - r.y0) / ((r.y1 - r.y0) || 1);
       }
       at2(r.x0 + (r.x1 - r.x0) * u, Math.min(r.yr, r.y0 + (r.y1 - r.y0) * v));
@@ -2658,11 +2715,13 @@
     // one lens map per size: R/G = 128 + 127 x the inward shift (128 = none), B = specular rim. Big surfaces: half size.
     // inner: a control set into this glass (Fetch in the link box): its bump is added in (see bump()).
     function buildMap(g, inner) {
-      const sc = g.w * g.h > 160000 ? .5 : 1, W = Math.max(2, Math.round(g.w * sc)), H = Math.max(2, Math.round(g.h * sc));
+      // at the screen's own density for the Prism's small surfaces (its folds are steep: a map scaled up 2x would step)
+      const dpr = Math.min(2, Math.max(1, devicePixelRatio || 1));
+      const sc = g.w * g.h > 160000 ? .5 : g.prof && g.w * g.h * dpr * dpr <= 160000 ? dpr : 1, W = Math.max(2, Math.round(g.w * sc)), H = Math.max(2, Math.round(g.h * sc));
       const c = document.createElement('canvas'); c.width = W; c.height = H;
       const x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
       const dx = new Float32Array(W * H), dy = new Float32Array(W * H), sp = new Float32Array(W * H);
-      field(g.w, g.h, g.r, g.b, sc, W, H, (k, i, j, m, nx, ny, s) => { dx[k] = -nx * m * g.shift; dy[k] = -ny * m * g.shift; sp[k] = s; }, g.prof, g.pn, g.an, g.at);
+      field(g.w, g.h, g.r, g.b, sc, W, H, (k, i, j, m, nx, ny, s) => { dx[k] = -nx * m * g.shift; dy[k] = -ny * m * g.shift; sp[k] = s; }, g.prof, g.pn, g.co);
       if (inner) bump(inner, sc, W, H, (o, ax, ay, s) => { dx[o] += ax; dy[o] += ay; sp[o] = Math.max(sp[o], s * .8); });
       const k1 = 127 / g.shift;
       for (let k = 0, q = 0; k < W * H; k++, q += 4) {
@@ -2681,11 +2740,12 @@
     // flat middle) the picture is exactly as it was: no blur, no tint, no extra colour or light. Where the shift
     // changes fast (the folds) the copies drift a few px apart into a thin smooth fringe. No specular glow: the rim
     // is a hairline drawn by CSS (#pr-css).
-    const BANDS5 = [[1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1]];
-    const bandK = (spread, n) => Array.from({ length: n }, (b, i) => 1 + spread * (i / (n - 1) - .5));
+    // Eased (a device that can't keep up, see judge()): 3 bands (red, green, blue), then 1 (the fold without its fringe).
+    const BANDS5 = [[1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1]], BANDS3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], BANDS1 = [[1, 1, 1]];
+    const bandK = (spread, n) => Array.from({ length: n }, (b, i) => n < 2 ? 1 : 1 + spread * (i / (n - 1) - .5));
     const NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('lens').ownerSVGElement;
     const mk = (tag, at, parent) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); parent.appendChild(e); return e; };
-    function makeFilter(id, blur, disperse, spread) {
+    function makeFilter(id, blur, disperse, spread, nb) {
       const f = document.getElementById(id) || mk('filter', { id }, svg);
       f.replaceChildren();
       for (const [k, v] of Object.entries({ filterUnits: 'userSpaceOnUse', x: 0, y: 0, width: 1, height: 1, 'color-interpolation-filters': 'sRGB' })) f.setAttribute(k, v);
@@ -2697,7 +2757,7 @@
       const dmap = res => mk('feDisplacementMap', { in: prism ? 'SourceGraphic' : 'soft', in2: 'map', xChannelSelector: 'R', yChannelSelector: 'G', result: res }, f);
       let dm, ks = FR;
       if (prism) {
-        const BANDS = BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0));
+        const BANDS = nb === 1 ? BANDS1 : nb === 3 ? BANDS3 : BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0));
         ks = bandK(spread || SPREAD, BANDS.length);
         dm = BANDS.map((b, i) => dmap('d' + i));
         BANDS.forEach((b, i) => {
@@ -2705,7 +2765,7 @@
           mk('feColorMatrix', { in: 'd' + i, type: 'matrix', values: v[0] + ' 0 0 0 0 0 ' + v[1] + ' 0 0 0 0 0 ' + v[2] + ' 0 0 0 0 0 1 0', result: 'c' + i }, f);
           if (i) mk('feComposite', { in: i > 1 ? 'a' + (i - 1) : 'c0', in2: 'c' + i, operator: 'arithmetic', k2: 1, k3: 1, result: i === BANDS.length - 1 ? 'rgb' : 'a' + i }, f);
         });
-        return { f, im, dm, ks, spec: null, amp: 1, shift: 0 };
+        return { f, im, dm, ks, spec: null, amp: 1, shift: 0, nb: BANDS.length, spread: spread || SPREAD };
       } else if (disperse) {
         dm = ['R', 'G', 'B'].map(c => dmap('d' + c));
         const only = { R: '1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0', G: '0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0', B: '0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0' };
@@ -2755,7 +2815,7 @@
       const el = document.querySelector(sel);
       if (!el) continue;
       el.classList.add(cls);
-      surfaces.push({ el, id, cls, key: '', big: false, seen: false, off: false, prism: kind === 'prism', blur, kind,
+      surfaces.push({ el, id, cls, key: '', seen: false, off: false, prism: kind === 'prism', blur, kind,
                       inner: sel === '#form' ? document.getElementById('go') : null, parts: makeFilter(id, blur, kind) });
     }
     stats.surfaces = surfaces.length;
@@ -2764,20 +2824,26 @@
     // glass until the map is decoded, then it bends what's behind it
     if (intro) {
       const el = intro.slab, g = shape(el, true);
-      g.b = Math.round(intro.bezel * 1.3); g.shift = (SM + .15 * g.thick) * g.b;   // Prism: a wide edge band on the big slab
+      g.b = Math.round(intro.bezel * 1.3); g.shift = SM * g.b;   // Prism: a wide edge band on the big slab
       if (g.w && g.h) {
-        const parts = makeFilter('lens-intro', 0, 'prism', g.spread), t0 = performance.now(), url = buildMap(g);
+        const t0 = performance.now(), url = buildMap(g);
         stats.buildMs.push(+(performance.now() - t0).toFixed(1)); stats.maps++; stats.intro = 'lens';
-        const { f, im } = parts;
-        f.setAttribute('width', g.w); f.setAttribute('height', g.h);
-        for (const [k, v] of Object.entries({ href: url, x: 0, y: 0, width: g.w, height: g.h })) im.setAttribute(k, v);
+        const setup = nb => {   // its filter with nb colour bands (5; eased: 3, then 1)
+          const p = makeFilter('lens-intro', 0, 'prism', g.spread, nb);
+          p.f.setAttribute('width', g.w); p.f.setAttribute('height', g.h);
+          for (const [k, v] of Object.entries({ href: url, x: 0, y: 0, width: g.w, height: g.h })) p.im.setAttribute(k, v);
+          return p;
+        };
+        let parts = setup(5);
+        const { f } = parts;
         setAmp(parts, g.shift, 0);
         const pre = new Image(); pre.src = url;
         (pre.decode ? pre.decode() : Promise.resolve()).catch(() => {}).then(() => {
           if (intro.frozen || !on()) return;
           el.style.setProperty('--edu-bf', 'url(#lens-intro)'); el.classList.add('edu-lens');
           ramp(parts, null, 600);                            // the slab materializes: its prism bends in
-          introProbe(24);
+          // slow: fewer colour bands (cheaper), never frosted
+          introProbe(24, null, n => { if (parts.rampId) cancelAnimationFrame(parts.rampId); parts = setup(n === 1 ? 3 : 1); setAmp(parts, g.shift, 1); });
         });
         intro.after(() => f.remove());
       }
@@ -2805,7 +2871,7 @@
       if (g.h > 240) g.h = Math.ceil(g.h / 8) * 8;           // tall card: a few px more or less reuse its map
       const inn = s.inner && s.inner.offsetWidth && s.inner.offsetParent === s.el
         ? { el: s.inner, x: s.inner.offsetLeft, y: s.inner.offsetTop, w: s.inner.offsetWidth, h: s.inner.offsetHeight } : null;
-      const key = s.kind + g.w + 'x' + g.h + 'r' + Math.round(g.r) + 'b' + g.b + 'a' + (g.an || 1) + 't' + (g.at || 1) + (inn ? 'i' + [inn.x, inn.y, inn.w, inn.h].join() : '');
+      const key = s.kind + g.w + 'x' + g.h + 'r' + Math.round(g.r) + 'b' + g.b + (inn ? 'i' + [inn.x, inn.y, inn.w, inn.h].join() : '');
       if (key === s.key) { const m = cache.get(key); if (m && (s.el.offsetHeight !== s.h || s.back)) apply(s, m); return; }
       s.key = key;
       const hit = cache.get(key);
@@ -2826,15 +2892,37 @@
         if (s.key === key) apply(s, m);
       });
     }
-    function unlens(s) { s.off = true; s.el.classList.remove(s.cls); s.el.style.removeProperty('--lg-bf'); }
-    // too slow: the big card goes back to frosted glass first; still too slow, the whole level steps down
-    function judge(med) {
-      if (med <= 22 || !on()) return;
-      const big = surfaces.find(s => s.big && !s.off && s.seen);
-      if (big) { unlens(big); frameCheck('after-card', judge); return; }
-      root.classList.remove('lg-lens'); stats.tier = 'plain';
-      surfaces.forEach(s => { s.el.style.removeProperty('--lg-bf'); s.key = ''; });
+    // too slow (frames over 22 ms): the Prism eases, it is never switched off. Step 1: its colour split in 3 bands
+    // instead of 5 (fewer filter passes); step 2: one pass, the fold without its fringe. Checked again after each
+    // step, and every 20 s while the page is shown (a heavier screen after a lookup, a busier machine). A spell of
+    // smooth frames (a steady 60 a second: 17.5 ms or less) takes it a step back up; if that step proves too much
+    // within 30 s, the next try waits twice as long (20 s, 40 s, 80 s ... at most 5 min).
+    let eased = 0, easedT = 0, upT = 0, upWait = 20000;
+    function lensBands() {
+      for (const s of surfaces) {
+        if (!s.prism || s.off) continue;
+        const old = s.parts;
+        if (old.rampId) cancelAnimationFrame(old.rampId);
+        s.parts = makeFilter(s.id, 0, 'prism', old.spread, eased === 0 ? 5 : eased === 1 ? 3 : 1);
+        s.parts.shift = old.shift;
+        const m = cache.get(s.key);
+        if (m) apply(s, m);
+      }
+      stats.eased = eased;
     }
+    function judge(med) {
+      const now = performance.now();
+      if (!on() || now - easedT < 1500) return;              // (one step at a time)
+      if (med > 22 && eased < 2) {
+        if (upT && now - upT < 30000) upWait = Math.min(300000, upWait * 2);
+        upT = 0; eased++; easedT = now; lensBands();
+        frameCheck('lens-eased-' + eased, judge);
+      } else if (med <= 17.5 && eased > 0 && now - easedT >= upWait) {
+        eased--; easedT = upT = now; lensBands();
+        frameCheck('lens-up-' + eased, judge);
+      }
+    }
+    setInterval(() => { if (!document.hidden && on()) frameCheck('lens-again', judge); }, 20000);
     // resized: refresh on the next frame (coalesced), then once more when it settles
     let rzT = 0, rq = 0;
     const refreshAll = () => surfaces.forEach(refresh);
@@ -2861,13 +2949,16 @@
     const form = document.getElementById('form'), go = document.getElementById('go'), dl = document.getElementById('dl');
     const mkc = cls => { const c = document.createElement('canvas'); c.className = 'lg-rc ' + cls; c.setAttribute('aria-hidden', 'true'); return c; };
     const S = [];
+    // how hard it works (see judge()): lv 0 = full; each step down lowers the canvas resolution (lvK: canvas px per
+    // CSS px at most, lvCap: share of each surface's pixel budget), the redraw rate (gap) and the colour bands
+    let lv = 0, lvK = 3, lvCap = 1, nbands = 5;
     if (form) { form.classList.add('lg-host'); const c = mkc('lg-rc-form'); form.prepend(c); S.push({ el: form, c, inner: go, prism: true, ring: true, cap: 40000 }); }
     if (dl) { const c = mkc('lg-rc-dl'); dl.before(c); S.push({ el: dl, c, place: true, prism: true }); }
-    if (tile) {   // the tile: up to 2 canvas px per CSS px (it is small), its words drawn in
+    if (tile) {   // the tile, its words drawn in
       const c = mkc('pr-rc'); tile.el.prepend(c);
-      // the tile: drawn at the screen's own resolution (up to 3 canvas px per CSS px; it is small, and its fold is
-      // letters squeezed ~2.4x, which need the pixels to stay crisp strokes) and never from the 1/3-size copy
-      const ts = { el: tile.el, c, prism: true, ring: true, sharp: true, half: true, cap: 40000, kmax: Math.min(3, Math.max(1, devicePixelRatio || 1)), words: tile.words };
+      // the tile: drawn at the screen's own resolution (up to 3 canvas px per CSS px; it is small, and its folded
+      // letters need the pixels to stay crisp strokes) and never from the 1/3-size copy
+      const ts = { el: tile.el, c, prism: true, ring: true, sharp: true, cap: 40000, kmax: Math.min(3, Math.max(1, devicePixelRatio || 1)), words: tile.words };
       S.push(ts);
       tile.moved = () => { if (live && !document.hidden) { try { draw(ts, performance.now()); } catch (e) {} } };   // the warp follows at once
     }
@@ -2891,13 +2982,15 @@
       intro.slab.prepend(c); es.x = c.getContext('2d');
       intro.slab.classList.add('edu-refract'); stats.intro = 'refract';
       // the drawing's own cost is judged on the draws after the first two (the first builds the table, the next ones
-      // still run the pixel loop cold): over 10 ms a draw -> frosted for the rest of the entrance
+      // still run the pixel loop cold): over 10 ms a draw (or slow frames, introProbe) -> eased, never frosted: half
+      // the canvas pixels and ~20 drawings a second instead of ~30 (twice at most)
       const cost = [];
-      let last = 0, n = 0;
+      let last = 0, n = 0, igap = 30;
+      const easeSlab = () => { if (es.cap < 30000) return; es.cap = Math.round(es.cap * .5); es.key = ''; igap = 45; cost.length = 0; n = 0; stats.intro = 'refract (eased)'; };
       const loop = t => {
-        if (intro.frozen || !live) return;
+        if (intro.frozen || intro.done || !live) return;
         requestAnimationFrame(loop);
-        if (t - last < 32) return;
+        if (t - last < igap) return;
         last = t;
         const t0 = performance.now();
         try { draw(es, t); } catch (e) { intro.frost(); return; }
@@ -2905,10 +2998,10 @@
         cost.push(performance.now() - t0);
         const med = cost.slice().sort((a, b) => a - b)[cost.length >> 1];
         stats.introDrawMs = +med.toFixed(2);
-        if (cost.length === 4 && med > 10 && pick !== tier) { intro.frost(); stats.intro = 'frost (slow)'; }
+        if (cost.length === 4 && med > 10 && pick !== tier) easeSlab();
       };
       requestAnimationFrame(loop);
-      introProbe(40);
+      introProbe(40, null, easeSlab);
       intro.after(() => run());                              // the page's own lens loop starts once it's over
     }
 
@@ -2916,25 +3009,25 @@
     function layout(s) {
       const el = s.el, w = el.offsetWidth, h = el.offsetHeight;
       if (!w || !h) return false;
-      const k = Math.min(s.kmax || 1, Math.sqrt((s.cap || 24000) / (w * h))), W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k));
+      const k = Math.min(s.kmax || 1, lvK, Math.sqrt((s.cap || 24000) * lvCap / (w * h))), W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k));
       const inn = s.inner && s.inner.offsetWidth ? [s.inner.offsetLeft, s.inner.offsetTop, s.inner.offsetWidth, s.inner.offsetHeight] : null;
-      const key = [w, h, s.radius || getComputedStyle(el).borderTopLeftRadius].concat(inn || []).join();
+      const key = [w, h, s.radius || getComputedStyle(el).borderTopLeftRadius, lv].concat(inn || []).join();
       if (key === s.key) return true;
       const t0 = performance.now();
       s.key = key; s.W = W; s.H = H; s.k = k;
       s.c.width = W; s.c.height = H;
       const dx = new Float32Array(W * H), dy = new Float32Array(W * H), sq = new Float32Array(W * H), mg = new Float32Array(W * H);
       const g = shape(el, s.prism);
-      if (s.bezel) { g.b = s.bezel; g.shift = (s.prism ? SM + .15 * g.thick : profMax) * g.b; }
+      if (s.bezel) { g.b = s.bezel; g.shift = (s.prism ? SM : profMax) * g.b; }
       if (s.radius) g.r = Math.min(s.radius, w / 2, h / 2);
-      // sq: how much of a 1/3-size copy of the strip a pixel reads (see draw). The outer strip of the band squeezes
-      // what it shows up to ~6x (the shift falls faster than the depth at the very edge): read at full size, along a
-      // curve neighbouring pixels read far-apart spots and the fold speckles. The share grows smoothly with the
-      // squeeze (none below 1.6x, all of it from 2.8x), so there is no line where the two meet.
+      // sq: how much of a 1/3-size copy of the strip a pixel reads (see draw), for a band that squeezes what it shows
+      // (a squeezed strip read at full size speckles along a curve: neighbouring pixels read far-apart spots). The
+      // share grows smoothly with the squeeze (none below 1.6x, all of it from 2.8x), so there is no line where the
+      // two meet. The Prism's mirror magnifies (1 / FK) and never squeezes, so it reads the full-size strip.
       field(w, h, g.r, g.b, k, W, H, (i, x, y, m, nx, ny, sp, xb) => {
         dx[i] = -nx * m * g.shift * k; dy[i] = -ny * m * g.shift * k; mg[i] = m;
-        if (s.prism && !s.sharp && xb < 1) sq[i] = Math.min(1, Math.max(0, (Math.abs(1 - 3 * m * g.shift / ((1 - xb) * g.b)) - 1.6) / 1.2));
-      }, g.prof, g.pn, g.an, g.at);
+        if (s.prism && !s.sharp && xb < 1) sq[i] = Math.min(1, Math.max(0, (Math.abs(1 + SM * (g.prof(xb + .01) - g.prof(xb - .01)) / .02) - 1.6) / 1.2));
+      }, g.prof, g.pn, g.co);
       s.spread = g.spread || 0;
       if (inn) {   // the Fetch button: its own small convex bump in the link box's glass (one glass under both)
         bump({ el: s.inner, x: inn[0], y: inn[1] }, k, W, H, (o, ax, ay) => { dx[o] += ax * k; dy[o] += ay * k; });
@@ -2944,12 +3037,11 @@
         dx[i] = Math.min(W - 1.001 - x, Math.max(-x, dx[i])); dy[i] = Math.min(H - 1.001 - y, Math.max(-y, dy[i]));
       }
       s.al = s.idx = null;
-      if (s.ring) {   // the edge band only: the pixels that bend, with an alpha that fades out towards the clear middle
-        // (by the depth in the band, not by how far a pixel moves: a weakly pulled side edge is still drawn opaque,
-        // so the drawn copy never sits half over the page's own letters as a ghost)
-        const al = new Uint8ClampedArray(W * H), idx = [];
+      if (s.ring) {   // the edge band only: the pixels that bend, opaque wherever they move a CSS px or more, fading out
+        // only where the shift is a fraction of a px (there the drawn copy and the page under it are the same picture)
+        const al = new Uint8ClampedArray(W * H), idx = [], sh0 = s.prism ? g.shift : 1;
         for (let i = 0; i < W * H; i++) {
-          const a = Math.min(1, mg[i] / .05);
+          const a = Math.min(1, mg[i] * sh0 / .8);
           if (a > .004) { al[i] = a * 255; idx.push(i); }
         }
         s.al = al; s.idx = Uint32Array.from(idx);
@@ -3150,7 +3242,23 @@
         if (dx[p] === 0 && dy[p] === 0) { r = full[o]; g = full[o + 1]; b = full[o + 2]; }
         else {
           const lw = lod ? lod[q0] : 0;
-          if (!lw || lw === 1) {   // most pixels: one strip only (written out here: this is the hot loop; see bands())
+          if (nbands < 5) {   // eased: 3 colour bands, one sample each (red, green, blue), or 1 (the fold, no fringe)
+            const m2 = lw === 1, src = m2 ? mip : full, B = m2 ? bi2 : bi, F = m2 ? bw2 : bw, W4 = m2 ? MW4 : FW4, q = q0 * 5, w = q * 2;
+            if (nbands === 1) {
+              const i = B[q + 2], u = F[w + 4], v = F[w + 5], j = i + W4, u1 = 1 - u, v1 = 1 - v;
+              r = (src[i] * u1 + src[i + 4] * u) * v1 + (src[j] * u1 + src[j + 4] * u) * v;
+              g = (src[i + 1] * u1 + src[i + 5] * u) * v1 + (src[j + 1] * u1 + src[j + 5] * u) * v;
+              b = (src[i + 2] * u1 + src[i + 6] * u) * v1 + (src[j + 2] * u1 + src[j + 6] * u) * v;
+            } else {
+              let i = B[q], u = F[w], v = F[w + 1], j = i + W4;
+              r = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+              i = B[q + 2] + 1; u = F[w + 4]; v = F[w + 5]; j = i + W4;
+              g = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+              i = B[q + 4] + 2; u = F[w + 8]; v = F[w + 9]; j = i + W4;
+              b = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
+            }
+          }
+          else if (!lw || lw === 1) {   // most pixels: one strip only (written out here: this is the hot loop; see bands())
             const one = !lw, src = one ? full : mip, B = one ? bi : bi2, F = one ? bw : bw2, W4 = one ? FW4 : MW4, q = q0 * 5, w = q * 2;
             let i = B[q], u = F[w], v = F[w + 1], j = i + W4;
             const r0 = (src[i] + (src[i + 4] - src[i]) * u) * (1 - v) + (src[j] + (src[j + 4] - src[j]) * u) * v;
@@ -3182,29 +3290,51 @@
       return true;
     }
 
-    // the loop: only while a lensed surface is on screen and the page is shown; ~30 frames a second
+    // the loop: the whole visit, whenever a Prism surface is on screen and the page is shown (it picks up again at once
+    // when one scrolls back in, the tab comes back, the entrance ends); ~30 drawings a second, ~20 when eased
     const shown = new Set();
-    let raf = 0, last = 0, live = true, costs = [], fr = 0;
+    let raf = 0, last = 0, live = true, costs = [], gap = 30, fails = 0, lvT = 0;
+    stats.draws = 0; stats.level = 0;
     const run = () => { if (!raf && live && shown.size && !document.hidden && !(U && U.busy)) raf = requestAnimationFrame(frame); };
     function frame(t) {
       raf = 0;
       if (!live || !shown.size || document.hidden || (U && U.busy)) return;
       raf = requestAnimationFrame(frame);
-      if (t - last < 32) return;
+      if (t - last < gap) return;
       last = t;
       const t0 = performance.now();
       let any = false;
-      fr++;
-      try { for (const s of S) if ((!s.half || fr & 1) && draw(s, t)) { any = true; if (!s.seen) { s.seen = true; frameCheck('refract-' + s.el.id, judge); } } }
-      catch (e) { stop(); return; }                         // e.g. a wallpaper the page can't read: frosted / #lite instead
-      if (any) { costs.push(performance.now() - t0); if (costs.length > 60) costs.shift(); }
+      try { for (const s of S) if (draw(s, t)) { any = true; if (!s.seen) { s.seen = true; frameCheck('refract-' + s.el.id, judge); } } fails = 0; }
+      catch (e) { if (++fails >= 5) stop(); return; }       // a wallpaper the page can't read, again and again: plain glass
+      if (any) { stats.draws++; costs.push(performance.now() - t0); if (costs.length > 60) costs.shift(); }
       stats.drawMs = costs.length ? +(costs.reduce((a, b) => a + b) / costs.length).toFixed(2) : 0;
     }
-    // too slow (or the drawing itself takes too long): back to the plain level
+    // too slow: it eases, it is never switched off. A frame median over 36 ms, or a drawing over 8 ms (12 once eased),
+    // takes one step down, then it is judged again (and every 20 s while shown, so a heavier screen after a lookup or a
+    // busier phone eases it too):
+    //   1. ~20 drawings a second, at most 2 canvas px per CSS px
+    //   2. 1.5 canvas px per CSS px, 60% of each surface's pixel budget, the colour split in 3 bands
+    //   3. 1 canvas px per CSS px, 40% of the budget, one band (the fold without its fringe), still ~20 a second
+    // A spell with room to spare (frames 20 ms or less, drawings under 40% of the limit a step up) takes it a step back
+    // up; if that step proves too much within 30 s, the next try waits twice as long (20 s, 40 s ... at most 5 min).
+    const LV = [{ gap: 30, k: 3, cap: 1, nb: 5 }, { gap: 45, k: 2, cap: 1, nb: 5 }, { gap: 45, k: 1.5, cap: .6, nb: 3 }, { gap: 45, k: 1, cap: .4, nb: 1 }];
+    let upT = 0, upWait = 20000;
+    const setLv = n => { const L = LV[lv = n]; lvT = performance.now(); lvK = L.k; lvCap = L.cap; nbands = L.nb; gap = L.gap; costs = []; stats.level = lv; stats.eased = lv > 0; };
     function judge(med) {
-      const cost = costs.slice().sort((a, b) => a - b)[costs.length >> 1] || 0;
-      if (med > 36 || cost > 8) stop();
+      const cost = costs.slice().sort((a, b) => a - b)[costs.length >> 1] || 0, now = performance.now();
+      stats.refractFrameMs = med;
+      // (a check that was queued while the step before was still settling in is not counted: one step at a time)
+      if (!live || now - lvT < 1500) return;
+      if (lv < LV.length - 1 && (med > 36 || (costs.length >= 10 && cost > (lv ? 12 : 8)))) {
+        if (upT && now - upT < 30000) upWait = Math.min(300000, upWait * 2);
+        upT = 0; setLv(lv + 1);
+        frameCheck('refract-eased-' + lv, judge);
+      } else if (lv > 0 && med <= 20 && costs.length >= 10 && cost <= (lv > 1 ? 12 : 8) * .4 && now - lvT >= upWait) {
+        setLv(lv - 1); upT = now;
+        frameCheck('refract-up-' + lv, judge);
+      }
     }
+    setInterval(() => { if (live && !document.hidden && shown.size) frameCheck('refract-again', judge); }, 20000);
     function stop() {
       live = false; cancelAnimationFrame(raf); raf = 0;
       root.classList.remove('lg-refract'); stats.tier = 'plain';
@@ -3214,6 +3344,7 @@
     const io = new IntersectionObserver(es => { for (const e of es) e.isIntersecting ? shown.add(e.target) : shown.delete(e.target); run(); });
     S.forEach(s => io.observe(s.el));
     document.addEventListener('visibilitychange', run);
+    if (U && !intro) U.after(() => run());                   // a frosted entrance: the lens loop starts once it's over
   }
 })();
 </script>
@@ -3710,7 +3841,7 @@
                 linear-gradient(135deg, rgba(255,255,255,.1), rgba(255,255,255,.02)),
                 rgba(8,10,26,clamp(.66, calc(var(--lg-tint, .34) + .26), .88)); }
   @media (pointer: coarse), (max-width: 820px) {   /* phones (#lite, no live blur): the same, a touch deeper than #lite's */
-    main > section.glass { background: radial-gradient(120% 120% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.1), transparent 50%),
+    html:not(.eb, .lg-solid) main > section.glass { background: radial-gradient(120% 120% at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.1), transparent 50%),
                 linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.02) 40%), rgba(12,14,28,.8) !important; }
   }
   main > section.glass::before {
@@ -4004,6 +4135,230 @@
       background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 45%), rgba(14,16,32,.86) !important;
       -webkit-backdrop-filter: blur(16px) saturate(120%) !important; backdrop-filter: blur(16px) saturate(120%) !important; }
     html.ag-prism #form .lg-rc { display: none; }
+  }
+</style>
+<style id="eb-css">
+  /* =================== Live glass on every box (the "every box" script below picks the level, on <html>) ===================
+     One material for everything that isn't Prism: the cards, every cell on them (option groups, chips, fields, list rows,
+     messages, the progress box, the saved box, popovers, FAQ items, chat bubbles, switches), every button, the floating
+     pill and the photo credit. It is live: a real backdrop blur of whatever is behind (the moving city, or the page
+     scrolling under it), boosted colour, a thin see-through fill, a 1px hairline rim that is brightest along the top
+     (the lit edge), a faint inner shadow, corners that follow their card. Cells are lighter glass on the card's glass.
+     Prism (the link box, Download, the entrance slab, the title tile) keeps its own clear folding glass, no blur on it.
+       eb-live  real backdrop blur (big surfaces ~22px, cells ~12px, small controls ~9px)
+       eb-l1    the same with a smaller blur (a phone that couldn't keep it smooth, step 1)
+       eb-im    no backdrop filter: the big boxes hold a small blurred copy of the city, redrawn ~12 times a second
+                (Samsung Internet, which froze with live blur; step 2 for a slow phone)
+       eb-tint  no blur at all: a deeper tinted fill with the same rim and highlight (weak devices, step 3)
+     Data Saver, less transparency and more contrast keep the page's own solid / outlined panels (no eb class).
+     The glass of a box that holds other glass is drawn by its ::after layer (behind its content), so the glass on it
+     can see out through it. Only transform / opacity / background change on a press; nothing here animates. */
+  :root { --eb-b1: 22px; --eb-b2: 12px; --eb-b3: 9px; --eb-sat: 1.8; --eb-br: .8; --eb-sat2: 1.25; }
+  :root.eb-l1 { --eb-b1: 12px; --eb-b2: 7px; --eb-b3: 5px; --eb-sat: 1.6; --eb-sat2: 1.15; }
+  /* the fill of a big box: thin over a dark city, deeper over a bright one (--lg-tint follows what's behind, 0.26..0.68) */
+  :root.eb main > section.glass, :root.eb main > .msg, :root.eb #form { --eb-a1: clamp(.42, calc(var(--lg-tint, .34) + .12), .66); }
+  :root.eb-tint main > section.glass, :root.eb-tint main > .msg, :root.eb-tint #form { --eb-a1: .76; }
+
+  /* ---------- big boxes: the cards (and the link box and messages when there is no Prism) ---------- */
+  :root.eb:not(#eb) :where(main > section.glass, main > .msg),
+  :root.eb:not(.lg-lens, .lg-refract, #eb) #form {
+    background: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+    animation-fill-mode: backwards !important;   /* a finished fade-in must not keep the glass on it from seeing out */
+    will-change: transform;   /* its own layer again (the filled fade-in used to give it one): a moving light inside doesn't repaint the page */
+    border: 0; isolation: isolate;
+    box-shadow: 0 26px 56px -30px rgba(0,0,14,.72), 0 3px 10px -5px rgba(0,0,14,.34);
+  }
+  :root.eb:not(#eb) main > .msg { position: relative; }
+  :root.eb:not(#eb) :where(main > section.glass, main > .msg)::after,
+  :root.eb:not(.lg-lens, .lg-refract, #eb) #form::after {
+    content: ""; display: block; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 1;
+    background: linear-gradient(180deg, rgba(255,255,255,.11), rgba(255,255,255,.025) 26%, rgba(255,255,255,0) 60%, rgba(255,255,255,.035)),
+                linear-gradient(rgba(10,12,30,var(--eb-a1)), rgba(10,12,30,var(--eb-a1)));
+    /* no painted glow spot here: the lights come through the blur themselves, and a glow that eases after them
+       repaints the whole card (and re-blurs it) every frame */
+    -webkit-backdrop-filter: blur(var(--eb-b1)) saturate(var(--eb-sat)) brightness(var(--eb-br));
+    backdrop-filter: blur(var(--eb-b1)) saturate(var(--eb-sat)) brightness(var(--eb-br));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.3), inset 0 0 0 .5px rgba(255,255,255,.1),
+                inset 0 18px 26px -24px rgba(255,255,255,.22), inset 0 -22px 30px -26px rgba(0,0,10,.55);
+  }
+  /* the hairline rim: brightest along the top and where the light is, faint down the sides */
+  :root.eb:not(#eb) main > section.glass::before, :root.eb:not(.lg-lens, .lg-refract, #eb) #form::before {
+    padding: 1px; opacity: 1; animation: none;
+    background: radial-gradient(220px 120px at var(--gx, 20%) var(--gy, 0%), rgba(255,255,255,.55), transparent 70%),
+                linear-gradient(180deg, rgba(255,255,255,.62), rgba(255,255,255,.2) 14%, rgba(255,255,255,.07) 50%, rgba(255,255,255,.05) 80%, rgba(255,255,255,.16));
+  }
+  /* messages over the city: their status colour stays in the words and the rim */
+  :root.eb:not(#eb) main > .msg { border-radius: 20px; }
+  :root.eb:not(#eb) main > .msg.err::after { box-shadow: inset 0 1px 0 rgba(255,190,200,.42), inset 0 0 0 1px rgba(255,90,120,.4), inset 0 -22px 30px -26px rgba(0,0,10,.55);
+    background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,0) 50%), linear-gradient(rgba(40,6,18,var(--eb-a1)), rgba(40,6,18,var(--eb-a1))); }
+  :root.eb:not(#eb) main > #note::after { box-shadow: inset 0 1px 0 rgba(200,255,255,.4), inset 0 0 0 1px rgba(0,255,249,.3); }
+  :root.eb:not(#eb) main > .msg :is(.err-msg, .err-hint) { text-shadow: 0 1px 2px rgba(0,0,0,.85), 0 0 8px rgba(0,0,0,.5); }
+  :root.eb:not(#eb) main > .msg.err { --eb-a1: clamp(.6, calc(var(--lg-tint, .34) + .24), .74); }
+  :root.eb:not(#eb) main > .msg.err .err-msg { color: #ffd3dc; }
+
+  /* ---------- cells that hold other glass: option groups, speed cells, the playlist picker, queue rows, the progress
+     and saved boxes, the chat field, popovers. Lighter glass on the card's glass, drawn by ::after ---------- */
+  :root.eb:not(#eb) :where(.group, .sp-cell, .b-pick, #b-list li, #progress, #info .msg, #ch-form, .info-panel) {
+    position: relative; isolation: isolate; background: none !important; border: 0; border-left: 0;
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important; animation-fill-mode: backwards !important;
+    will-change: transform; box-shadow: 0 6px 18px -12px rgba(0,0,12,.6);
+  }
+  :root.eb:not(#eb) :where(.group, .sp-cell, .b-pick, #b-list li, #progress, #info .msg, #ch-form, .info-panel)::after {
+    content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.03) 34%, rgba(255,255,255,.015) 70%, rgba(255,255,255,.04)),
+                linear-gradient(var(--eb-cf, rgba(255,255,255,.045)), var(--eb-cf, rgba(255,255,255,.045)));
+    -webkit-backdrop-filter: blur(var(--eb-b2)) saturate(var(--eb-sat2)) brightness(.92); backdrop-filter: blur(var(--eb-b2)) saturate(var(--eb-sat2)) brightness(.92);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.3), inset 0 0 0 .5px rgba(255,255,255,.16), var(--eb-cs, 0 0 0 0 transparent),
+                inset 0 -12px 20px -16px rgba(0,0,10,.5);
+  }
+  :root.eb:not(#eb) #progress { margin-top: 14px; padding: 4px 14px 12px; border-radius: 16px; }
+  :root.eb:not(#eb) .b-pick { border-radius: 14px; }
+  :root.eb:not(#eb) #b-list li { border-radius: 12px; padding: 10px 12px 10px 14px; }
+  :root.eb:not(#eb) #b-list li.run { --eb-cs: inset 3px 0 0 -0px rgba(0,255,249,.8); }
+  :root.eb:not(#eb) #b-list li.done { --eb-cs: inset 3px 0 0 -0px var(--ok); }
+  :root.eb:not(#eb) #b-list li.err { --eb-cs: inset 3px 0 0 -0px var(--err); }
+  :root.eb:not(#eb) .b-pick { --eb-cf: rgba(8,10,26,.3); --eb-cs: inset 3px 0 0 -0px rgba(0,255,249,.7); }
+  :root.eb:not(#eb) #info #done { --eb-cf: rgba(4,34,26,.55); --eb-cs: inset 0 0 0 1px rgba(61,255,176,.34); }
+  :root.eb:not(#eb) .info-panel { border-radius: 12px; --eb-cf: rgba(8,10,26,.62); --eb-cs: inset 3px 0 0 -0px rgba(0,255,249,.7); }
+  :root.eb:not(#eb) #ch-form { border-radius: 26px; --eb-cf: rgba(0,0,12,.18); }
+  :root.eb:not(#eb) #ch-form:focus-within { --eb-cs: inset 0 0 0 1.5px rgba(10,132,255,.9); }
+  :root.eb:not(#eb) .sp-cell { --eb-cf: rgba(8,10,26,.3); }   /* a bright moon behind a speed cell must not wash its label out */
+  :root.eb:not(#eb) .sp-cell.live { --eb-cs: inset 0 0 0 1px rgba(0,255,249,.55), 0 0 20px -8px #00fff9; }
+
+  /* ---------- small glass: chips, every secondary / icon button, tags, fields, selects, bubbles, list rows, FAQ items ---------- */
+  :root.eb:not(#eb) :where(.chip, button.ghost, .btn, #ph-sel, #ph-zip, .tag, select, .time, #b-in, #sg-form input:not(.sg-trap), #sg-form textarea,
+      .ch-msg, .ch-file, .ch-src a, .pick-list label, .ph-save, .ch-toggle input, .ch-ico, #faq details, #credit, .bar,
+      button:where(:not(.linkish, #go, #dl, #ag-float, #pr-tile *, #ed-unlock *))):where(:not(:root:is(.lg-lens, .lg-refract) #paste)) {
+    --eb-f: rgba(255,255,255,.075);
+    background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.04) 48%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.06)),
+                linear-gradient(var(--eb-f), var(--eb-f)) !important;
+    -webkit-backdrop-filter: blur(var(--eb-b3)) saturate(var(--eb-sat2)) brightness(.9); backdrop-filter: blur(var(--eb-b3)) saturate(var(--eb-sat2)) brightness(.9);
+    border: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,.4), inset 0 0 0 .5px rgba(255,255,255,.24), inset 0 -1px 0 rgba(255,255,255,.06),
+                           inset 0 -8px 14px -10px rgba(0,0,10,.45), 0 3px 10px -6px rgba(0,0,12,.55) !important;
+    color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.75), 0 0 8px rgba(0,0,0,.42);
+    transition: scale .3s var(--lg-spring, ease), translate .2s cubic-bezier(.2,.8,.3,1), background-color .2s ease, opacity .2s ease;
+  }
+  /* the primary actions when they have no Prism (a computer without the lens, a slow phone, Samsung Internet): tinted glass */
+  :root.eb:not(.lg-lens, .lg-refract, #eb) :is(#go, #dl) {
+    -webkit-backdrop-filter: blur(var(--eb-b3)) saturate(var(--eb-sat)); backdrop-filter: blur(var(--eb-b3)) saturate(var(--eb-sat)); }
+  /* Paste on the link box when there is no Prism */
+  :root.eb:not(.lg-lens, .lg-refract, #eb) #paste { --eb-f: rgba(255,255,255,.09); }
+  /* the floating pill on a phone (computers with the lens give it its own lens): big glass */
+  :root.eb-live:not(.lg-lens) #ag-float.ag-on, :root.eb-live:not(.lg-lens) #ag-float.ag-out {
+    -webkit-backdrop-filter: blur(var(--eb-b1)) saturate(var(--eb-sat)) brightness(var(--eb-br)); backdrop-filter: blur(var(--eb-b1)) saturate(var(--eb-sat)) brightness(var(--eb-br)); }
+  :root.eb:not(#eb) #ag-float:not(.ag-light) { background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.04) 50%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.07)), rgba(12,14,32,.5); }
+  :root.eb:not(#eb) #ag-float.ag-text:not(.ag-light) { background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.03) 50%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.06)), rgba(12,14,32,.66); }
+  :root.eb:is(.eb-im, .eb-tint):not(#eb) #ag-float:not(.ag-light) { background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.04) 50%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.07)), rgba(16,18,36,.86); }
+  /* fields: the same glass, recessed (a deeper fill, the shade at the top) */
+  :root.eb:not(#eb) :where(#b-in, #sg-form input:not(.sg-trap), #sg-form textarea, select, .time, .bar) {
+    --eb-f: rgba(0,0,14,.26);
+    box-shadow: inset 0 1px 3px rgba(0,0,0,.4), inset 0 0 0 .5px rgba(255,255,255,.22), inset 0 -1px 0 rgba(255,255,255,.12) !important; }
+  :root.eb:not(#eb) :where(#b-in, #sg-form input:not(.sg-trap), #sg-form textarea, select, .time):focus {
+    box-shadow: inset 0 1px 3px rgba(0,0,0,.4), inset 0 0 0 1.5px rgba(10,132,255,.9) !important; }
+  :root.eb:not(#eb) select option { background: #14162a; color: #fff; }
+  :root.eb:not(#eb) :where(#b-in, #sg-form input, #sg-form textarea, #ch-in, .time)::placeholder { color: rgba(255,255,255,.78); }
+  :root.eb:not(#eb) .ch-opts { color: rgba(255,255,255,.9); }
+  /* bubbles: the AI's on light glass, yours on blue glass */
+  :root.eb:not(#eb) .ch-msg { border-radius: 20px; }
+  :root.eb:not(#eb) .ch-msg.ai { border-bottom-left-radius: 8px; --eb-f: rgba(14,16,34,.2); }   /* a touch of shade: long answers stay readable over a bright sky */
+  :root.eb:not(#eb) .ch-msg.me { --eb-f: rgba(10,110,235,.5); border-bottom-right-radius: 8px; }
+  :root.eb:not(#eb) .ch-msg .ch-file { -webkit-backdrop-filter: none; backdrop-filter: none; --eb-f: rgba(0,0,0,.18); }
+  /* the chosen chip: brighter glass with a light ring */
+  :root.eb:not(#eb) .chip.on { --eb-f: rgba(255,255,255,.1);
+    box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.8), inset 0 1px 0 rgba(255,255,255,.5), 0 3px 10px -5px rgba(0,0,12,.6) !important; }
+  :root.eb:not(#eb) .tag { --eb-f: rgba(0,255,249,.1); }
+  /* FAQ items: each one its own glass cell */
+  :root.eb:not(#eb) #faq details { border-top: 0; border-radius: 16px; margin-top: 8px; padding: 0; --eb-f: rgba(8,10,26,.16);
+    text-shadow: none; transition: scale .3s var(--lg-spring, ease), background-color .2s ease; }
+  :root.eb:not(#eb) #faq summary { padding: 12px 14px; border-radius: inherit; }
+  :root.eb:not(#eb) #faq details p { padding: 0 14px 12px; margin-top: 0; color: #f0f1f7; }
+  :root.eb:not(#eb) #faq details[open] { --eb-f: rgba(8,10,26,.3); }
+  /* the playlist rows, photo save buttons, the switch's track */
+  :root.eb:not(#eb) .pick-list label { border-radius: 12px; --eb-f: rgba(8,10,26,.24); }
+  :root.eb:not(#eb) .pick-list small, :root.eb:not(#eb) .sp-val small { color: rgba(255,255,255,.9); text-shadow: 0 1px 2px rgba(0,0,0,.85), 0 0 6px rgba(0,0,0,.5); }
+  :root.eb:not(#eb) .ph-save { border-radius: 50%; }
+  :root.eb:not(#eb) .ch-toggle input { --eb-f: rgba(120,120,128,.3); }
+  :root.eb:not(#eb) .ch-toggle input:checked { --eb-f: rgba(48,209,88,.85); }
+  :root.eb:not(#eb) .ch-ico { --eb-f: rgba(255,255,255,.06); border-radius: 50%; opacity: 1; }
+  :root.eb:not(#eb) #credit { --eb-f: rgba(10,12,28,.42); border-radius: 999px; }
+  /* words on the small glass stay crisp and readable */
+  :root.eb:not(#eb) .chip small { color: #fff; }
+  :root.eb:not(#eb) .chip { text-shadow: 0 1px 2px rgba(0,0,0,.85), 0 0 8px rgba(0,0,0,.55); }
+  /* the small grey words on a card (cell labels, card notes, tips) carry the same soft dark halo */
+  :root.eb:not(#eb) main > section.glass :is(.sp-lbl, .group-title, .sp-title small, .ch-opts, #sp-verdict) {
+    text-shadow: 0 1px 2px rgba(0,0,0,.8), 0 0 7px rgba(0,0,0,.5); }
+  :root.eb:not(#eb) main > section.glass :is(.sp-lbl, .group-title) { color: rgba(255,255,255,.86); }
+  :root.eb:not(#eb) .chip.on small { color: #fff; }
+  :root.eb:not(#eb) #faq summary, :root.eb:not(#eb) .pick-list label { text-shadow: 0 1px 2px rgba(0,0,0,.85), 0 0 6px rgba(0,0,0,.5); }
+
+  /* a card's head button keeps its whole label on a narrow phone (it used to be squeezed: "Test agai") */
+  .sp-head > button { flex: none; }
+
+  /* ---------- hover and press: a brighter fill; pressed glass gives a little (scale .97); nothing else moves ---------- */
+  @media (hover: hover) {
+    :root.eb:not(#eb) :where(.chip, button.ghost, .btn, #ph-sel, #ph-zip, .ch-ico, .ph-save, #faq details,
+        button:where(:not(.linkish, #go, #dl, #ag-float, #pr-tile *, #ed-unlock *))):hover { --eb-f: rgba(255,255,255,.14); }
+    :root.eb:not(#eb) .chip.on:hover { --eb-f: rgba(255,255,255,.15); }
+  }
+  :root.eb:not(#eb) :where(.chip, button.ghost, .btn, #ph-sel, #ph-zip, .ch-ico, .ph-save, .pick-list label, #b-list li,
+      button:where(:not(.linkish, #go, #dl, #ag-float, #pr-tile *, #ed-unlock *))):not(:disabled):active {
+    --eb-f: rgba(255,255,255,.22); scale: .97; filter: none; transition-duration: .12s; }
+  :root.eb:not(#eb) #faq details:has(> summary:active) { --eb-f: rgba(255,255,255,.12); scale: .985; transition-duration: .12s; }
+  :root.eb:not(#eb) .chip.on:not(:disabled):active { --eb-f: rgba(255,255,255,.26); }
+  /* the liquid feel's own squash (a press it animates) replaces the CSS one */
+  :root.eb.lq:not(#eb) .lq-held:active { scale: none; }
+
+  /* ---------- Prism keeps its own glass: no blur layer on it or under it ---------- */
+  :root.eb.lg-refract:not(#eb) #info > .lg-rc-dl { z-index: 0; }   /* the Download lens canvas above the card's glass layer */
+
+  /* ---------- no live blur (eb-im, eb-tint, and always on Samsung Internet): no backdrop filter anywhere ---------- */
+  :root:is(.eb-im, .eb-tint, .eb-sam) *, :root:is(.eb-im, .eb-tint, .eb-sam) *::before, :root:is(.eb-im, .eb-tint, .eb-sam) *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  /* eb-im: a small blurred copy of the city inside each big box, under its fill (drawn by the script) */
+  .eb-imc { display: none; }
+  :root.eb-im .eb-imc { display: block; position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; border-radius: inherit; pointer-events: none; }
+  /* eb-tint: cells a little deeper too, so nothing behind reads through sharp */
+  :root.eb-tint:not(#eb) :is(.group, .sp-cell, .b-pick, #b-list li, #progress, #ch-form)::after { background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.02) 40%), rgba(255,255,255,.04); }
+
+  /* ---------- the last few: chat answer actions, small links and the ✕ on a file, the trim hint, a dimmed save,
+     the (i) buttons, progress tracks, long chips ---------- */
+  :root.eb:not(#eb) .ch-acts { gap: 6px; margin-top: 6px; }
+  :root.eb:not(#eb) .ch-acts button { opacity: 1; color: #fff; padding: 4px 11px; border-radius: 999px; --eb-f: rgba(8,10,26,.3); }
+  :root.eb:not(#eb) .ch-src a { opacity: 1; color: #fff; --eb-f: rgba(8,10,26,.32); }
+  :root.eb:not(#eb) .ch-file button { --eb-f: rgba(8,10,26,.38); color: #fff; }
+  :root.eb:not(#eb) .ch-file .nm small { opacity: 1; color: rgba(255,255,255,.82); }
+  :root.eb:not(#eb) #trim-hint, :root.eb:not(#eb) .group .hint { text-shadow: 0 1px 2px rgba(0,0,0,.85), 0 0 7px rgba(0,0,0,.55); }
+  :root.eb:not(#eb) #trim-hint { --err: #ffbccb; color: #fff; }   /* (its warning colour comes inline as var(--err)) */
+  /* nothing ticked yet: still readable, but flat (no lit rim, a deeper fill) so it reads as not ready */
+  :root.eb:not(#eb) #ph-actions a.dim { opacity: 1; color: rgba(255,255,255,.7); --eb-f: rgba(8,10,26,.46);
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2), inset 0 0 0 1px rgba(255,255,255,.05) !important; }
+  :root.eb:not(#eb) .bar { border: 0; overflow: hidden; }
+  :root.eb:not(#eb) button.info-btn { border-radius: 50%; min-width: 30px; padding: 0; color: #fff; --eb-f: rgba(255,255,255,.06);
+    text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+  :root.eb:not(#eb) button.info-btn[aria-expanded="true"] { --eb-f: rgba(0,255,249,.18); }
+  /* a control that can't be used right now (the options while a download runs): still glass and still readable (its
+     words at ~2/3 white, not the whole control at 45%), flat, without the lit rim */
+  :root.eb:not(#eb) :is(.chip, button.ghost, .btn, .ch-ico, button:where(:not(#go, #dl, #ag-float, .linkish, #pr-tile *, #ed-unlock *))):disabled {
+    opacity: 1; color: rgba(255,255,255,.66); --eb-f: rgba(8,10,26,.3);
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2), inset 0 0 0 1px rgba(255,255,255,.04) !important; }
+  :root.eb:not(#eb) .chip:disabled small { color: rgba(255,255,255,.66); }
+  :root.eb:not(#eb) .chip.on:disabled { box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.55) !important; }   /* the choice stays marked */
+  /* the words on the Prism link box (the glass itself is untouched): a denser halo hugging the glyphs, for the moments
+     a full moon sits right behind its clear middle */
+  :root.eb:not(#eb).ag-prism #url, :root.eb:not(#eb).ag-prism #url::placeholder {
+    text-shadow: 0 0 1px #000, 0 0 1px #000, 0 0 2px #000, 0 0 3px rgba(0,0,0,.95), 0 0 5px rgba(0,0,0,.85), 0 0 7px rgba(0,0,0,.7); }
+  /* Paste on the Prism: a small smoky glass pill of its own (live blur of the fold and the city right behind it) */
+  :root.eb-live:not(#eb).ag-prism #paste, :root.eb-live:not(#eb).ag-prism #paste:hover {
+    -webkit-backdrop-filter: blur(var(--eb-b3)) saturate(var(--eb-sat2)) brightness(.86); backdrop-filter: blur(var(--eb-b3)) saturate(var(--eb-sat2)) brightness(.86); }
+  :root.eb:not(#eb).ag-prism #paste { background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,.02) 50%, rgba(255,255,255,.04)), rgba(6,8,22,.3); }
+  :root.eb:not(#eb).ag-prism #paste:hover { background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.04) 50%, rgba(255,255,255,.06)), rgba(6,8,22,.22); }
+  :root.eb:not(#eb).ag-prism #paste { text-shadow: 0 0 1px #000, 0 0 2px #000, 0 1px 3px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.8), 0 0 12px rgba(0,0,0,.55); }
+  /* a chip with a long note wraps inside its group instead of running out past the card's edge */
+  .chips > .chip { max-width: 100%; white-space: normal; text-align: start; }
+
+  /* ---------- less motion: no press scaling ---------- */
+  @media (prefers-reduced-motion: reduce) {
+    :root.eb:not(#eb) :where(.chip, button, .btn, .pick-list label, #b-list li, #faq details):active { scale: none !important; }
+    :root.eb:not(#eb) :where(.chip, button, .btn, #faq details) { transition: none !important; }
   }
 </style>
 <script>
@@ -6327,6 +6682,187 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
     history.replaceState(null, '', '/');
     document.getElementById('url').value = m[0];
     setTimeout(() => { const f = document.getElementById('form'); f.requestSubmit ? f.requestSubmit() : document.getElementById('go').click(); }, 400);
+  }
+})();
+</script>
+<script>
+// Every box (styles in #eb-css; the level was picked at the top of <body>):
+//  1. The imitation (eb-im: Samsung Internet, or a phone that couldn't keep the live blur smooth): no backdrop filter.
+//     Each big box (a card, a message, the link box when it has no Prism) holds a small canvas behind its content with
+//     a blurred copy of the moving city behind it: the wallpaper canvases are drawn 8x smaller into one shared copy
+//     (its edges stretched outwards a little, so a box scrolling in has glass at once), blurred once, about 12 times a
+//     second, and each box shows its own cut of it (drawn at a quarter of its size; the browser smooths it up). A scroll
+//     only re-cuts (once per frame). Nothing runs while the tab is hidden; nothing is read back from any canvas.
+//  2. The frame watchdog (phones): while the page first animates and during the first scrolls, frame times are measured
+//     in windows of about 2.5 s. Two slow windows in a row (90th percentile over 40 ms) step the glass down one level:
+//     a smaller blur, then the imitation, then the tinted fill. The step is kept for this tab session (sessionStorage).
+//     It measures 12 windows, and 6 more each time the content grows a lot (a lookup, a playlist), 48 at most.
+(() => {
+  const E = window.ebGlass;
+  if (!E || E.level === 'off') return;
+  const root = document.documentElement;
+  const phone = matchMedia('(pointer: coarse), (max-width: 820px)').matches;
+  const ORDER = ['live', 'l1', 'im', 'tint'];
+
+  // 1. the imitation
+  const im = (() => {
+    const scene = document.getElementById('scene');
+    const K = 8, CK = 4, MX = 4;                 // the shared copy: 1/8 of the screen (+ MX px each side); box canvases: 1/4
+    let on = false, tm = 0, pr = 0, src = null, sx = null, blr = null, bx = null, M = 0, W = 0, H = 0, bg = '', bgT = 0, vg = null;
+    let boxes = [];
+    const canFilter = (() => { try { return 'filter' in document.createElement('canvas').getContext('2d'); } catch (e) { return false; } })();
+    function list() {                            // the big boxes showing now (each gets its canvas once)
+      const out = [];
+      for (const el of document.querySelectorAll('main > section.glass, main > .msg, #form')) {
+        if (el.id === 'form' && root.matches('.lg-lens, .lg-refract')) { if (el.ebC) { el.ebC.remove(); el.ebC = null; } continue; }
+        if (!el.offsetWidth) continue;
+        if (!el.ebC || !el.ebC.isConnected) {
+          const c = document.createElement('canvas'); c.className = 'eb-imc'; c.setAttribute('aria-hidden', 'true'); c.width = c.height = 2;
+          el.prepend(c); el.ebC = c; c.ex = c.getContext('2d');
+        }
+        out.push(el);
+      }
+      return out;
+    }
+    function build() {                           // the shared blurred copy of the city
+      const w = Math.max(8, Math.ceil(innerWidth / K)), h = Math.max(8, Math.ceil(innerHeight / K));
+      if (!src) { src = document.createElement('canvas'); sx = src.getContext('2d'); blr = document.createElement('canvas'); bx = blr.getContext('2d'); }
+      W = w; H = h; M = Math.ceil(h * .5);
+      const tw = w + 2 * MX, th = h + 2 * M;
+      if (src.width !== tw || src.height !== th) { src.width = tw; src.height = th; blr.width = tw; blr.height = th; vg = null; }
+      const now = performance.now();
+      if (now - bgT > 1000) { bgT = now; bg = getComputedStyle(scene).backgroundColor; }
+      sx.globalAlpha = 1; sx.fillStyle = bg || '#0a0a0f'; sx.fillRect(0, 0, tw, th);
+      let n = 0;
+      for (const layer of scene.children) {
+        const cv = layer.querySelector && layer.querySelector('canvas.live');
+        if (!cv || !cv.width) continue;
+        const op = +getComputedStyle(layer).opacity;
+        if (!(op > .01)) continue;
+        sx.globalAlpha = op; sx.drawImage(cv, MX, M, w, h); n++;
+      }
+      sx.globalAlpha = 1;
+      if (n) {                                   // the wallpaper's vignette (#scene .vignette), as the page shows it
+        if (!vg) { vg = sx.createRadialGradient(0, 0, 0, 0, 0, 1); vg.addColorStop(0, 'rgba(2,3,10,0)'); vg.addColorStop(.42, 'rgba(2,3,10,0)'); vg.addColorStop(1, 'rgba(2,3,10,.72)'); }
+        sx.save(); sx.setTransform(w * .5 * Math.SQRT2, 0, 0, h * .58 * Math.SQRT2, MX + w * .5, M + h * .42);
+        sx.fillStyle = vg; sx.fillRect(-4, -4, 8, 8); sx.restore();
+      }
+      // stretch the outer rows / columns outwards (clamped edges), then blur the whole copy once
+      sx.drawImage(src, MX, M, w, 1, 0, 0, tw, M); sx.drawImage(src, MX, M + h - 1, w, 1, 0, M + h, tw, M);
+      sx.drawImage(src, MX, 0, 1, th, 0, 0, MX, th); sx.drawImage(src, MX + w - 1, 0, 1, th, MX + w, 0, MX, th);
+      bx.clearRect(0, 0, tw, th);
+      bx.filter = canFilter ? 'blur(2.4px) saturate(1.7) brightness(.86)' : 'none';
+      bx.drawImage(src, 0, 0);
+      bx.filter = 'none';
+    }
+    function place() {                           // each box shows the cut of the copy that is right behind it
+      if (!blr || !boxes.length) return;
+      const rs = boxes.map(el => el.getBoundingClientRect());
+      const ih = innerHeight;
+      boxes.forEach((el, i) => {
+        const r = rs[i], c = el.ebC;
+        if (!c || r.bottom < -ih * .5 || r.top > ih * 1.5 || r.width < 2) return;
+        const cw = Math.max(2, Math.round(r.width / CK)), ch = Math.max(2, Math.round(r.height / CK));
+        if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+        const x0 = MX + r.left / K, y0 = M + r.top / K, w = r.width / K, h = r.height / K;
+        const a = Math.max(0, x0), b = Math.max(0, y0), e = Math.min(blr.width, x0 + w), f = Math.min(blr.height, y0 + h);
+        c.ex.clearRect(0, 0, cw, ch);
+        if (e - a <= 0 || f - b <= 0) return;
+        c.ex.drawImage(blr, a, b, e - a, f - b, (a - x0) / w * cw, (b - y0) / h * ch, (e - a) / w * cw, (f - b) / h * ch);
+      });
+    }
+    function tick() {
+      tm = 0;
+      if (!on || document.hidden) return;
+      requestAnimationFrame(() => {
+        if (!on) return;
+        try { boxes = list(); build(); place(); } catch (e) { stop(); root.classList.replace('eb-im', 'eb-tint'); E.level = 'tint'; return; }
+        tm = setTimeout(tick, 80);
+      });
+    }
+    const onScroll = () => { if (on && !pr) pr = requestAnimationFrame(() => { pr = 0; try { place(); } catch (e) {} }); };
+    function start() {
+      if (on) return;
+      on = true; tick();
+      addEventListener('scroll', onScroll, { passive: true });
+      addEventListener('resize', onScroll, { passive: true });
+    }
+    function stop() {
+      on = false; clearTimeout(tm); tm = 0;
+      removeEventListener('scroll', onScroll); removeEventListener('resize', onScroll);
+      for (const el of boxes) if (el.ebC) { el.ebC.remove(); el.ebC = null; }
+      boxes = [];
+    }
+    document.addEventListener('visibilitychange', () => { if (on && !document.hidden && !tm) tick(); });
+    return { start, stop, get boxes() { return boxes.length; } };
+  })();
+  E.im = im;
+
+  function setLevel(lv) {
+    root.classList.remove('eb-live', 'eb-l1', 'eb-im', 'eb-tint');
+    root.classList.add(lv === 'l1' ? 'eb-live' : 'eb-' + lv);
+    if (lv === 'l1') root.classList.add('eb-l1');
+    E.level = lv;
+    if (lv === 'im') im.start(); else im.stop();
+  }
+  if (E.level === 'im') im.start();
+
+  // 2. the frame watchdog (phones only; not for a previewed level)
+  if (!phone || E.pinned) return;
+  let windows = 0, bad = 0, measuring = false, gen = 0;
+  const MAXW = 12, p90s = E.p90 = [];
+  let budget = MAXW;                              // windows allowed so far (more when a heavier screen shows up)
+  function step(p90) {
+    const i = ORDER.indexOf(E.level);
+    if (i < 0 || i >= ORDER.length - 1) return;
+    const next = ORDER[i + 1];
+    E.steps.push(E.level + '->' + next + ' (p90 ' + p90 + ' ms)');
+    try { sessionStorage.setItem('eb-step', next); } catch (e) {}
+    setLevel(next);
+  }
+  function measure() {
+    if (measuring || windows >= budget || document.hidden || E.level === 'tint') return;
+    measuring = true;
+    const g = ++gen, gaps = [];
+    let last = 0, t0 = 0;
+    const tick = t => {
+      if (g !== gen) return;
+      if (document.hidden) { measuring = false; return; }
+      if (!t0) t0 = t;
+      if (last) gaps.push(Math.min(500, t - last));
+      last = t;
+      if (t - t0 < 2500 || gaps.length < 30) { requestAnimationFrame(tick); return; }
+      measuring = false; windows++;
+      gaps.sort((a, b) => a - b);
+      const p90 = +gaps[Math.floor(gaps.length * .9)].toFixed(1);
+      p90s.push(p90);
+      if (p90 > 40) {
+        if (++bad >= 2) { bad = 0; step(p90); }
+        measure();                                // slow: keep watching (also right after a step)
+      } else bad = 0;
+    };
+    requestAnimationFrame(tick);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { gen++; measuring = false; bad = 0; } });
+  const begin = () => { measure(); setTimeout(measure, 2600); };   // the first ~5 s: the page and the city animating
+  const go = () => setTimeout(() => {
+    const U = window.edUnlock;
+    if (U && !U.done && U.after) U.after(begin); else begin();
+  }, 1200);
+  if (document.readyState === 'complete') go(); else addEventListener('load', go, { once: true });
+  addEventListener('scroll', () => { if (!measuring) measure(); }, { passive: true });   // and the first scrolls
+  // the heaviest screens (the options card, a long playlist) come after a lookup, often after the first windows were used
+  // up: whenever the page's content grows a lot, a few more windows are allowed (48 at most in all)
+  const mainEl = document.querySelector('main');
+  if (mainEl && window.ResizeObserver) {
+    let lastH = 0;
+    new ResizeObserver(() => {
+      const h = mainEl.offsetHeight;
+      if (!lastH || h < lastH) { lastH = h; return; }
+      if (h - lastH < 240) return;
+      lastH = h;
+      if (budget < 48) { budget = Math.min(48, Math.max(budget, windows + 6)); setTimeout(measure, 700); }
+    }).observe(mainEl);
   }
 })();
 </script>
