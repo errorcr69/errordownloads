@@ -82,6 +82,9 @@ _gsv = (re.search(r'content="([^"]+)"', _gsv) or re.match(r"(.*)", _gsv)).group(
 if re.fullmatch(r"[A-Za-z0-9_-]{10,100}", _gsv):
     INDEX = INDEX.replace(b"<head>", b'<head>\n<meta name="google-site-verification" content="' + _gsv.encode() + b'">', 1)
 SITE_URL = "https://errordownloads.onrender.com"
+# Pages that may use the chat and the suggestion box: the old address and the Cloudflare Worker front door
+# (the live site). Spam friction only: scripts can send any Origin.
+ALLOWED_ORIGINS = {SITE_URL, "https://errordownloads.uhackederror.workers.dev"}
 # Where the suggestion box sends mail. Only the server knows it; it is never sent to visitors.
 SUGGEST_EMAIL = os.environ.get("SUGGEST_EMAIL", "uhackederror@gmail.com").strip()
 SUGGEST_LOG = {}
@@ -273,7 +276,9 @@ waiting = {"lookup": 0, "download": 0}
 PER_IP_ACTIVE = 3         # lookups or downloads one visitor may have going at once
 RATE_LIMITS = {           # kind -> (most requests, per this many seconds) for each visitor
     "lookup": (40, 600), "download": (20, 600), "chat": (20, 600), "speedlog": (10, 600),
-    "ai": (8, 3600), "visit": (120, 3600)}   # AI captions use a small free daily allowance, so fewer per visitor
+    "ai": (8, 3600), "visit": (120, 3600),   # AI captions use a small free daily allowance, so fewer per visitor
+    "cached": (300, 600),   # lookups answered from the cache: cheap, but not unlimited
+    "admin": (10, 3600)}    # wrong /admin keys
 MIN_FREE_DISK = 800 * 1024 * 1024   # refuse new saved downloads below this much free disk space
 BUSY = "The server is very busy right now. Please try again in a few minutes."
 # Saved downloads and streams: biggest file, no live streams (they never end), and longest run time.
@@ -295,20 +300,39 @@ def size_bytes(v):
         return 0
     return int(float(m.group(1)) * 1024 ** " KMGT".index((m.group(2) or " ").upper()))
 rate_hits = {}            # (ip, kind) -> recent request times
+_rate_pruned = [0.0]      # when old entries were last dropped
+
+
+def ip_key(ip):
+    """The visitor a limit counts against. One IPv6 home or phone gets a whole /64 of addresses, so those count
+    as one visitor (as one IPv4 address does)."""
+    ip = str(ip or "")
+    if ":" in ip:
+        try:
+            return str(ipaddress.ip_network(ip + "/64", strict=False))
+        except ValueError:
+            pass
+    return ip
 
 
 def rate_ok(ip, kind):
     """Simple per-visitor limit so one person (or bot) can't use up the free server."""
     most, window = RATE_LIMITS[kind]
     now = time.time()
+    key = (ip_key(ip), kind)
     with lock:
-        times = [t for t in rate_hits.get((ip, kind), []) if now - t < window]
+        times = [t for t in rate_hits.get(key, []) if now - t < window]
         ok = len(times) < most
         if ok:
             times.append(now)
-        rate_hits[(ip, kind)] = times
-        if len(rate_hits) > 20000:
-            rate_hits.clear()
+        rate_hits[key] = times
+        if len(rate_hits) > 20000 and now - _rate_pruned[0] > 30:
+            # drop only visitors whose limit has run out; never everyone's (that would reset every limit)
+            _rate_pruned[0] = now
+            for k in [k for k, v in rate_hits.items() if not v or now - v[-1] >= RATE_LIMITS[k[1]][1]]:
+                del rate_hits[k]
+        if len(rate_hits) > 200000:
+            rate_hits.clear()   # last resort, only so memory stays bounded
     return ok
 
 
@@ -1147,7 +1171,26 @@ CODEC_FILTERS = {
 
 # Only formats fetched over http(s). ffmpeg would open rtsp/rtmp/mms/ftp links itself, outside the egress
 # filter (it uses the proxy for http only), so a page could point it at a camera or router on the home network.
-NET_OK = "[protocol!~='^(rtsp|rtmp|mms|ftp)']"
+# Also never a "format" that is really a playlist or manifest file saved as it is (.m3u, .mpd...): ffmpeg would
+# follow the paths inside it and copy the phone's own files into the result. Real HLS/DASH formats report mp4/m4a/webm.
+NET_OK = "[protocol!~='^(rtsp|rtmp|mms|ftp)'][ext!~='^(m3u8?|mpd|f4m|ism|smil|xml|json|txt|svg|html?)$']"
+
+# ffmpeg follows links inside some container types (HLS and DASH playlists, concat lists) and would open the
+# phone's own files from them, even when the file is named .mp4. Every downloaded file is opened only as one of
+# these plain sound, video or picture types (none of them read other files).
+MEDIA_DEMUXERS = ("mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,aac,ac3,eac3,dts,truehd,mlp,ogg,flac,wav,w64,aiff,caf,"
+                  "amr,ape,wv,tta,mpegts,mpegtsraw,mpeg,mpegvideo,m4v,h264,hevc,ivf,flv,live_flv,avi,asf,rm,nut,mxf,dv,"
+                  "gif,image2,image2pipe,jpeg_pipe,png_pipe,webp_pipe,gif_pipe,bmp_pipe,mjpeg")
+FF_IN = ["-format_whitelist", MEDIA_DEMUXERS]   # goes right before "-i <downloaded file>"
+# The same for yt-dlp's own ffmpeg steps. Caption files and the metadata text (2nd input of EmbedSubtitle and
+# Metadata) are left alone; SponsorBlock cuts (ModifyChapters) read the video through a concat list.
+PP_GUARD = []
+for _pp in ("Merger", "VideoRemuxer", "VideoConvertor", "ExtractAudio", "EmbedThumbnail", "FixupM3u8", "FixupM4a",
+            "FixupStretched", "FixupTimestamp", "FixupDuration", "FixupDuplicateMoov"):
+    PP_GUARD += ["--ppa", _pp + "+ffmpeg_i:-format_whitelist " + MEDIA_DEMUXERS]
+for _pp in ("EmbedSubtitle", "Metadata"):
+    PP_GUARD += ["--ppa", _pp + "+ffmpeg_i1:-format_whitelist " + MEDIA_DEMUXERS]
+PP_GUARD += ["--ppa", "ModifyChapters+ffmpeg_i:-format_whitelist concat," + MEDIA_DEMUXERS]
 
 
 def net_ok(sel):
@@ -1248,7 +1291,7 @@ def convert_args(src, dst, codec, fps, ext, progress):
         v = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
     audio = ["-c:a", "libopus", "-b:a", "160k"] if ext == "webm" else ["-c:a", "copy"]
     subs = {"mp4": ["-c:s", "mov_text"], "webm": ["-c:s", "webvtt"]}.get(ext, ["-c:s", "copy"])
-    a = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", progress, "-i", src,
+    a = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", progress] + FF_IN + ["-i", src,
          "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?"] + v
     if re.fullmatch(r"\d{1,3}", fps or ""):
         a += ["-vf", "fps=" + fps]
@@ -1372,7 +1415,8 @@ def drop_cache_file(path):
 
 def active_for(table, ip):
     with lock:
-        return sum(1 for j in table.values() if j.get("ip") == ip and j["proc"].poll() is None)
+        key = ip_key(ip)
+        return sum(1 for j in table.values() if ip_key(j.get("ip")) == key and j["proc"].poll() is None)
 
 
 def active_count():
@@ -1549,6 +1593,8 @@ def start_info(url, ip="", playlist=False, post=False):
     jid = uuid.uuid4().hex
     hit = None if playlist else cached_info(url)
     if hit:
+        if not rate_ok(ip, "cached"):
+            return 429, {"error": "You're checking links very fast. Please wait a few minutes and try again."}
         with lock:
             info_jobs[jid] = {"proc": Finished(), "out": "", "err": "", "finished": None, "cached": hit["payload"], "ip": ip}
         return 200, {"id": jid}
@@ -1775,7 +1821,7 @@ def start_download(qs, ip=""):
                             "-P", d, "-o", "%(title)s [%(id)s].%(ext)s",
                             "--progress-template", "download:[P]%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
                             "--ffmpeg-location", os.path.dirname(FFMPEG) if os.path.isabs(FFMPEG) else FFMPEG]
-    cmd += LIMIT_ARGS
+    cmd += LIMIT_ARGS + PP_GUARD
     cmd += quality_args(o)
     # AI captions: made after the download from the video's own sound (subs=ai, or ai-en for English)
     ai = is_video and not o["mute"] and qs.get("subs") in ("ai", "ai-en") and bool(GROQ_KEY)
@@ -2002,7 +2048,7 @@ def stream_procs(job, sid):
         inputs = [feed_over_tcp(p.stdout) for p in procs]
     else:
         inputs = ["/dev/fd/%d" % pipes[0], "/dev/fd/%d" % pipes[1]]
-    cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-i", inputs[0], "-i", inputs[1],
+    cmd = [FFMPEG, "-hide_banner", "-loglevel", "error"] + FF_IN + ["-i", inputs[0]] + FF_IN + ["-i", inputs[1],
            "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-strict", "-2"] + job["plan"]["mux"] + ["pipe:1"]
     with open(ff_err, "wb") as ef:
         ff = subprocess.Popen(NICE + cmd, stdout=subprocess.PIPE, stderr=ef, stdin=subprocess.DEVNULL,
@@ -2087,7 +2133,7 @@ def fake_check(path):
     if size >= FAKE_CHECK_BYTES:
         return None
     try:
-        r = subprocess.run([FFPROBE, "-v", "error", "-show_entries",
+        r = subprocess.run([FFPROBE, "-v", "error"] + FF_IN + ["-show_entries",
                             "format=duration:stream=codec_type:stream_disposition=attached_pic",
                             "-of", "json", path], capture_output=True, text=True, timeout=20)
         info = json.loads(r.stdout or "{}")
@@ -2135,7 +2181,7 @@ def convert_status(job):
         c["err"] = job["out"] + ".ffmpeg.err"
         c["duration"] = 0.0
         try:
-            r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src],
+            r = subprocess.run([FFPROBE, "-v", "error"] + FF_IN + ["-show_entries", "format=duration", "-of", "csv=p=0", src],
                                capture_output=True, text=True, timeout=30)
             c["duration"] = float(r.stdout.strip() or 0)
         except Exception:
@@ -2326,7 +2372,7 @@ class AiError(Exception):
 
 def media_seconds(path):
     try:
-        r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+        r = subprocess.run([FFPROBE, "-v", "error"] + FF_IN + ["-show_entries", "format=duration", "-of", "csv=p=0", path],
                            capture_output=True, text=True, timeout=60)
         return float(r.stdout.strip() or 0)
     except Exception:
@@ -2448,7 +2494,7 @@ def make_srt(media, workdir, translate, st, stopped=lambda: False):
         else:
             ext, fmt, seg = "ogg", "ogg", AI_CHUNK_SECONDS
             enc = ["-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "16k"]
-        r = subprocess.run(NICE + [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", media, "-map", "0:a:0", "-vn"]
+        r = subprocess.run(NICE + [FFMPEG, "-y", "-hide_banner", "-loglevel", "error"] + FF_IN + ["-i", media, "-map", "0:a:0", "-vn"]
                            + enc + ["-f", "segment", "-segment_format", fmt, "-segment_time", str(seg),
                                     "-reset_timestamps", "1", os.path.join(workdir, "aicap-%03d." + ext)],
                            capture_output=True, text=True, timeout=3600, **LOW)
@@ -2457,7 +2503,7 @@ def make_srt(media, workdir, translate, st, stopped=lambda: False):
         return (found if ok else []), (r.stderr or "")
 
     try:
-        pr = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,bit_rate",
+        pr = subprocess.run([FFPROBE, "-v", "error"] + FF_IN + ["-select_streams", "a:0", "-show_entries", "stream=codec_name,bit_rate",
                              "-of", "csv=p=0", media], capture_output=True, text=True, timeout=60)
         parts = (pr.stdout.strip().splitlines() or [""])[0].split(",")
         codec = parts[0]
@@ -2548,14 +2594,14 @@ def ai_for_job(job):
             return burn_captions(job, src, srt, ext)
         ai.update(percent=98, detail="Adding the captions to the video…")
         try:
-            r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "s", "-show_entries", "stream=index",
+            r = subprocess.run([FFPROBE, "-v", "error"] + FF_IN + ["-select_streams", "s", "-show_entries", "stream=index",
                                 "-of", "csv=p=0", src], capture_output=True, text=True, timeout=60)
             n = len([l for l in r.stdout.splitlines() if l.strip()])
         except Exception:
             n = 0
         tmp = base + ".aicap." + ext
         title = "AI captions" + (" (%s)" % lang.title() if len(lang) > 2 else "")
-        cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-i", srt_path, "-map", "0", "-map", "1:0",
+        cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error"] + FF_IN + ["-i", src, "-i", srt_path, "-map", "0", "-map", "1:0",
                "-c", "copy", "-c:s", {"mp4": "mov_text", "webm": "webvtt"}.get(ext, "srt"),
                "-metadata:s:s:%d" % n, "title=" + title, "-disposition:s:%d" % n, "default"]
         if LANG3.get(lang):
@@ -2604,7 +2650,7 @@ def burn_captions(job, src, srt, ext):
     else:
         v = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p"]
     style = "FontName=Noto Sans,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=24"
-    cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", prog, "-i", src,
+    cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", prog] + FF_IN + ["-i", src,
            "-map", "0:v:0", "-map", "0:a?", "-vf", "subtitles=%s:charenc=UTF-8:force_style='%s'" % (filter_path(simple), style)] + v + \
           ["-c:a", "copy"] + (["-movflags", "+faststart"] if out_ext == "mp4" else []) + [tmp]
     ai.update(detail="Waiting for a free spot to draw the captions…")
@@ -2822,6 +2868,7 @@ chat_hits = {}   # ip -> recent message times (simple per-visitor limit so the f
 def chat_allowed(ip):
     now = time.time()
     with lock:
+        ip = ip_key(ip)
         times = [t for t in chat_hits.get(ip, []) if now - t < 600]
         if len(times) >= 20:
             chat_hits[ip] = times
@@ -3967,18 +4014,26 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=send, daemon=True).start()
         return self.send_json(200, {"ok": True})
 
+    def body_unread(self):
+        """True when the request carries a body this server will not read (chunked, or any Content-Length).
+        Such a connection must be closed after the answer: the leftover body would be read as a new request."""
+        return bool(self.headers.get("Transfer-Encoding")) or (self.headers.get("Content-Length") or "").strip() not in ("", "0")
+
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True   # chunked bodies are never read here
         try:
             if path == "/api/suggest":
                 return self.suggest()
             if path == "/api/visit":
                 return self.visit_relay()
             if path != "/api/chat":
+                self.close_connection = True
                 return self.send_json(404, {"error": "Not found"})
             # Spam protection: only the site's own page may use the chat (blocks other websites and most bots).
             origin = self.headers.get("Origin", "")
-            if origin != SITE_URL and not re.fullmatch(r"https?://(localhost|127\.0\.0\.1)(:\d+)?", origin):
+            if origin not in ALLOWED_ORIGINS and not re.fullmatch(r"https?://(localhost|127\.0\.0\.1)(:\d+)?", origin):
                 self.close_connection = True
                 return self.send_json(403, {"error": "Please use the chat on the errordownloads page."})
             try:
@@ -4014,6 +4069,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             self.close_connection = True
         except Exception:
+            self.close_connection = True   # the body may not have been read
             log("chat handler error:", traceback.format_exc())
             try:
                 self.send_json(500, {"error": "Something went wrong. Please try again."})
@@ -4026,7 +4082,7 @@ class Handler(BaseHTTPRequestHandler):
         import urllib.request
         import urllib.error
         origin = self.headers.get("Origin", "")
-        if origin != SITE_URL and not re.fullmatch(r"https?://(localhost|127\.0\.0\.1)(:\d+)?", origin):
+        if origin not in ALLOWED_ORIGINS and not re.fullmatch(r"https?://(localhost|127\.0\.0\.1)(:\d+)?", origin):
             self.close_connection = True
             return self.send_json(403, {"error": "Please use the suggestion box on the errordownloads page."})
         try:
@@ -4039,11 +4095,12 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.client_ip()
         now = time.time()
         with SUGGEST_LOCK:
-            times = [t for t in SUGGEST_LOG.get(ip, []) if now - t < 3600]
+            times = [t for t in SUGGEST_LOG.get(ip_key(ip), []) if now - t < 3600]
             if len(times) >= 5:
+                self.close_connection = True   # the message itself was never read
                 return self.send_json(429, {"error": "Thanks! You've sent a lot already. Please try again in an hour."})
             times.append(now)
-            SUGGEST_LOG[ip] = times
+            SUGGEST_LOG[ip_key(ip)] = times
         try:
             req = json.loads(self.rfile.read(n).decode("utf-8"))
         except ValueError:
@@ -4091,6 +4148,8 @@ class Handler(BaseHTTPRequestHandler):
                        extra={"Location": "/?url=" + urllib.parse.quote(target, safe="")})
 
     def do_GET(self):
+        if self.body_unread():
+            self.close_connection = True   # GET and HEAD never read a body
         u = urllib.parse.urlsplit(self.path)
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(u.query, keep_blank_values=True).items()}
         path, ip = u.path, self.client_ip()
@@ -4165,7 +4224,15 @@ class Handler(BaseHTTPRequestHandler):
                 track(ip, "speedtest", "down %s Mbps, up %s Mbps, ping %s ms" % (num("down"), num("up"), num("ping")))
                 return self.send_json(200, {"ok": True})
             if path == "/admin":
-                if not ADMIN_KEY or not hmac.compare_digest(qs.get("key", "").encode("utf-8"), ADMIN_KEY.encode("utf-8")):
+                if not ADMIN_KEY:
+                    return self.send_json(404, {"error": "Not found"})
+                key = qs.get("key", "")
+                # at most RATE_LIMITS["admin"] wrong keys per visitor; after that even the right key waits
+                fails = [t for t in rate_hits.get((ip_key(ip), "admin"), []) if time.time() - t < RATE_LIMITS["admin"][1]]
+                if len(fails) >= RATE_LIMITS["admin"][0] or \
+                        not hmac.compare_digest(key.encode("utf-8"), ADMIN_KEY.encode("utf-8")):
+                    if key:
+                        rate_ok(ip, "admin")   # counts the wrong guess
                     return self.send_json(404, {"error": "Not found"})
                 return self.send_body(admin_page(), "text/html; charset=utf-8", extra={"X-Robots-Tag": "noindex"})
             if path == "/api/status":

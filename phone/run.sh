@@ -3,7 +3,18 @@
 # Keeps itself up to date from GitHub (see "Auto-update" below).
 cd ~/errordownloads || exit 1
 [ -f ~/.errordownloads.env ] && . ~/.errordownloads.env
-git pull -q --ff-only 2>/dev/null || true   # pick up fixes automatically
+# New code from GitHub is taken only if it at least compiles: server.py (python) and this script (bash -n).
+# Checked in a throwaway folder, so the running copy and the work folder are never touched.
+code_ok() {
+  c="$HOME/.edcheck"; rm -rf "$c"; mkdir -p "$c" || return 1
+  git archive "$1" server.py phone/run.sh 2>/dev/null | tar -x -C "$c" 2>/dev/null || return 1
+  bash -n "$c/phone/run.sh" 2>/dev/null && python -m py_compile "$c/server.py" 2>/dev/null
+}
+# pick up fixes automatically (only if they compile)
+if git fetch -q origin main 2>/dev/null && ! git merge-base --is-ancestor origin/main HEAD 2>/dev/null; then
+  if code_ok origin/main; then git merge -q --ff-only origin/main >/dev/null 2>&1 || true
+  else echo "update skipped: $(git log -1 --format='%h %s' origin/main) does not compile, staying on $(git log -1 --format=%h HEAD)"; fi
+fi
 # A phone has far more memory than the 512 MB cloud plan: run more jobs at once, stream videos from 10 min,
 # and fetch 8 pieces of each video in parallel.
 export WORK_SLOTS=${WORK_SLOTS:-3} STREAM_SLOTS=${STREAM_SLOTS:-3} LONG_MINUTES=${LONG_MINUTES:-10} FRAGMENTS=${FRAGMENTS:-8}
@@ -18,7 +29,10 @@ WORKER_KEY=$(cat "$KEYF")
 command -v openssl >/dev/null 2>&1 || pkg install -y openssl-tool >/dev/null 2>&1 || pkg install -y openssl >/dev/null 2>&1 || true
 # Alerts go to the private topic the Worker hands out (fetched below); the old public one is only a fallback.
 [ -s ~/.ed_topic ] && NTFY_TOPIC=$(cat ~/.ed_topic)
-export PORT=7860 WORK_DIR="$HOME/.edwork" NTFY_TOPIC WORKER_KEY
+# BIND_HOST: only this phone (the tunnel) may connect, not other devices on the same Wi-Fi or network.
+# (A named tunnel's settings may say "localhost", which can mean ::1, so it keeps the old setting.)
+[ -z "$CF_TUNNEL_TOKEN" ] && BIND_HOST=${BIND_HOST:-127.0.0.1}
+export PORT=7860 WORK_DIR="$HOME/.edwork" BIND_HOST=${BIND_HOST:-0.0.0.0} NTFY_TOPIC WORKER_KEY
 mkdir -p "$WORK_DIR"
 termux-wake-lock 2>/dev/null || true
 # Only one copy may run: stop any older run.sh (and its restart loops), then its server and tunnel.
@@ -51,20 +65,30 @@ if [ "$UPDATE_EVERY" -gt 0 ]; then
         pause 30
       done
     }
-    said=""; pending=""   # pending: new code taken but the server not restarted yet (it got busy again)
+    said=""; pending=""; bad=""   # pending: new code taken but the server not restarted yet (it got busy again)
     while true; do
       pause "$UPDATE_EVERY"
       if git fetch -q origin main 2>/dev/null && new=$(git rev-parse -q --verify origin/main) \
           && ! git merge-base --is-ancestor "$new" HEAD; then
         files=$(git diff --name-only HEAD "$new")
         code=$(printf '%s\n' "$files" | grep -v '\.md$')   # only .md text changed: no restart, no wait
-        if [ -n "$code" ] && git merge-base --is-ancestor HEAD "$new"; then wait_idle || continue; fi
-        if ! git merge -q --ff-only origin/main >/dev/null 2>&1; then
-          [ "$said" != "$new" ] && echo "auto-update: can't update, this copy has its own changes (see: git status)"
-          said=$new; continue
+        if [ -n "$code" ] && ! code_ok "$new"; then   # broken code: stay on what runs now, say so once
+          if [ "$bad" != "$new" ]; then
+            echo "auto-update: $(git log -1 --format='%h %s' "$new") does not compile, staying on $(git log -1 --format=%h HEAD)"
+            [ -s ~/.ed_topic ] && NTFY_TOPIC=$(cat ~/.ed_topic)
+            [ -n "$NTFY_TOPIC" ] && curl -fsS -m 15 -H "Title: ErrorDownloads update skipped" \
+              -d "New code does not compile: $(git log -1 --format='%h %s' "$new")" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 &
+          fi
+          bad=$new   # not taken; a restart still waiting from an earlier update goes ahead below
+        else
+          if [ -n "$code" ] && git merge-base --is-ancestor HEAD "$new"; then wait_idle || continue; fi
+          if ! git merge -q --ff-only origin/main >/dev/null 2>&1; then
+            [ "$said" != "$new" ] && echo "auto-update: can't update, this copy has its own changes (see: git status)"
+            said=$new; continue
+          fi
+          echo "auto-update: now on $(git log -1 --format='%h %s')"
+          pending=$(printf '%s\n%s\n' "$pending" "$code" | grep .)
         fi
-        echo "auto-update: now on $(git log -1 --format='%h %s')"
-        pending=$(printf '%s\n%s\n' "$pending" "$code" | grep .)
       fi
       [ -z "$pending" ] && continue
       wait_idle || continue   # checked again right before the restart: a job may have started meanwhile

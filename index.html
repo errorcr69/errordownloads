@@ -2435,43 +2435,51 @@
   //     at least the band deep, so it turns smoothly all through the band even on a box with tight corners), turned
   //     towards the shape's core (a square's centre, the middle line of a long box): BT of the way on the top and
   //     bottom edges, BS on the sides, smoothly between them round the corners.
+  //     fpx(): the same for one point (px, py: CSS px from the shape's centre) -> FO = [dist (px, + outside), nx, ny];
+  //     field() runs it over a whole grid, the Prism on every box (6.) over the edge band only.
+  const FO = new Float64Array(3);
+  function fpx(px, py, hx, hy, r, b, pn, co) {
+    const ix = hx - r, iy = hy - r, qx = Math.abs(px) - ix, qy = Math.abs(py) - iy;
+    let dist, nx, ny;
+    if (qx > 0 && qy > 0 && pn) {
+      const ax = Math.pow(qx / r, pn - 1), ay = Math.pow(qy / r, pn - 1), l = Math.pow(Math.pow(qx, pn) + Math.pow(qy, pn), 1 / pn), n = Math.hypot(ax, ay) || 1;
+      dist = l - r; nx = ax / n; ny = ay / n;
+    }
+    else if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy); dist = l - r; nx = qx / l; ny = qy / l; }
+    else if (qx > qy) { dist = qx - r; nx = 1; ny = 0; }
+    else { dist = qy - r; nx = 0; ny = 1; }
+    if (px < 0) nx = -nx;
+    if (py < 0) ny = -ny;
+    if (co) {
+      let ux = nx, uy = ny;
+      const rr = Math.min(b * 1.05, hx, hy);
+      if (r < rr) {   // tight corners: the normal of the same box with corners the band deep (no kink inside the band)
+        const jx = Math.abs(px) - (hx - rr), jy = Math.abs(py) - (hy - rr);
+        if (jx > 0 && jy > 0) { const l = Math.hypot(jx, jy); ux = jx / l; uy = jy / l; }
+        else if (jx > jy) { ux = 1; uy = 0; } else { ux = 0; uy = 1; }
+        if (px < 0) ux = -ux;
+        if (py < 0) uy = -uy;
+      }
+      const cm = Math.min(hx, hy), cx = hx - cm, cy = hy - cm;
+      const ex = px - Math.max(-cx, Math.min(cx, px)), ey = py - Math.max(-cy, Math.min(cy, py)), el = Math.hypot(ex, ey);
+      if (el > 1e-6) {
+        const be = BS + (BT - BS) * uy * uy;
+        ux += (ex / el - ux) * be; uy += (ey / el - uy) * be;
+        const l = Math.hypot(ux, uy);
+        if (l > 1e-6) { nx = ux / l; ny = uy / l; }
+      }
+    }
+    FO[0] = dist; FO[1] = nx; FO[2] = ny;
+  }
   function field(w, h, r, b, sc, W, H, fn, pr, pn, co) {
     const P = pr || pf;
-    const hx = w / 2, hy = h / 2, ix = hx - r, iy = hy - r;
+    const hx = w / 2, hy = h / 2;
     for (let j = 0; j < H; j++) {
-      const py = (j + .5) / sc - hy, qy = Math.abs(py) - iy;
+      const py = (j + .5) / sc - hy;
       for (let i = 0; i < W; i++) {
-        const px = (i + .5) / sc - hx, qx = Math.abs(px) - ix;
-        let dist, nx, ny;
-        if (qx > 0 && qy > 0 && pn) {
-          const ax = Math.pow(qx / r, pn - 1), ay = Math.pow(qy / r, pn - 1), l = Math.pow(Math.pow(qx, pn) + Math.pow(qy, pn), 1 / pn), n = Math.hypot(ax, ay) || 1;
-          dist = l - r; nx = ax / n; ny = ay / n;
-        }
-        else if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy); dist = l - r; nx = qx / l; ny = qy / l; }
-        else if (qx > qy) { dist = qx - r; nx = 1; ny = 0; }
-        else { dist = qy - r; nx = 0; ny = 1; }
-        if (px < 0) nx = -nx;
-        if (py < 0) ny = -ny;
-        if (co) {
-          let ux = nx, uy = ny;
-          const rr = Math.min(b * 1.05, hx, hy);
-          if (r < rr) {   // tight corners: the normal of the same box with corners the band deep (no kink inside the band)
-            const jx = Math.abs(px) - (hx - rr), jy = Math.abs(py) - (hy - rr);
-            if (jx > 0 && jy > 0) { const l = Math.hypot(jx, jy); ux = jx / l; uy = jy / l; }
-            else if (jx > jy) { ux = 1; uy = 0; } else { ux = 0; uy = 1; }
-            if (px < 0) ux = -ux;
-            if (py < 0) uy = -uy;
-          }
-          const cm = Math.min(hx, hy), cx = hx - cm, cy = hy - cm;
-          const ex = px - Math.max(-cx, Math.min(cx, px)), ey = py - Math.max(-cy, Math.min(cy, py)), el = Math.hypot(ex, ey);
-          if (el > 1e-6) {
-            const be = BS + (BT - BS) * uy * uy;
-            ux += (ex / el - ux) * be; uy += (ey / el - uy) * be;
-            const l = Math.hypot(ux, uy);
-            if (l > 1e-6) { nx = ux / l; ny = uy / l; }
-          }
-        }
-        const t = Math.max(0, -dist);                       // px in from the edge
+        fpx((i + .5) / sc - hx, py, hx, hy, r, b, pn, co);
+        const nx = FO[1], ny = FO[2];
+        const t = Math.max(0, -FO[0]);                     // px in from the edge
         if (t >= b) { fn(j * W + i, i, j, 0, nx, ny, 0); continue; }
         const x = t / b, lit = nx * Lx + ny * Ly;
         const s = (Math.pow(Math.max(0, lit), 3) * .95 + Math.pow(Math.max(0, -lit), 3) * .3) * Math.pow(1 - x, 2.2) + .12 * Math.pow(1 - x, 10);
@@ -2502,6 +2510,116 @@
       add((y0 + y) * W + x0 + x, -nx * m * gi.shift * .6, -ny * m * gi.shift * .6, spec);   // a gentle bump under the clear glass
     });
   }
+
+  // 6. Prism on every glass box: the cards, every cell on them, every chip, button, field, bubble and FAQ item, the
+  //    floating pill and the photo credit (everything the "every box" level gives live glass, #eb-css) fold at their
+  //    edge like the link box: the same profile (ppf), constants, colour split and field() (fpx), the edge band scaled
+  //    to each box's short side (pzShape). Their middle stays as it is (the frost and tint the words sit on); only the
+  //    edge band bends. lens: each box's own glass layer gets a filter that folds the real backdrop in the band and
+  //    frosts the middle (see pzLens). refract: a small canvas in each box draws the band only, from one wallpaper copy
+  //    per frame shared by all of them (see pzRefract). On screen only; the link box, Download, the slab and the tile
+  //    keep their own (above).
+  const PZ_AFTER = 'main > section.glass, main > .msg, .group, .sp-cell, .b-pick, #b-list li, #progress, #info .msg, #ch-form, .info-panel';
+  const PZ_OWN = '.chip, button, .btn, #ph-sel, #ph-zip, .tag, select, .time, #b-in, #sg-form input:not(.sg-trap), #sg-form textarea, .ch-msg, .ch-file, ' +
+                 '.ch-src a, .pick-list label, .ph-save, .ch-toggle input, .ch-ico, #faq details, #credit, #ag-float';
+  const PZ_NOT = '#form, #go, #dl, #pr-tile, #pr-tile *, #ed-unlock, #ed-unlock *, .linkish, .bar, .bar *, .ch-typing, .lg-rc, .pz-rc, .eb-imc, #scene *';
+  const pzKind = el => el.matches(PZ_AFTER) ? 'after' : 'own';
+  function pzFind(not) {
+    const out = [];
+    for (const el of document.querySelectorAll(PZ_AFTER + ', ' + PZ_OWN)) if (!el.matches(not)) out.push(el);
+    return out;
+  }
+  // the edge band of one box: BAND (22%) of its short side (16% on a long bar, over 5x as long as it is deep), at least
+  // 6 px (a small chip: a small band); at most 46 px, and on a box over 64 px deep at most its padding less 2 px
+  // (8 .. 24 px), so the fold never runs under its words
+  // (r: its four corner radii [top-left, top-right, bottom-right, bottom-left]: a chat bubble's tail corner is tighter)
+  function pzShape(w, h, r, pad) {
+    const m = Math.min(w, h), f = Math.max(w, h) > 5 * m ? .16 : BAND;
+    const cap = m > 64 ? Math.max(8, Math.min(24, pad - 2)) : 46;
+    const b = Math.round(Math.max(6, Math.min(cap, m * f, m * .45)));
+    const rq = r.map(v => Math.min(v, w / 2, h / 2));
+    return { w, h, r: Math.max(...rq), rq, b, shift: SM * b, prof: ppf, spread: SPREAD, pn: 0, co: 1 };
+  }
+  // a box's corner radii and its least padding, from its computed style
+  function pzBox(cs) {
+    const r = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(k => parseFloat(cs['border' + k + 'Radius']) || 0);
+    return { r, pad: Math.min(...['Top', 'Right', 'Bottom', 'Left'].map(k => parseFloat(cs['padding' + k]) || 0)) };
+  }
+  // the radius of the corner a point (from the shape's centre) is nearest
+  const pzRq = (g, px, py) => g.rq[py < 0 ? (px < 0 ? 0 : 1) : (px < 0 ? 3 : 2)];
+  // the edge band's pixels only (sc pixels per CSS px, W x H): every row near the top and bottom (the corners), only the
+  // side columns between them. fn(index, i, j, dist, nx, ny, m, t): t = depth in from the edge (CSS px)
+  function ringEach(g, sc, W, H, fn) {
+    const hx = g.w / 2, hy = g.h / 2;
+    const cB = Math.min(H, Math.ceil((Math.max(g.b, g.r) + 1) * sc)), sB = Math.min(W, Math.ceil((g.b + 1) * sc));
+    for (let j = 0; j < H; j++) {
+      const full = j < cB || j >= H - cB, py = (j + .5) / sc - hy;
+      for (let i = 0; i < W; i++) {
+        if (!full && i >= sB && i < W - sB) i = W - sB;
+        const px = (i + .5) / sc - hx;
+        fpx(px, py, hx, hy, pzRq(g, px, py), g.b, g.pn, g.co);
+        const t = Math.max(0, -FO[0]);
+        if (t >= g.b) continue;
+        fn(j * W + i, i, j, FO[0], FO[1], FO[2], g.prof(t / g.b), t);
+      }
+    }
+    return { cB, sB };
+  }
+  // one glass layer as it is drawn now (its own computed style, or its ::after's): its frost (blur, saturate,
+  // brightness), its fills ([r, g, b, a], lowest first: the background colour, then each background image with its
+  // colour stops averaged, the last listed lowest; a radial glow counts half) and its inset shadows (the rim lines, a
+  // chosen chip's ring, a running row's bar, a focused field's ring, the soft glow and shade inside its rim:
+  // [r, g, b, a, x, y, spread, blur])
+  const pzCol = s => { const v = s.split(/[\s,\/]+/).filter(Boolean).map(parseFloat); return [v[0] || 0, v[1] || 0, v[2] || 0, v.length > 3 ? v[3] : 1]; };
+  const pzSplit = s => { const out = []; let d = 0, st = 0; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '(') d++; else if (c === ')') d--; else if (c === ',' && !d) { out.push(s.slice(st, i)); st = i + 1; } } out.push(s.slice(st)); return out; };
+  const pzNum = (s, re, d) => { const m = re.exec(s || ''); return m ? parseFloat(m[1]) / (m[2] === '%' ? 100 : 1) : d; };
+  function pzLayer(cs) {
+    const bf = cs.backdropFilter || cs.webkitBackdropFilter || '';
+    const L = { blur: pzNum(bf, /blur\(([\d.]+)(px)\)/, 0), sat: pzNum(bf, /saturate\(([\d.]+)(%?)\)/, 1), br: pzNum(bf, /brightness\(([\d.]+)(%?)\)/, 1), fills: [], sh: [] };
+    const bc = cs.backgroundColor;
+    if (bc && bc.indexOf('(') > 0) { const c = pzCol(bc.slice(bc.indexOf('(') + 1, bc.lastIndexOf(')'))); if (c[3] > .003) L.fills.push(c); }
+    const bi = cs.backgroundImage;
+    if (bi && bi !== 'none') {
+      const ls = pzSplit(bi);
+      for (let i = ls.length - 1; i >= 0; i--) {
+        const cs2 = [...ls[i].matchAll(/rgba?\(([^)]+)\)/g)].map(m => pzCol(m[1]));
+        if (!cs2.length) continue;
+        const a = [0, 0, 0, 0];
+        for (const c of cs2) { a[0] += c[0] * c[3]; a[1] += c[1] * c[3]; a[2] += c[2] * c[3]; a[3] += c[3]; }
+        if (a[3] < .001) continue;
+        L.fills.push([a[0] / a[3], a[1] / a[3], a[2] / a[3], a[3] / cs2.length * (/radial/.test(ls[i]) ? .5 : 1)]);
+      }
+    }
+    const bs = cs.boxShadow;
+    if (bs && bs !== 'none') for (const p of pzSplit(bs)) {
+      if (!/inset/.test(p)) continue;
+      const cm = /rgba?\(([^)]+)\)/.exec(p);
+      if (!cm) continue;
+      const n = p.replace(cm[0], '').match(/-?[\d.]+px/g) || [], v = n.map(parseFloat);
+      if (v.length < 2) continue;
+      const c = pzCol(cm[1]);
+      if (c[3] > .01) L.sh.push([c[0], c[1], c[2], c[3], v[0], v[1], v[3] || 0, v[2] || 0]);
+    }
+    return L;
+  }
+  // a colour transform (3 x 3 + offset, 0..255) through a chain of glass layers: each one's saturate and brightness,
+  // then its fills laid over
+  function pzAffine(layers) {
+    let M = [1, 0, 0, 0, 1, 0, 0, 0, 1], c = [0, 0, 0];
+    const mul = (A, B) => [0, 1, 2].flatMap(r => [0, 1, 2].map(k => A[r * 3] * B[k] + A[r * 3 + 1] * B[3 + k] + A[r * 3 + 2] * B[6 + k]));
+    for (const L of layers) {
+      const s = L.sat;
+      if (s !== 1) {
+        const S = [.213 + .787 * s, .715 - .715 * s, .072 - .072 * s, .213 - .213 * s, .715 + .285 * s, .072 - .072 * s, .213 - .213 * s, .715 - .715 * s, .072 + .928 * s];
+        M = mul(S, M); c = [0, 1, 2].map(r => S[r * 3] * c[0] + S[r * 3 + 1] * c[1] + S[r * 3 + 2] * c[2]);
+      }
+      if (L.br !== 1) { M = M.map(v => v * L.br); c = c.map(v => v * L.br); }
+      for (const f of L.fills) { const a = Math.min(1, f[3]); M = M.map(v => v * (1 - a)); c = c.map((v, i) => v * (1 - a) + f[i] * a); }
+    }
+    return Float32Array.from(M.concat(c));
+  }
+  // signed distance to a rounded box (half sizes ax, ay, corner rr), + outside
+  const pzSd = (px, py, ax, ay, rr) => { const qx = Math.abs(px) - ax + rr, qy = Math.abs(py) - ay + rr; return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rr; };
 
   // 2c. the smoothness check: 60 frames while the page is shown; one at a time
   const checks = [];
@@ -2807,7 +2925,7 @@
     // its whole face into a smear). A panel that holds a lensed button carries its glass on its ::after layer ("lg-host",
     // see #lg-real). The options card is content: on computers it is lg-host too (so Download sees out through it) but
     // its layer is plain frosted glass with no lens. [selector, filter id, class, blur, kind]
-    const list = [['#form', 'lens', 'lg-host', 0, 'prism'], ['#dl', 'lens-dl', 'lg-btn', 0, 'prism'], ['#ag-float', 'lens-fl', 'lg-btn', .8, 1]];
+    const list = [['#form', 'lens', 'lg-host', 0, 'prism'], ['#dl', 'lens-dl', 'lg-btn', 0, 'prism'], ['#ag-float', 'lens-fl', 'lg-btn', 0, 'prism']];
     if (tile) list.push(['#pr-tile', 'lens-tile', 'pr-lens', 0, 'prism']);   // the prism tile over the title (see 5.)
     if (desk) { const info = document.getElementById('info'); if (info) info.classList.add('lg-host'); }
     const surfaces = [];
@@ -2909,11 +3027,13 @@
         if (m) apply(s, m);
       }
       stats.eased = eased;
+      pzRe();
     }
     function judge(med) {
       const now = performance.now();
       if (!on() || now - easedT < 1500) return;              // (one step at a time)
       if (med > 22 && eased < 2) {
+        if (pzYieldL()) { easedT = now; frameCheck('lens-again', judge); return; }   // (the other boxes give way first)
         if (upT && now - upT < 30000) upWait = Math.min(300000, upWait * 2);
         upT = 0; eased++; easedT = now; lensBands();
         frameCheck('lens-eased-' + eased, judge);
@@ -2932,6 +3052,228 @@
     });
     surfaces.forEach(s => { ro.observe(s.el); if (s.inner) ro.observe(s.inner); });
     refreshAll();
+
+    // 6. Prism on every glass box, lens (see 6. above). Each box's own glass layer (itself, or its ::after on a box that
+    // holds other glass) swaps its frosted backdrop filter for one that does both: in the edge band it folds the real
+    // backdrop (sharp, the same 5 colour bands, 3 on glass that sits on glass), in the middle it frosts it as before
+    // (the same blur, saturate and brightness, read from the box's own style); the band's inner edge blends the two
+    // (the map's blue channel). The box's tint and rim stay in CSS over it. The maps are cached by size (a few px more or
+    // less share one: it is stretched to the box), the filters by exact size, built when a box comes near the screen
+    // (the browser idle). At most 48 filters (40 / 32 / 24 eased; the least recently used ones off screen go first).
+    // Who wears it: every small box on screen (chips, buttons, fields, bubbles, FAQ items), then the nearest ones off
+    // screen; the big ones (cards, groups, panels) on screen first, as many as the frames allow (see watch).
+    let pzRe = () => {}, pzYieldL = () => false;
+    function pzLens() {
+      const hosts = new Map(), near = new Set(), scr = new Set(), fc = new Map(), mc = new Map();
+      let fid = 0;
+      const st = stats.pz = { hosts: 0, near: 0, shown: 0, filters: 0, maps: 0, worn: 0, wornOn: 0, ease: 0, buildMs: [] };
+      const dpr = Math.min(2, Math.max(1, devicePixelRatio || 1));
+      // near: within half a screen (its filter gets ready, it may wear it); scr: on screen (it wears it first)
+      const io = new IntersectionObserver(es => {
+        for (const e of es) {
+          const s = hosts.get(e.target);
+          if (!s) continue;
+          s.y = e.boundingClientRect.top + e.boundingClientRect.height / 2 + scrollY;
+          if (e.isIntersecting) { near.add(s); refresh(s); } else { near.delete(s); wear(s, false); }
+        }
+        st.near = near.size; pickSoon();
+      }, { rootMargin: '50% 0px' });
+      const io2 = new IntersectionObserver(es => {
+        for (const e of es) {
+          const s = hosts.get(e.target);
+          if (!s) continue;
+          if (e.isIntersecting) { scr.add(s); if (!s.f && !s.key) refresh(s); } else scr.delete(s);
+        }
+        st.shown = scr.size; pickSoon();
+      });
+      let rq = 0;
+      const pend = new Set();
+      const ro = new ResizeObserver(es => {
+        for (const e of es) { const s = hosts.get(e.target); if (s && near.has(s)) pend.add(s); }
+        if (!rq && pend.size) rq = setTimeout(() => { rq = 0; const l = [...pend]; pend.clear(); l.forEach(refresh); }, 120);
+      });
+      function add(el) {
+        const kind = pzKind(el), s = { el, kind, key: '', f: null, L: null, worn: false, tries: 0, y: 0 };
+        hosts.set(el, s); io.observe(el); io2.observe(el); ro.observe(el);
+      }
+      function wear(s, v) {
+        if (s.worn === v) return;
+        s.worn = v; s.el.classList.toggle(s.kind === 'after' ? 'pz-la' : 'pz-lo', v);
+      }
+      function off(s) {
+        wear(s, false); s.el.style.removeProperty('--pz-bf');
+        if (s.f) s.f.uses.delete(s);
+        s.f = null; s.key = '';
+      }
+      function scan() {
+        const now = new Set(pzFind(PZ_NOT + ', #ag-float'));
+        for (const s of [...hosts.values()]) if (!now.has(s.el) || !s.el.isConnected) { off(s); hosts.delete(s.el); near.delete(s); scr.delete(s); io.unobserve(s.el); io2.unobserve(s.el); ro.unobserve(s.el); }
+        for (const el of now) if (!hosts.has(el)) add(el);
+        st.hosts = hosts.size;
+      }
+      // the map: R / G the fold (128 = none), B = 1 where the band shows the fold, 0 where the frost does
+      function map(g) {
+        const sc = g.w * g.h * dpr * dpr <= 160000 ? dpr : g.w * g.h <= 400000 ? 1 : .5;
+        const W = Math.max(2, Math.round(g.w * sc)), H = Math.max(2, Math.round(g.h * sc));
+        const c = document.createElement('canvas'); c.width = W; c.height = H;
+        const x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
+        for (let q = 0; q < d.length; q += 4) { d[q] = d[q + 1] = 128; d[q + 3] = 255; }
+        ringEach(g, sc, W, H, (p, i, j, dist, nx, ny, m, t) => {
+          const o = p * 4, u = Math.min(1, Math.max(0, (t / g.b - .8) / .2));
+          d[o] = 128 - Math.max(-1, Math.min(1, nx * m)) * 127; d[o + 1] = 128 - Math.max(-1, Math.min(1, ny * m)) * 127;
+          d[o + 2] = 255 * (1 - u * u * (3 - 2 * u));
+        });
+        x.putImageData(img, 0, 0);
+        return c.toDataURL('image/png');
+      }
+      function filter(g, L, nb, url) {
+        const id = 'pz-' + (++fid), f = mk('filter', { id, filterUnits: 'userSpaceOnUse', x: 0, y: 0, width: g.w, height: g.h, 'color-interpolation-filters': 'sRGB' }, svg);
+        mk('feFlood', { 'flood-color': 'rgb(128,128,0)', result: 'flat' }, f);
+        mk('feImage', { href: url, x: 0, y: 0, width: g.w, height: g.h, preserveAspectRatio: 'none', result: 'img' }, f);
+        const mg = mk('feMerge', { result: 'map' }, f); mk('feMergeNode', { in: 'flat' }, mg); mk('feMergeNode', { in: 'img' }, mg);
+        const BANDS = nb === 1 ? BANDS1 : nb === 3 ? BANDS3 : BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0)), ks = bandK(SPREAD, BANDS.length);
+        BANDS.forEach((b, i) => {
+          mk('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', xChannelSelector: 'R', yChannelSelector: 'G', scale: (2 * g.shift * ks[i]).toFixed(2), result: 'd' + i }, f);
+          if (BANDS.length === 1) return;
+          const v = [0, 1, 2].map(c => (b[c] / BSUM[c]).toFixed(4));
+          mk('feColorMatrix', { in: 'd' + i, type: 'matrix', values: v[0] + ' 0 0 0 0 0 ' + v[1] + ' 0 0 0 0 0 ' + v[2] + ' 0 0 0 0 0 1 0', result: 'c' + i }, f);
+          if (i) mk('feComposite', { in: i > 1 ? 'a' + (i - 1) : 'c0', in2: 'c' + i, operator: 'arithmetic', k2: 1, k3: 1, result: i === BANDS.length - 1 ? 'rgb' : 'a' + i }, f);
+        });
+        mk('feColorMatrix', { in: 'map', type: 'matrix', values: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0', result: 'mk' }, f);
+        mk('feComposite', { in: BANDS.length === 1 ? 'd0' : 'rgb', in2: 'mk', operator: 'in', result: 'rim' }, f);
+        mk('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: L.blur, edgeMode: 'duplicate', result: 'fz' }, f);
+        mk('feComposite', { in: 'fz', in2: 'mk', operator: 'out', result: 'mid' }, f);
+        mk('feComposite', { in: 'rim', in2: 'mid', operator: 'arithmetic', k2: 1, k3: 1, result: 'both' }, f);
+        mk('feColorMatrix', { in: 'both', type: 'saturate', values: L.sat, result: 'sat' }, f);
+        const ct = mk('feComponentTransfer', { in: 'sat' }, f);
+        for (const c of ['R', 'G', 'B']) mk('feFunc' + c, { type: 'linear', slope: L.br }, ct);
+        return { id, el: f, uses: new Set(), t: performance.now() };
+      }
+      // the filters: at most capF(); the least recently used ones that no box on screen wears go first (back to plain
+      // frost until they come near again: their maps stay cached, so that is cheap). The maps: at most 120.
+      const capF = () => [48, 40, 32, 24][lvl()];
+      function trim() {
+        if (fc.size > capF()) {
+          const list = [...fc.entries()].filter(([, f]) => ![...f.uses].some(s => scr.has(s))).sort((a, b) => a[1].t - b[1].t);
+          for (const [key, f] of list) {
+            if (fc.size <= capF()) break;
+            for (const s of [...f.uses]) off(s);
+            f.el.remove(); fc.delete(key);
+          }
+        }
+        while (mc.size > 120) mc.delete(mc.keys().next().value);
+        st.filters = fc.size; st.maps = mc.size;
+      }
+      function use(s, f) {
+        if (s.f && s.f !== f) s.f.uses.delete(s);
+        s.f = f; f.uses.add(s); f.t = performance.now();
+        s.el.style.setProperty('--pz-bf', 'url(#' + f.id + ')');
+        pickSoon();
+      }
+      // how many wear it at once. What costs is the area a filter covers: a chip or a button is cheap, a card is not.
+      // So every small box on screen wears it (the nearest 24, then 14, on the last two steps), and up to [n] more of
+      // them nearby; the big ones (cards, groups, panels: the boxes that hold other glass) only while the frames stay
+      // smooth: 8, 3, 1, then none (they keep their frost; their chips and buttons keep the Prism). Its own check: ~30 frames every 5 s, at once again after a step; slow
+      // frames (over 22 ms) -> a step down (fewer boxes, fewer colour bands), smooth ones (17.5 ms or less) for 6 s (20 s,
+      // 40 s ... after a step up that proved too much) -> a step up. It follows the link box's own steps too.
+      const capH = () => [[40, 8, 99], [24, 3, 99], [12, 1, 24], [0, 0, 14]][lvl()];   // (the last: small ones on screen)
+      let pzE = 1, eT = 0, eUp = 0, eWait = 6000, watching = false, lvSeen = -1;     // (starts a step down)
+      const lvl = () => Math.max(eased, pzE);
+      // the link box's check found slow frames: the boxes give way first (a step down here), the link box keeps its level
+      pzYieldL = () => { if (pzE >= 3) return false; pzE++; eT = performance.now(); eUp = 0; levelChanged(); return true; };
+      function levelChanged() { st.ease = pzE; if (lvl() !== lvSeen) { lvSeen = lvl(); pzRe(); } else pickSoon(); }
+      function watch() {
+        if (watching || document.hidden || !on() || !near.size) return;
+        watching = true;
+        const g = []; let last = 0;
+        const f = t => {
+          if (last) g.push(t - last);
+          last = t;
+          if (g.length < 30 && !document.hidden) { requestAnimationFrame(f); return; }
+          watching = false;
+          if (g.length < 10) return;
+          g.sort((a, b) => a - b);
+          const med = g[g.length >> 1], now = performance.now();
+          if (med > 22 && pzE < 3) {
+            if (eUp && now - eUp < 30000) eWait = Math.min(300000, Math.max(20000, eWait * 2));
+            eUp = 0; pzE++; eT = now; levelChanged(); setTimeout(watch, 300);
+          } else if (med <= 17.5 && pzE > 0 && now - eT >= eWait) { pzE--; eT = eUp = now; levelChanged(); }
+          st.ease = pzE;
+        };
+        requestAnimationFrame(f);
+      }
+      setInterval(() => {
+        watch();
+        if (!on() || document.hidden) return;
+        for (const s of near) if (!s.f && !s.key && (scr.has(s) || fc.size < capF())) refresh(s);   // (a box whose glass wasn't ready yet, or was let go: again)
+      }, 5000);
+      let pkT = 0;
+      const pickSoon = () => { if (!pkT) pkT = setTimeout(pick, 60); };
+      function pick() {
+        pkT = 0;
+        const cy = scrollY + innerHeight / 2, cap = capH(), n = [0, 0, 0], l = [...near].filter(s => s.f);
+        l.sort((a, b) => (scr.has(a) ? 0 : 1) - (scr.has(b) ? 0 : 1) || Math.abs(a.y - cy) - Math.abs(b.y - cy));
+        let on1 = 0, worn = 0;
+        for (const s of l) {
+          const big = s.kind === 'after' ? 1 : 0, here = scr.has(s);
+          const v = big ? n[1]++ < cap[1] : here ? n[2]++ < cap[2] : n[0]++ < cap[0];
+          wear(s, v);
+          if (v) { worn++; if (here) on1++; }
+        }
+        if (l.length > (st.ready || 0) + 3) setTimeout(watch, 800);       // (a new screen: checked soon)
+        st.worn = worn; st.wornOn = on1; st.ready = l.length;
+      }
+      function nested(el) { for (let p = el.parentElement; p; p = p.parentElement) if (hosts.has(p) || p.id === 'form') return true; return false; }
+      // a map's size: the box's own up to 40 px, then in steps of ~3% (stretched over the box, the band moves a
+      // fraction of a px)
+      const qz = v => v <= 40 ? v : Math.round(Math.exp(Math.round(Math.log(v) / .03) * .03));
+      function refresh(s) {
+        if (!on() || !near.has(s)) return;
+        const el = s.el, w = el.offsetWidth, h = el.offsetHeight;
+        if (Math.min(w, h) < 14) { off(s); return; }
+        // its frost as its own style has it (read before it gets the filter). None yet (its style still coming in, at
+        // the start): tried again soon, then every 5 s while it is near
+        if (!s.f) {
+          s.L = pzLayer(getComputedStyle(el, s.kind === 'after' ? '::after' : null));
+          if (!s.L.blur) { off(s); if (++s.tries < 6) setTimeout(() => { if (!s.f) refresh(s); }, 300 * s.tries); return; }
+        }
+        const cs = getComputedStyle(el), bx = pzBox(cs);
+        const g = pzShape(w, h, bx.r, bx.pad), L = s.L, e = lvl();
+        const nb = e === 0 ? (nested(el) ? 3 : 5) : e < 3 ? 3 : 1;
+        const mkey = [qz(w), qz(h), g.rq.map(v => Math.round(v * 2)).join('/'), g.b].join();
+        const key = [w, h, mkey, L.blur, L.sat, L.br, nb].join();
+        if (key === s.key) return;
+        s.key = key;
+        const hit = fc.get(key);
+        if (hit) { use(s, hit); return; }
+        idle(async () => {
+          if (s.key !== key || !on()) return;
+          let f = fc.get(key);
+          if (!f) {
+            let url = mc.get(mkey);
+            if (url) { mc.delete(mkey); mc.set(mkey, url); }                // (most recently used last)
+            else {
+              const t0 = performance.now();
+              url = map(Object.assign({}, g, { w: qz(w), h: qz(h), rq: g.rq.map(v => Math.min(v, qz(w) / 2, qz(h) / 2)) }));
+              st.buildMs.push(+(performance.now() - t0).toFixed(1)); if (st.buildMs.length > 40) st.buildMs.shift();
+              st.built = (st.built || 0) + 1;
+              mc.set(mkey, url);
+              const pre = new Image(); pre.src = url;
+              try { await pre.decode(); } catch (e) {}
+              if (s.key !== key) return;
+            }
+            f = fc.get(key) || filter(g, L, nb, url);
+            fc.set(key, f);
+          }
+          use(s, f); trim();
+        });
+      }
+      pzRe = () => { for (const s of hosts.values()) s.key = ''; for (const s of near) refresh(s); pickSoon(); };
+      scan();
+      let scT = 0;
+      new MutationObserver(() => { clearTimeout(scT); scT = setTimeout(scan, 120); }).observe(document.body, { childList: true, subtree: true });
+    }
+    if (root.classList.contains('eb-live')) pzLens();
   }
 
   // ======== refract: iPhone, iPad, Safari and other phones ========
@@ -3293,7 +3635,7 @@
     // the loop: the whole visit, whenever a Prism surface is on screen and the page is shown (it picks up again at once
     // when one scrolls back in, the tab comes back, the entrance ends); ~30 drawings a second, ~20 when eased
     const shown = new Set();
-    let raf = 0, last = 0, live = true, costs = [], gap = 30, fails = 0, lvT = 0;
+    let raf = 0, last = 0, live = true, costs = [], gap = 30, fails = 0, lvT = 0, coreT = 0;
     stats.draws = 0; stats.level = 0;
     const run = () => { if (!raf && live && shown.size && !document.hidden && !(U && U.busy)) raf = requestAnimationFrame(frame); };
     function frame(t) {
@@ -3306,7 +3648,7 @@
       let any = false;
       try { for (const s of S) if (draw(s, t)) { any = true; if (!s.seen) { s.seen = true; frameCheck('refract-' + s.el.id, judge); } } fails = 0; }
       catch (e) { if (++fails >= 5) stop(); return; }       // a wallpaper the page can't read, again and again: plain glass
-      if (any) { stats.draws++; costs.push(performance.now() - t0); if (costs.length > 60) costs.shift(); }
+      if (any) { stats.draws++; costs.push(performance.now() - t0); if (costs.length > 60) costs.shift(); coreT = t; }
       stats.drawMs = costs.length ? +(costs.reduce((a, b) => a + b) / costs.length).toFixed(2) : 0;
     }
     // too slow: it eases, it is never switched off. A frame median over 36 ms, or a drawing over 8 ms (12 once eased),
@@ -3326,6 +3668,7 @@
       // (a check that was queued while the step before was still settling in is not counted: one step at a time)
       if (!live || now - lvT < 1500) return;
       if (lv < LV.length - 1 && (med > 36 || (costs.length >= 10 && cost > (lv ? 12 : 8)))) {
+        if (pzYield()) { lvT = now; costs = []; frameCheck('refract-again', judge); return; }   // (the other boxes give way first)
         if (upT && now - upT < 30000) upWait = Math.min(300000, upWait * 2);
         upT = 0; setLv(lv + 1);
         frameCheck('refract-eased-' + lv, judge);
@@ -3340,11 +3683,498 @@
       root.classList.remove('lg-refract'); stats.tier = 'plain';
       S.forEach(s => s.c.remove());
       if (form) form.classList.remove('lg-host');
+      pzStop();
     }
     const io = new IntersectionObserver(es => { for (const e of es) e.isIntersecting ? shown.add(e.target) : shown.delete(e.target); run(); });
     S.forEach(s => io.observe(s.el));
     document.addEventListener('visibilitychange', run);
     if (U && !intro) U.after(() => run());                   // a frosted entrance: the lens loop starts once it's over
+
+    // 6. Prism on every glass box, refract (see 6. above). Each box gets a small canvas (aria-hidden, no pointer
+    // events) just over its glass and under its words: inside it (a field, which can't hold one, gets it right after
+    // it; a FAQ item inside its summary). Only the edge band is drawn; the rest of the canvas stays transparent, so the
+    // box's own frost and tint show in the middle as before. The band shows the wallpaper folded by the Prism, seen
+    // through the glass the box sits on (a chip on a card: the card's tint and the frost over the city, approximated:
+    // a soft copy of the wallpaper, the card's saturate / brightness and fill) and its own fill, rim lines and rings on
+    // top. One copy of the wallpaper per frame for all boxes (sharp: the boxes over the wallpaper itself; soft: the
+    // boxes on frosted glass). Each box is redrawn about 15 times a second (10 on a card), only while it is on screen,
+    // only its rows that are on screen, within a time budget per frame (a box that waited 3 turns is always drawn).
+    // Too much work (over 120 ms a second) eases it a step (fewer colour bands, fewer canvas px, a little slower; on
+    // the last step each box is redrawn less often, never stopped); it follows the link box's own steps and the "every
+    // box" level too (imitation: a step down, tint: two).
+    let pzStop = () => {}, pzYield = () => false;
+    function pzRefract() {
+      const hosts = new Map(), vis = new Set(), maps = new Map();
+      const dprs = Math.min(2, Math.max(1, devicePixelRatio || 1));
+      const PL = [{ k: 1, nbT: 5, nbS: 3, gapK: 1, bud: 4 }, { k: 1, nbT: 3, nbS: 3, gapK: 1.25, bud: 3.5 },
+                  { k: .75, nbT: 3, nbS: 1, gapK: 1.5, bud: 3 }, { k: .5, nbT: 1, nbS: 1, gapK: 2, bud: 2.5 }];
+      let pzLv = 2;                                        // (starts low, steps up when there is room: see tally)
+      const effLv = () => Math.min(3, Math.max(pzLv, lv) + (root.classList.contains('eb-im') ? 1 : 0) + (root.classList.contains('eb-tint') ? 2 : 0));
+      const st = stats.pz = { hosts: 0, shown: 0, draws: 0, level: 0, msPerS: 0, frameMs: 0, rate: {} };
+      const io = new IntersectionObserver(es => {
+        for (const e of es) { const s = hosts.get(e.target); if (!s) continue; if (e.isIntersecting) { if (!vis.has(s)) s.visT = performance.now(); vis.add(s); } else vis.delete(s); off(s, !e.isIntersecting); }
+        st.shown = vis.size; run();
+      });
+      // (a box off screen: its canvases leave the page's paint, so they cost nothing while it scrolls; back on screen
+      // they show at once, with what they last drew, till it is drawn again)
+      function off(s, o) { s.off = o; s.c.classList.toggle('pz-z', o); if (s.cs) s.cs.forEach(c => c.classList.toggle('pz-z', o)); }
+      function attach(s) {
+        const { el, c } = s;
+        if (s.mode === 'place') el.after(c);
+        else if (s.mode === 'sum') { const sm = el.querySelector(':scope > summary'); if (!sm) return; sm.prepend(c); }
+        else if (el.matches('.info-panel')) el.append(c);                     // (its first dt keeps no top margin)
+        else { const im = el.querySelector(':scope > .eb-imc'); if (im) im.after(c); else el.prepend(c); }
+        if (s.mode === 'place') return;
+        el.classList.add('pz-h');
+        if (s.kind === 'after') el.classList.add('pz-a');
+        if (getComputedStyle(el).position === 'static') el.classList.add('pz-st');
+      }
+      function add(el) {
+        const tag = el.tagName, mode = tag === 'DETAILS' ? 'sum' : /^(INPUT|SELECT|TEXTAREA)$/.test(tag) ? 'place' : 'in';
+        const c = document.createElement('canvas');
+        c.className = 'pz-rc pz-z' + (mode === 'place' ? ' pz-p' : ''); c.setAttribute('aria-hidden', 'true'); c.width = c.height = 1;
+        if (mode === 'place') c.style.display = 'none';                     // (a field's: hidden until it is placed by it)
+        const s = { el, kind: pzKind(el), mode, c, x: c.getContext('2d', { willReadFrequently: true }), key: '', t: 0, sig: '', chainT: -1e9, ownT: -1e9, up: [], soft: false, fixed: false };
+        hosts.set(el, s); attach(s);
+        io.observe(el);
+      }
+      function drop(s) {
+        hosts.delete(s.el); vis.delete(s); io.unobserve(s.el); s.c.remove(); if (s.cs) s.cs.forEach(c => c.remove());
+        s.el.classList.remove('pz-h', 'pz-a', 'pz-st');
+      }
+      function scan() {
+        const now = new Set(pzFind(PZ_NOT));
+        for (const s of [...hosts.values()]) if (!now.has(s.el) || !s.el.isConnected) drop(s);
+        let nw = 0;
+        for (const el of now) {
+          const s = hosts.get(el);
+          if (!s) { add(el); nw++; }
+          else if (!s.c.isConnected || s.cs && s.cs.some(c => !c.isConnected)) { attach(s); s.key = ''; }            // its contents were replaced: put it back
+        }
+        st.hosts = hosts.size;
+        if (nw > 2) warm();                    // (many new boxes, a new screen: they start slow and speed up, see tally)
+      }
+      let scT = 0;
+      const mo = new MutationObserver(rs => {
+        const ours = n => n.nodeType === 1 && (n.classList.contains('pz-rc') || n.classList.contains('eb-imc'));
+        if (rs.every(r => [...r.addedNodes, ...r.removedNodes].every(ours))) return;
+        clearTimeout(scT); scT = setTimeout(scan, 120);
+      });
+
+      // its layout: per band pixel (row by row) its place, its fold (in CSS px), its cover and its rim light. Checked each
+      // time it is drawn: a new size (or a new step of the ladder) builds it again
+      function layout(s, L, busy) {
+        const el = s.el, w = el.offsetWidth, h = el.offsetHeight;
+        if (Math.min(w, h) < 14) return false;                               // too thin to fold (a progress track)
+        if (busy && s.key && w === s.w && h === s.h) return true;          // (busy: a new step of the ladder waits till it settles)
+        // (its corners and padding: read with its colours, about once a second, at once after a touch or a new size)
+        if (!s.bx0 || now0 - s.bxT >= 1000 || s.bxT <= iaT || w !== s.w || h !== s.h) { s.bx0 = pzBox(getComputedStyle(el)); s.bxT = now0; }
+        const bx0 = s.bx0, g = pzShape(w, h, bx0.r, bx0.pad), small = w * h <= 40000, ringA = Math.max(1, 2 * (w + h) * g.b);
+        const k = Math.max(.4, Math.min((small ? dprs : 1) * L.k, Math.sqrt((small ? 6000 : 16000) / ringA)));
+        const W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k));
+        const key = [w, h, g.rq.join('/'), g.b, W, H].join();
+        if (key === s.key) return true;
+        // (one layout per size, shared by all the boxes of that size: a row of chips builds it once)
+        let M = maps.get(key);
+        if (M) { maps.delete(key); maps.set(key, M); }
+        else {
+          const t0 = performance.now();
+          const P = [], rows = new Int32Array(H + 1);
+          let lastJ = -1;
+          const { cB, sB } = ringEach(g, k, W, H, (p, i, j, dist, nx, ny, m, t) => {
+            // opaque over the outer part of the band; over its inner part (where the fold is slight) it fades into the
+            // box's own frost, so the two meet without a seam
+            const f = Math.min(1, Math.max(0, (1 - t / g.b) / .55)), a = Math.min(1, m * g.shift / .8) * Math.min(1, Math.max(0, .25 - dist * k)) * f * f * (3 - 2 * f);
+            if (a < .004) return;
+            while (lastJ < j) rows[++lastJ] = P.length / 7;
+            const lit = nx * Lx + ny * Ly;
+            P.push(p, (i + .5) / k, (j + .5) / k, -nx * m * g.shift, -ny * m * g.shift, a, Math.min(1, Math.max(0, 1.25 - t)) * (.12 + .3 * Math.max(0, lit)));
+          });
+          const n = P.length / 7;
+          while (lastJ < H) rows[++lastJ] = n;
+          M = { pix: new Int32Array(n), bx: new Float32Array(n), by: new Float32Array(n), dx: new Float32Array(n), dy: new Float32Array(n),
+                al: new Uint8ClampedArray(n), hl: new Float32Array(n), rows, n, cB, sB, img: new ImageData(W, H), sh: new Map() };
+          for (let q = 0, o = 0; q < n; q++, o += 7) {
+            M.pix[q] = P[o] * 4; M.bx[q] = P[o + 1]; M.by[q] = P[o + 2]; M.dx[q] = P[o + 3]; M.dy[q] = P[o + 4]; M.al[q] = P[o + 5] * 255; M.hl[q] = P[o + 6];
+          }
+          maps.set(key, M);
+          if (maps.size > 64) maps.delete(maps.keys().next().value);            // (the least lately used goes)
+          stats.maps++; stats.buildMs.push(+(performance.now() - t0).toFixed(1));
+          if (stats.buildMs.length > 40) stats.buildMs.shift();
+        }
+        s.M = M; s.key = key; s.w = w; s.h = h; s.W = W; s.H = H; s.k = k; s.g = g; s.cB = M.cB; s.sB = M.sB;
+        strips(s, W, H, M.cB, Math.min(M.sB, W >> 1));
+        s.sig = s.shs = ''; s.ownT = -1e9;
+        return true;
+      }
+      // a big box gets its band as four strips (top, bottom, the two sides) instead of one canvas over all of it: a canvas
+      // that changes makes the phone redo all of it on screen, so the empty middle is better left out
+      function strips(s, W, H, cB, sB) {
+        const big = s.mode !== 'place' && 2 * cB < H && 2 * sB < W && W * H > 2.5 * (2 * W * cB + 2 * sB * (H - 2 * cB));
+        if (!big) {
+          if (s.cs) { s.cs.forEach(c => c.remove()); s.cs = s.xs = null; if (s.mode !== 'place') s.c.style.cssText = ''; }
+          s.c.width = W; s.c.height = H; s.strip = null;
+          return;
+        }
+        if (!s.cs) {
+          s.cs = [1, 2, 3].map(() => { const c = document.createElement('canvas'); c.className = 'pz-rc' + (s.off ? ' pz-z' : ''); c.setAttribute('aria-hidden', 'true'); return c; });
+          s.xs = [s.x].concat(s.cs.map(c => c.getContext('2d', { willReadFrequently: true })));
+        }
+        if (s.cs.some(c => !c.isConnected || c.parentNode !== s.c.parentNode)) s.c.after(...s.cs);
+        const pc = v => (v * 100).toFixed(4) + '%', tb = pc(cB / H), mh = pc((H - 2 * cB) / H), sw = pc(sB / W);
+        const all = [s.c].concat(s.cs), sz = [[W, cB], [W, cB], [sB, H - 2 * cB], [sB, H - 2 * cB]];
+        const css = ['height:' + tb, 'top:auto;bottom:0;height:' + tb, 'top:' + tb + ';height:' + mh + ';width:' + sw,
+                     'left:auto;right:0;top:' + tb + ';height:' + mh + ';width:' + sw];
+        all.forEach((c, i) => { c.width = sz[i][0]; c.height = sz[i][1]; c.style.cssText = css[i]; });
+        s.strip = { cB, sB };
+      }
+      // what it shows through: the glass boxes it sits on (outermost first; the link box too), read about once a second.
+      // A box that stays put on the screen (the pill, the credit) sits on whatever box is under its middle.
+      const upC = new WeakMap();
+      function under(s, now, busy) {
+        if (now - s.chainT < 1000 || busy && s.chainT > -1e9) return;    // (busy: read again when it settles)
+        s.chainT = now;
+        const ups = [];
+        let p = s.el.parentElement;
+        if (s.fixed === false) s.fixed = getComputedStyle(s.el).position === 'fixed' ? 1 : 0;
+        if (s.fixed) {
+          const r = s.el.getBoundingClientRect();
+          const hit = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find(e => e !== s.el && !s.el.contains(e) && !e.closest('#ag-fx, #lq-fx, #ag-edge, #fx'));
+          p = hit || null;
+        }
+        for (; p && p !== document.body; p = p.parentElement) {
+          const h = hosts.get(p);
+          if (h) ups.unshift({ el: p, kind: h.kind });
+          else if (p.id === 'form') ups.unshift({ el: p, kind: 'after' });
+        }
+        s.up = ups.map(u => {
+          let L = upC.get(u.el);
+          if (!L || now - L.t > 900) {                                     // (one read a second for all the boxes on it)
+            const cs = getComputedStyle(u.el, u.kind === 'after' ? '::after' : null);
+            const soft = cs.backdropFilter !== 'none' && /blur/.test(cs.backdropFilter || cs.webkitBackdropFilter || '') || !!(u.el.ebC && u.el.ebC.isConnected && root.classList.contains('eb-im'));
+            const sig = cs.backgroundImage + cs.backgroundColor + (cs.backdropFilter || cs.webkitBackdropFilter) + soft;
+            if (L && L.sig === sig) L.t = now;                               // (unchanged: kept as it is)
+            else { L = pzLayer(cs); L.t = now; L.sig = sig; L.soft = L.blur > 0 || soft; upC.set(u.el, L); }
+          }
+          return L;
+        });
+        s.soft = s.up.some(L => L.soft);
+        const uk = s.up.map(L => L.sig).join('|');
+        if (uk !== s.uk) { s.uk = uk; s.upChg = true; s.ownT = -1e9; }   // (what it sits on changed: its colours again)
+      }
+      // its own glass layer, read about once a second and at once after a touch, a key or a focus change (a press, a
+      // chosen chip, a focused field show at once): the colour
+      // transform and, per band pixel, what its rim lines / rings and the rim light lay over it (v' = v x P + Q)
+      function own(s, now, busy) {
+        if (now - s.ownT < 1000 && s.ownT > iaT) return;                   // (read again at once after a touch / key / focus)
+        if (busy && s.PM === s.M && s.ownT > iaT) return;                  // (busy: read again when it settles)
+        s.ownT = now;
+        const cs = getComputedStyle(s.el, s.kind === 'after' ? '::after' : null), shs = cs.boxShadow;
+        const sig = cs.backgroundImage + cs.backgroundColor + (cs.backdropFilter || cs.webkitBackdropFilter) + '|' + shs;
+        if (sig === s.sig) { if (s.upChg) { s.upChg = false; s.A = pzAffine(s.up.concat([s.L])); } return; }
+        s.sig = sig; s.upChg = false;
+        const L = s.L = pzLayer(cs);
+        s.A = pzAffine(s.up.concat([L]));
+        if (shs === s.shs) return;                                         // (only its fill or frost changed: the colours only)
+        s.shs = shs;
+        // per band pixel, what its rim lines / rings and the rim light lay over it: worked out once per size and shadow
+        // (a row of chips shares it)
+        const M = s.M;
+        let E = M.sh.get(shs);
+        if (!E) {
+          // a strong crisp line (a chosen chip's ring, a running row's bar, a focused field's ring) is left to the box's
+          // own style under the canvas: the canvas lets it through (no cover there), so it keeps its exact width; the faint
+          // rim lines are drawn over the band here, and so is a soft glow or shade inside the rim, laid over the band as
+          // the box draws it (a blurred edge: its cover rises smoothly across the hole's edge), so the band and the frost
+          // beside it show the same glow and meet without a seam
+          const { w, h, g, k } = s, { n, bx, by, hl, al } = M, hx = w / 2, hy = h / 2;
+          const P = new Float32Array(n), Q = new Float32Array(n * 3), aq = new Uint8ClampedArray(n);
+          for (let q = 0; q < n; q++) {
+            let pp = 1, r = 0, gg = 0, b = 0, cut = 1;
+            const px = bx[q] - hx, py = by[q] - hy, rr = pzRq(g, px, py);
+            for (let i = L.sh.length - 1; i >= 0; i--) {
+              const [cr, cg, cb, ca, ox, oy, sp, bl] = L.sh[i];
+              const d = pzSd(px - ox, py - oy, hx - sp, hy - sp, Math.max(0, rr - sp));
+              const a = bl <= 1.5 ? ca * Math.min(1, Math.max(0, .5 + d * k)) : ca / (1 + Math.exp(-3.4 * d / bl));
+              // (a strong line: the box's own; cut a canvas px wider than it, so the band's soft upscaled edge can't thin it)
+            if (bl <= 1.5 && ca >= .35) { cut *= 1 - Math.min(1, Math.max(0, 1.5 + d * k)); continue; }
+              if (a < .002) continue;
+              pp *= 1 - a; r = r * (1 - a) + cr * a; gg = gg * (1 - a) + cg * a; b = b * (1 - a) + cb * a;
+            }
+            const a = hl[q];
+            P[q] = pp * (1 - a); Q[q * 3] = r * (1 - a) + 255 * a; Q[q * 3 + 1] = gg * (1 - a) + 255 * a; Q[q * 3 + 2] = b * (1 - a) + 255 * a;
+            aq[q] = al[q] * cut;
+          }
+          M.sh.set(shs, E = { P, Q, aq });
+          if (M.sh.size > 8) M.sh.delete(M.sh.keys().next().value);
+        }
+        s.P = E.P; s.Q = E.Q; s.aq = E.aq; s.PM = M;
+      }
+
+      // the wallpaper copies, shared by all boxes: sharp (the screen at 0.4 px per CSS px, about as sharp as the wallpaper itself) and soft (made from it at a
+      // fifth: read between pixels it is a soft blur, a little clearer than the frost it edges). The wallpaper stays put while the page
+      // scrolls (only its city moves, slowly), so a copy is good for every box drawn within ~150 ms (longer eased, 0.3 s
+      // while it scrolls, 0.5 s short of frames): one read-back for all of them.
+      const shC = document.createElement('canvas'), shX = shC.getContext('2d', { willReadFrequently: true });
+      const soC = document.createElement('canvas'), soX = soC.getContext('2d', { willReadFrequently: true });
+      let pvg = null;
+      function paper(x, cw, ch, ss, y0) {
+        if (now0 - bgT > 1000) { bgT = now0; bgCol = getComputedStyle(scene).backgroundColor; }
+        x.globalAlpha = 1; x.fillStyle = bgCol || '#0a0a0f'; x.fillRect(0, 0, cw, ch);
+        x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'low';
+        for (const layer of scene.children) {
+          const cv = layer.querySelector('canvas.live');
+          if (!cv || !cv.width) continue;
+          const op = +getComputedStyle(layer).opacity;
+          if (!(op > .01)) continue;
+          const cr = cv.getBoundingClientRect();
+          if (!cr.width || !cr.height) continue;
+          const fx = cv.width / cr.width, fy = cv.height / cr.height;
+          x.globalAlpha = op;
+          x.drawImage(cv, -cr.left * fx, (y0 - cr.top) * fy, cw / ss * fx, ch / ss * fy, 0, 0, cw, ch);
+          if (!layer.querySelector('.vignette')) continue;
+          if (!pvg) { pvg = x.createRadialGradient(0, 0, 0, 0, 0, 1); pvg.addColorStop(0, 'rgba(2,3,10,0)'); pvg.addColorStop(.42, 'rgba(2,3,10,0)'); pvg.addColorStop(1, 'rgba(2,3,10,.72)'); }
+          x.save();
+          x.setTransform(ss * cr.width * .5 * Math.SQRT2, 0, 0, ss * cr.height * .58 * Math.SQRT2, (cr.left + cr.width * .5) * ss, (cr.top + cr.height * .42 - y0) * ss);
+          x.fillStyle = pvg; x.fillRect(-4, -4, 8, 8);
+          x.restore();
+        }
+        x.globalAlpha = 1;
+        return { d: x.getImageData(0, 0, cw, ch).data, w: cw, h: ch, s: ss, y0 };
+      }
+      let now0 = 0, S = null, T = null, iaT = 0;
+      for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'focusin', 'focusout', 'change']) addEventListener(ev, () => { iaT = performance.now(); }, { capture: true, passive: true });
+      function sharp(y0, y1) {
+        const ss = .4, cw = Math.max(2, Math.ceil(innerWidth * ss)), ch = Math.max(2, Math.ceil((y1 - y0) * ss));
+        if (shC.width !== cw || shC.height !== ch) { shC.width = cw; shC.height = ch; pvg = null; }
+        return paper(shX, cw, ch, ss, y0);
+      }
+      function soft() {
+        const ss = .2, cw = Math.max(2, Math.ceil(innerWidth * ss)), ch = Math.max(2, Math.ceil(innerHeight * ss));
+        if (soC.width !== cw || soC.height !== ch) { soC.width = cw; soC.height = ch; }
+        soX.imageSmoothingEnabled = true; soX.imageSmoothingQuality = 'low';
+        soX.drawImage(shC, 0, 0, shC.width, shC.height, 0, 0, cw, ch);
+        return { d: soX.getImageData(0, 0, cw, ch).data, w: cw, h: ch, s: ss, y0: 0 };
+      }
+
+      // one box: its band, the rows of it on screen
+      function draw(s, L, src, nb) {
+        const R = s.R, sxk = R.width / s.w, syk = R.height / s.h, k = s.k, H = s.H, W = s.W;
+        const j0 = Math.max(0, Math.floor(-R.top / syk * k)), j1 = Math.min(H, Math.ceil((innerHeight - R.top) / syk * k));
+        if (j1 <= j0) return 0;
+        const D = src.d, SW = src.w, SH = src.h, ss = src.s, mx = SW - 1.001, my = SH - 1.001, W4 = SW * 4;
+        const ax = R.left * ss - .5, ay = (R.top - src.y0) * ss - .5, kx = sxk * ss, ky = syk * ss;
+        const KS = nb === 5 ? [-.5, -.25, 0, .25, .5] : nb === 3 ? [-.5, 0, .5] : [0];
+        const ks = KS.map(f => 1 + SPREAD * f);
+        const M = s.M, A = s.A, img = M.img, d = img.data, pix = M.pix, bx = M.bx, by = M.by, dx = M.dx, dy = M.dy, aq = s.aq, P = s.P, Q = s.Q;
+        const q0 = M.rows[j0], q1 = M.rows[j1];
+        const smp = (X, Y, c) => {
+          X = X < 0 ? 0 : X > mx ? mx : X; Y = Y < 0 ? 0 : Y > my ? my : Y;
+          const x0 = X | 0, y0 = Y | 0, u = X - x0, v = Y - y0, i = (y0 * SW + x0) * 4 + c, j = i + W4;
+          return (D[i] + (D[i + 4] - D[i]) * u) * (1 - v) + (D[j] + (D[j + 4] - D[j]) * u) * v;
+        };
+        for (let q = q0; q < q1; q++) {
+          const X0 = ax + bx[q] * kx, Y0 = ay + by[q] * ky, DX = dx[q] * kx, DY = dy[q] * ky;
+          let r, g, b;
+          if (nb === 5) {
+            r = (smp(X0 + DX * ks[0], Y0 + DY * ks[0], 0) + smp(X0 + DX * ks[1], Y0 + DY * ks[1], 0)) * .5;
+            g = (smp(X0 + DX * ks[1], Y0 + DY * ks[1], 1) + smp(X0 + DX * ks[2], Y0 + DY * ks[2], 1) + smp(X0 + DX * ks[3], Y0 + DY * ks[3], 1)) * .3333;
+            b = (smp(X0 + DX * ks[3], Y0 + DY * ks[3], 2) + smp(X0 + DX * ks[4], Y0 + DY * ks[4], 2)) * .5;
+          } else if (nb === 3) {
+            r = smp(X0 + DX * ks[0], Y0 + DY * ks[0], 0); g = smp(X0 + DX, Y0 + DY, 1); b = smp(X0 + DX * ks[2], Y0 + DY * ks[2], 2);
+          } else {                                                         // (one band: one read for all three)
+            let X = X0 + DX, Y = Y0 + DY;
+            X = X < 0 ? 0 : X > mx ? mx : X; Y = Y < 0 ? 0 : Y > my ? my : Y;
+            const x0 = X | 0, y0 = Y | 0, u = X - x0, v = Y - y0, i = (y0 * SW + x0) * 4, j = i + W4, a = (1 - u) * (1 - v), c = u * (1 - v), e = (1 - u) * v, f = u * v;
+            r = D[i] * a + D[i + 4] * c + D[j] * e + D[j + 4] * f;
+            g = D[i + 1] * a + D[i + 5] * c + D[j + 1] * e + D[j + 5] * f;
+            b = D[i + 2] * a + D[i + 6] * c + D[j + 2] * e + D[j + 6] * f;
+          }
+          const pp = P[q], o = pix[q], q3 = q * 3;
+          d[o] = (A[0] * r + A[1] * g + A[2] * b + A[9]) * pp + Q[q3];
+          d[o + 1] = (A[3] * r + A[4] * g + A[5] * b + A[10]) * pp + Q[q3 + 1];
+          d[o + 2] = (A[6] * r + A[7] * g + A[8] * b + A[11]) * pp + Q[q3 + 2];
+          d[o + 3] = aq[q];
+        }
+        // only what was drawn goes to the canvas: the top and bottom rows, the side columns between them
+        const cB = s.cB, sB = Math.min(s.sB, W >> 1);
+        let put = (y, y2, x, w) => { if (y2 > y && w > 0) s.x.putImageData(img, 0, 0, x, y, w, y2 - y); };
+        if (s.strip) {                                                     // (each part to its own strip)
+          const xs = s.xs;
+          put = (y, y2, x, w) => {
+            if (y2 <= y || w <= 0) return;
+            const i = y < cB ? 0 : y >= H - cB ? 1 : x < sB ? 2 : 3;
+            xs[i].putImageData(img, i === 3 ? -(W - sB) : 0, i === 0 ? 0 : i === 1 ? -(H - cB) : -cB, x, y, w, y2 - y);
+          };
+        }
+        if (2 * cB >= H) put(j0, j1, 0, W);
+        else {
+          put(j0, Math.min(j1, cB), 0, W); put(Math.max(j0, H - cB), j1, 0, W);
+          const m0 = Math.max(j0, cB), m1 = Math.min(j1, H - cB);
+          put(m0, m1, 0, sB); put(m0, m1, W - sB, sB);
+        }
+        return q1 - q0;
+      }
+
+      // the loop: while a box is on screen and the page is shown (not during the entrance)
+      let raf = 0, nxT = 0, acc = 0, accT = 0, upT = 0, upWait = 4000, lvT2 = 0, gx = 3, lastF = 0, nF = 0, slowF = 0, part = { lay: 0, snap: 0, own: 0, draw: 0 };
+      // (the page being scrolled: "busy". The boxes redraw 2.5 times less often (at least once a second), read no styles
+      // and build nothing new for a box already drawn, until it settles (0.3 s); when most frames come late as well,
+      // at most ~1.7 times a second, in less time a frame. The link box keeps its own pace)
+      let scrT = -1e9, late = 0;
+      // (while it scrolls a scroll event comes every frame: gaps over 25 ms mean late frames, like a late timer below)
+      addEventListener('scroll', () => { const now = performance.now(), g = now - scrT; if (g < 120) late += ((g > 25 ? 1 : 0) - late) * .2; scrT = now; }, { capture: true, passive: true });
+      function warm() { gx = Math.max(gx, 3); }
+      const runOK = () => live && vis.size && !document.hidden && !(U && U.busy);
+      const run = () => { if (!raf && runOK()) raf = requestAnimationFrame(frame); };
+      // (between drawings there is no frame loop: a timer wakes it a frame before the next box is due; how late that
+      // timer comes tells whether the page is short of time, like a late frame)
+      let wake = 0;
+      function sleep(t, gpOf) {
+        let next = 1e9;
+        for (const s of vis) next = Math.min(next, s.t + gpOf(s) - t);
+        if (next <= 20) return;
+        cancelAnimationFrame(raf); raf = 0; lastF = 0; clearTimeout(nxT);
+        const d = next - 16; wake = performance.now() + d;
+        nxT = setTimeout(() => {
+          const lag = performance.now() - wake;
+          nF++; if (lag > 25) slowF++; late += ((lag > 25 ? 1 : 0) - late) * .25;
+          run();
+        }, d);
+      }
+      // (the work runs just after the frame is painted, when the page's style and layout are already up to date, so
+      // reading them costs nothing; what is drawn shows in the next frame)
+      const mc = new MessageChannel();
+      let ft = 0;
+      mc.port1.onmessage = () => work(ft);
+      function frame(t) {
+        raf = 0;
+        if (!runOK()) return;
+        raf = requestAnimationFrame(frame);
+        if (lastF && t - lastF < 500) { nF++; if (t - lastF > 25) slowF++; late += ((t - lastF > 25 ? 1 : 0) - late) * .15; }   // (is the page itself keeping up?)
+        lastF = t; ft = t; mc.port2.postMessage(0);
+      }
+      function work(t) {
+        if (!runOK()) return;
+        const e = effLv(), L = PL[e];
+        st.level = e;
+        const t0 = performance.now(); now0 = t0;
+        const busy = t - scrT < 300, short = busy && late > .5;
+        st.busy = (st.busy || 0) + (busy ? 1 : 0); st.short = (st.short || 0) + (short ? 1 : 0); st.late = +late.toFixed(2);
+        const bud = (coreT === t ? L.bud * .4 : L.bud) * (short ? .5 : 1);   // (less in a frame the link box was drawn in)
+        const gk = L.gapK * gx, due = [];
+        // (its pace: busy, 2.5 times slower, and short of frames as well at most ~1.7 a second; but never past a redraw
+        // a second on that account)
+        const gpOf = s => { const g = (s.soft ? 100 : 66) * gk; return busy ? Math.max(g, short ? 600 : 0, Math.min(g * 2.5, 1000)) : g; };
+        // (the ones due, and those nearly due with them: fewer, fuller drawings)
+        for (const s of vis) { const od = (t - s.t) / gpOf(s); if (od >= .7) due.push([od, s]); }
+        if (!due.length || due.every(d => d[0] < 1)) { sleep(t, gpOf); tally(t0, 0); return; }
+        due.sort((a, b) => b[0] - a[0]);
+        if (coreT === t && due[0][0] < 2) { tally(t0, 0); return; }        // (the link box drew this frame: wait a frame)
+        let needT = false;
+        const go = [];
+        for (const [od, s] of due) {
+          if (go.length && performance.now() - t0 > bud * .5 && (od < 3 || go.length > 2)) break;   // (3 at most past it)
+          // (short of frames while it scrolls: a box just scrolled in, never drawn yet, is built once it has stayed on
+          // screen a second, or the scrolling stops; most only pass by)
+          if (short && !s.key && t0 - s.visT < 1000) continue;
+          const el = s.el;
+          if (s.mode === 'place') {
+            const st2 = s.c.style;
+            if (document.activeElement === el || !el.offsetWidth || el.offsetParent !== s.c.offsetParent && s.c.offsetParent) { st2.display = 'none'; s.t = t; continue; }
+            const v = [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight].map(n => n + 'px');
+            if (st2.left !== v[0] || st2.top !== v[1] || st2.width !== v[2] || st2.height !== v[3] || st2.display) {
+              st2.left = v[0]; st2.top = v[1]; st2.width = v[2]; st2.height = v[3]; st2.display = '';
+            }
+          }
+          const tl = performance.now();
+          const ok = s.c.isConnected && layout(s, L, busy);
+          part.lay += performance.now() - tl;
+          if (!ok) { s.t = t; continue; }
+          const R = s.R = el.getBoundingClientRect();
+          if (R.bottom <= 0 || R.top >= innerHeight || R.width < 2) { s.t = t; continue; }
+          under(s, t0, busy);
+          if (s.soft) needT = true;
+          go.push(s);
+        }
+        if (!go.length) { sleep(t, gpOf); tally(t0, 0); return; }
+        let px = 0;
+        try {
+          const ts = performance.now();
+          if (!S || t - S.t > (short ? Math.max(500, 150 * gk) : busy ? Math.max(300, 150 * gk) : Math.max(150, 60 * gk)) || S.iw !== innerWidth || S.ih !== innerHeight) { S = sharp(0, innerHeight); S.t = t; S.iw = innerWidth; S.ih = innerHeight; T = null; }
+          if (needT && !T) T = soft();
+          part.snap += performance.now() - ts;
+          for (const s of go) {
+            if (go.length > 1 && performance.now() - t0 > bud && (t - s.t) / gpOf(s) < 3) continue;
+            const to = performance.now();
+            own(s, t0, busy);
+            part.own += performance.now() - to;
+            const td = performance.now();
+            px += draw(s, L, s.soft ? T : S, s.soft ? L.nbS : L.nbT);
+            part.draw += performance.now() - td;
+            s.t = t; st.draws++;
+            st.rate[s.soft ? 'soft' : 'sharp'] = (st.rate[s.soft ? 'soft' : 'sharp'] || 0) + 1;
+          }
+        } catch (err) { st.err = String(err); }
+        sleep(t, gpOf);
+        tally(t0, px);
+      }
+      // the work it takes, per second: over 120 ms -> a step down (one at a time, 1.5 s apart); on the last step over
+      // 90 ms -> each box redrawn less often (at most 3 times); half that when the page itself is short of frames (most
+      // frames late: at most 5 times; a new screen starts at 3 times and eases off a fifth a second); under 70 ms for
+      // a while -> a step back up (it starts two
+      // steps down: 4 s, then 20 s, twice as long each time a step up proved too much within 30 s, at most 5 min)
+      function tally(t0, px) {
+        const now = performance.now(), c = now - t0;
+        acc += c; st.frameMs = +c.toFixed(2);
+        if (!accT) accT = now;
+        if (now - accT < 1000) return;
+        const per = acc * 1000 / (now - accT);
+        st.msPerS = Math.round(per); acc = 0; accT = now;
+        let age = 0;
+        for (const s of vis) if (s.t && s.R && s.R.bottom > 0 && s.R.top < innerHeight) age = Math.max(age, now - s.t);
+        st.maxAgeMs = Math.round(age);
+        st.part = Object.fromEntries(Object.entries(part).map(([k, v]) => [k, Math.round(v)])); part = { lay: 0, snap: 0, own: 0, draw: 0 };
+        const slow = nF > 10 && slowF / nF > .5; nF = slowF = 0;
+        st.gx = +gx.toFixed(2); st.slow = slow;
+        if (pick === tier) return;                           // ?glass=... keeps it as it is, for testing
+        // (on the last step, too much work slows every box down instead: at most 3 times, 5 on a phone already short of
+        // frames, so never frozen)
+        const hi = slow ? 45 : 90;
+        if (per > hi && effLv() === 3) gx = Math.min(slow ? 5 : 3, gx * Math.min(1.6, per / (hi * .8)));
+        else if (per < (effLv() === 3 ? hi * .6 : 120) && gx > 1) gx = Math.max(1, gx * .8);
+        if (per > (slow ? 60 : 120) && pzLv < 3 && now - lvT2 > 1500) {
+          if (upT && now - upT < 30000) upWait = Math.min(300000, Math.max(20000, upWait * 2));
+          upT = 0; pzLv++; lvT2 = now;
+        } else if (per < 70 && pzLv > 0 && gx === 1 && now - lvT2 >= upWait) { pzLv--; lvT2 = upT = now; }
+      }
+      // the link box's check found it too slow: the boxes give way first (a step down here, or on the last step each box
+      // redrawn less often, at most 5 times), so the link box keeps its level; only when they can give no more does it ease
+      pzYield = () => {
+        if (!vis.size) return false;
+        const now = performance.now();
+        if (pzLv < 3) {
+          if (upT && now - upT < 30000) upWait = Math.min(300000, Math.max(20000, upWait * 2));
+          upT = 0; pzLv++; lvT2 = now; st.yields = (st.yields || 0) + 1; return true;
+        }
+        if (gx < 5) { gx = Math.min(5, gx * 1.6); lvT2 = now; st.yields = (st.yields || 0) + 1; return true; }
+        return false;
+      };
+      // (the box-glass watchdog, #eb-css, steps the box glass down as it always did; the Prism on the boxes follows its
+      // level: see effLv)
+      pzStop = () => {
+        cancelAnimationFrame(raf); raf = 0; clearTimeout(nxT); mo.disconnect(); io.disconnect();
+        for (const s of [...hosts.values()]) drop(s);
+      };
+      scan();
+      mo.observe(document.body, { childList: true, subtree: true });
+      document.addEventListener('visibilitychange', run);
+      const now0f = e => { const s = hosts.get(e.target); if (s) s.t = 0; run(); };   // (a field's focus shows at once)
+      addEventListener('focusin', now0f); addEventListener('focusout', now0f);
+      if (U) U.after(() => run());
+      setInterval(() => { if (raf) return; run(); }, 1000);   // (U.busy over, a box shown again)
+    }
+    if (root.classList.contains('eb')) pzRefract();
   }
 })();
 </script>
@@ -4360,6 +5190,26 @@
     :root.eb:not(#eb) :where(.chip, button, .btn, .pick-list label, #b-list li, #faq details):active { scale: none !important; }
     :root.eb:not(#eb) :where(.chip, button, .btn, #faq details) { transition: none !important; }
   }
+</style>
+<style id="pz-css">
+  /* =================== Prism on every glass box (the "real liquid glass" script, 6.) ===================
+     refract: a canvas in each glass box draws its folded edge band, over the box's glass and under its words (the
+     glass of a box that holds other glass moves one step down, so the band sits over it). It never takes a touch or
+     a focus and is hidden from screen readers. lens: the box's own glass layer gets the filter that folds its band.
+     Less transparency / more contrast never show it (nor does anything without the Prism tiers). The canvas has no
+     rounded clip: its band already stops at the box's corners, and a clipped layer costs the phone a whole extra
+     compositing pass every frame. */
+  .pz-rc { display: none; }
+  html.lg-refract .pz-rc { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
+    max-width: none; max-height: none; z-index: -1; pointer-events: none; }
+  html.lg-refract .pz-rc.pz-p { z-index: auto; }
+  html.lg-refract .pz-rc.pz-z { visibility: hidden; }   /* its box is off screen (not painted; no new layout) */   /* a field's: right after it, over it, only its edge band drawn */
+  html.lg-refract .pz-h { isolation: isolate; }
+  html.lg-refract .pz-st { position: relative; }
+  html.lg-refract .pz-a::after { z-index: -2 !important; }
+  html.lg-refract .pz-a > .eb-imc { z-index: -3; }
+  html.lg-lens.eb-live .pz-lo, html.lg-lens.eb-live .pz-la::after { -webkit-backdrop-filter: var(--pz-bf) !important; backdrop-filter: var(--pz-bf) !important; }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .pz-rc { display: none !important; } }
 </style>
 <script>
 // Layers and prism (styles in #ag-css):
