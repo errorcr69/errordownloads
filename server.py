@@ -4201,9 +4201,9 @@ class Handler(BaseHTTPRequestHandler):
 
         # Build yt-dlp command (reuse existing patterns)
         cmd = YTDLP + COMMON + LIMIT_ARGS + ["-f", "best", "-o", in_tmpl, "--", url]
-        # Use the egress proxy like other downloads
+        # Use the egress proxy like other downloads (match existing pattern)
         proxy = egress_proxy()
-        cmd += ["--proxy", proxy]
+        cmd += ["--proxy", proxy or egress_proxy()]
 
         out_path = os.path.join(WORK, jid + ".out")
         err_path = os.path.join(WORK, jid + ".err")
