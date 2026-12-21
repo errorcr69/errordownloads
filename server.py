@@ -4150,8 +4150,10 @@ class Handler(BaseHTTPRequestHandler):
                        extra={"Location": "/?url=" + urllib.parse.quote(target, safe="")})
 
     def handle_convert(self):
-        """Convert media files to different formats (mp3, mp4, opus, webm).
-        Uses the same job queue and egress proxy as downloads."""
+        """POST {"url": ..., "format": "mp3"|"opus"|"mp4"|"webm"}.
+        A thin wrapper over the normal download job (start_download), so it gets the same
+        work line, egress filter, ffmpeg whitelist, per-IP limits and watchdogs. Answers like
+        /api/start: {"id": ...}; follow it with /api/status?id=... and /api/file?id=..."""
         if self.headers.get("Transfer-Encoding"):
             self.close_connection = True
             return self.send_json(400, {"error": "Chunked body not allowed"})
@@ -4159,7 +4161,8 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n <= 0 or n > 1000000:
+        if n <= 0 or n > 10000:
+            self.close_connection = True
             return self.send_json(413, {"error": "Request too large"})
         try:
             req = json.loads(self.rfile.read(n).decode("utf-8"))
@@ -4167,119 +4170,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "Bad JSON"})
         if not isinstance(req, dict):
             return self.send_json(400, {"error": "Bad request"})
-
-        url = req.get("url", "").strip()
-        fmt = req.get("format", "").lower().strip()
-        if not url or not fmt:
-            return self.send_json(400, {"error": "Need 'url' and 'format' (mp3, mp4, opus, webm)"})
-        if not valid_url(url):
-            return self.send_json(400, {"error": "Please enter a valid public http(s) link."})
-
-        valid_formats = {'mp3', 'mp4', 'opus', 'webm'}
-        if fmt not in valid_formats:
+        url = str(req.get("url") or "").strip()
+        fmt = str(req.get("format") or "").lower().strip()
+        if fmt not in ("mp3", "mp4", "opus", "webm"):
             return self.send_json(400, {"error": "Format must be one of: mp3, mp4, opus, webm"})
-
-        # Rate limit and per-IP limits (same as downloads)
+        qs = {"url": url, "fmt": fmt, "q": "audio" if fmt in ("mp3", "opus") else "best",
+              "conv": "1"}   # video: re-encode when the site has no file in that format (start_download ignores it for audio)
         ip = self.client_ip()
-        if not rate_ok(ip, "download"):
-            return self.send_json(429, {"error": "You're converting very fast. Please wait a few minutes."})
-        if active_for(jobs, ip) >= PER_IP_ACTIVE:
-            return self.send_json(429, {"error": "You already have %d jobs running. Please wait for one to finish." % PER_IP_ACTIVE})
-        if waiting["download"] >= MAX_WAITING:
-            return self.send_json(503, {"error": BUSY})
-        if disk_free() < MIN_FREE_DISK:
-            return self.send_json(503, {"error": "The server's storage is nearly full right now."})
+        track(ip, "download", "convert %s fmt=%s" % (url[:200], fmt))
+        return self.send_json(*start_download(qs, ip))
 
-        # Create job directory
-        jid = uuid.uuid4().hex
-        d = os.path.join(WORK, jid)
-        os.makedirs(d)
-
-        # Input/output paths
-        in_tmpl = os.path.join(d, "input.%(ext)s")
-        out_file = os.path.join(d, "output." + fmt)
-
-        # Build yt-dlp command (reuse existing patterns)
-        cmd = YTDLP + COMMON + LIMIT_ARGS + ["-f", "best", "-o", in_tmpl, "--", url]
-        # Use the egress proxy like other downloads (match existing pattern)
-        proxy = egress_proxy()
-        cmd += ["--proxy", proxy or egress_proxy()]
-
-        out_path = os.path.join(WORK, jid + ".out")
-        err_path = os.path.join(WORK, jid + ".err")
-
-        # Run yt-dlp
-        try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, **LOW)
-        except subprocess.TimeoutExpired:
-            shutil.rmtree(d, ignore_errors=True)
-            return self.send_json(500, {"error": "Download timed out"})
-        except Exception as e:
-            shutil.rmtree(d, ignore_errors=True)
-            return self.send_json(500, {"error": str(e)[:200]})
-
-        if result.returncode != 0:
-            shutil.rmtree(d, ignore_errors=True)
-            return self.send_json(500, {"error": "Download failed: " + result.stderr[:500]})
-
-        # Find downloaded file
-        try:
-            downloaded = [f for f in os.listdir(d) if f.startswith("input.")]
-        except OSError:
-            shutil.rmtree(d, ignore_errors=True)
-            return self.send_json(500, {"error": "No file downloaded"})
-        if not downloaded:
-            shutil.rmtree(d, ignore_errors=True)
-            return self.send_json(500, {"error": "No file downloaded"})
-        input_file = os.path.join(d, downloaded[0])
-
-        # Build ffmpeg command based on format
-        if fmt == 'mp3':
-            vcodec, acodec = 'none', 'libmp3lame'
-        elif fmt == 'opus':
-            vcodec, acodec = 'none', 'libopus'
-        elif fmt == 'mp4':
-            vcodec, acodec = 'libx264', 'aac'
-        else:  # webm
-            vcodec, acodec = 'libvpx-vp9', 'libopus'
-
-        ffmpeg_cmd = [FFMPEG, "-y", "-i", input_file, "-c:v", vcodec, "-c:a", acodec, out_file]
-
-        # Run ffmpeg
-        try:
-            result = subprocess.run(ffmpeg_cmd, capture_output=True, text=True, timeout=300, **LOW)
-        except subprocess.TimeoutExpired:
-            shutil.rmtree(d, ignore_errors=True)
-            return self.send_json(500, {"error": "Conversion timed out"})
-        except Exception as e:
-            shutil.rmtree(d, ignore_errors=True)
-            return self.send_json(500, {"error": str(e)[:200]})
-
-        if result.returncode != 0 or not os.path.exists(out_file):
-            shutil.rmtree(d, ignore_errors=True)
-            return self.send_json(500, {"error": "Conversion failed: " + result.stderr[:500]})
-
-        # Stream the converted file back
-        return self._send_converted_file(out_file, "converted." + fmt)
-
-    def _send_converted_file(self, filepath, filename):
-        """Stream a converted file as attachment (simpler than send_file)."""
-        try:
-            stat = os.stat(filepath)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(stat.st_size))
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-            self.end_headers()
-            with open(filepath, "rb") as f:
-                shutil.copyfileobj(f, self.wfile)
-        except (BrokenPipeError, ConnectionResetError):
-            self.close_connection = True
-        except Exception:
-            try:
-                self.send_json(500, {"error": "Failed to send file"})
-            except Exception:
-                pass
     def do_GET(self):
         if self.body_unread():
             self.close_connection = True   # GET and HEAD never read a body

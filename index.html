@@ -1,9 +1,9 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Error Downloads (errordownloads) â€” Free Video Downloader for YouTube, Instagram, TikTok</title>
+<title>Error Downloads (errordownloads) — Free Video Downloader for YouTube, Instagram, TikTok</title>
 <meta name="description" content="Error Downloads (errordownloads) is a free video downloader. Download YouTube, Instagram, TikTok, X and 1000+ sites in HD, 4K, MP4 or MP3 on phone or computer. No sign-up. Free AI chat too.">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <link rel="canonical" href="https://errordownloads.onrender.com/">
@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Audiowide&family=Chakra+Petch:wght@500;600;700&display=swap">
-<meta property="og:title" content="Error Downloads â€” Free Video Downloader">
+<meta property="og:title" content="Error Downloads — Free Video Downloader">
 <meta property="og:description" content="Paste a link, pick the quality, download. Free, works on phones and computers.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://errordownloads.onrender.com/">
@@ -1376,7 +1376,7 @@
     box-shadow: inset 0 0 0 .5px rgba(255,255,255,.25), inset 0 0 0 1px rgba(0,255,249,.25); }
   #ph-actions a.dim { opacity: .45; pointer-events: none; }
   .ph-wait { grid-column: 1 / -1; color: var(--cg-muted); font-size: 14px; }
-  /* Stop, "tell me when it's ready", the â“˜ explanations, the copied-link offer, the yt-dlp version line */
+  /* Stop, "tell me when it's ready", the ⓘ explanations, the copied-link offer, the yt-dlp version line */
   .prow { display: flex; align-items: center; gap: 10px; }
   .prow .bar { flex: 1; min-width: 0; }
   .stop-btn { flex: none; font-size: 13px; padding: 6px 12px; min-height: 36px; }
@@ -1393,7 +1393,7 @@
   #o-alang-more { margin-top: 8px; max-width: 100%; }
   .srt-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .srt-row a.chip { display: inline-flex; align-items: center; text-decoration: none; padding: 6px 14px; font-size: 14px; }
-  /* #done: "â¬‡ Save again" and how long the file stays on the server */
+  /* #done: "⬇ Save again" and how long the file stays on the server */
   #done .keep-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
   #done .keep-row a.chip { display: inline-flex; align-items: center; min-height: 40px; text-decoration: none; padding: 6px 14px; font-size: 14px; }
   #done .keep-left { font-size: .9em; opacity: .85; overflow-wrap: anywhere; }
@@ -1970,7 +1970,6 @@
     <input id="url" type="url" placeholder="https://..." autocomplete="off" required autofocus>
     <button type="button" class="ghost" id="paste" title="Paste from clipboard">Paste</button>
     <button type="submit" id="go">Fetch</button>
-    <button type="button" id="convert" title="Convert video to MP3/MP4/Opus/WEBM">Convert</button>
   </form>
   <div id="linkbadge" class="link-badge hidden" aria-live="polite"></div>
   <div id="clipsug" class="clip-sug hidden"></div>
@@ -1980,7 +1979,7 @@
 
   <section id="photos" class="card glass hidden" aria-live="polite">
     <div class="sp-head">
-      <div class="sp-title">ðŸ–¼ <span id="ph-title">Photos</span><small id="ph-sub"></small></div>
+      <div class="sp-title">🖼 <span id="ph-title">Photos</span><small id="ph-sub"></small></div>
       <button type="button" class="ghost" id="ph-close">Close</button>
     </div>
     <div class="pick-tools hidden" id="ph-tools">
@@ -1989,11 +1988,11 @@
     </div>
     <div id="ph-grid" class="ph-grid"></div>
     <div class="b-actions hidden" id="ph-actions">
-      <a id="ph-sel" class="btn" href="#">â¬‡ Save selected</a>
-      <a id="ph-zip" class="btn" href="#" download>â¬‡ Save all as ZIP</a>
+      <a id="ph-sel" class="btn" href="#">⬇ Save selected</a>
+      <a id="ph-zip" class="btn" href="#" download>⬇ Save all as ZIP</a>
       <span class="hint" id="ph-sum"></span>
     </div>
-    <div class="hint legal-hint">Â© Only download photos and videos you own or have permission to save, and respect the creator's copyright.</div>
+    <div class="hint legal-hint">© Only download photos and videos you own or have permission to save, and respect the creator's copyright.</div>
   </section>
 
   <section id="info" class="card glass hidden">
@@ -2003,14 +2002,14 @@
         <h2 id="title"></h2>
         <div class="tags" id="tags"></div>
         <div class="multi hidden" id="multi"><span id="multi-t"></span>
-          <button type="button" class="ghost" id="multi-go">â˜‘ Choose videos</button></div>
+          <button type="button" class="ghost" id="multi-go">☑ Choose videos</button></div>
       </div>
     </div>
     <!-- above the choices, so a remembered "Audio only" is seen before the Download button -->
-    <div class="hint prefs-line hidden" id="prefs-line"><span id="prefs-what">âœ“ Using your usual settings</span><span> Â· </span><button type="button" class="linkish" id="prefs-reset">Reset</button></div>
+    <div class="hint prefs-line hidden" id="prefs-line"><span id="prefs-what">✓ Using your usual settings</span><span> · </span><button type="button" class="linkish" id="prefs-reset">Reset</button></div>
     <div class="group">
       <div class="opt-row" style="margin-top:0"><div class="label">Type</div><div class="chips" id="o-type"></div></div>
-      <div class="opt-row" id="row-fmt"><div class="label">Format <button type="button" class="info-btn" data-info="fmt" aria-controls="i-fmt" aria-expanded="false" aria-label="What these file types mean" title="What these file types mean">â“˜</button></div><div class="chips" id="o-fmt"></div>
+      <div class="opt-row" id="row-fmt"><div class="label">Format <button type="button" class="info-btn" data-info="fmt" aria-controls="i-fmt" aria-expanded="false" aria-label="What these file types mean" title="What these file types mean">ⓘ</button></div><div class="chips" id="o-fmt"></div>
         <div class="info-panel hidden" id="i-fmt" role="note"></div></div>
       <div class="hint" id="tv-hint"></div>
     </div>
@@ -2019,9 +2018,9 @@
       <div class="group-title">Video</div>
       <div class="opt-row" id="row-res"><div class="label">Resolution</div><div class="chips" id="o-res"></div></div>
       <div class="opt-row" id="row-fps"><div class="label">Frame rate</div><div class="chips" id="o-fps"></div></div>
-      <div class="opt-row" id="row-vc"><div class="label">Video codec <button type="button" class="info-btn" data-info="vc" aria-controls="i-vc" aria-expanded="false" aria-label="What the video codecs mean" title="What the video codecs mean">â“˜</button></div><div class="chips" id="o-vc"></div>
+      <div class="opt-row" id="row-vc"><div class="label">Video codec <button type="button" class="info-btn" data-info="vc" aria-controls="i-vc" aria-expanded="false" aria-label="What the video codecs mean" title="What the video codecs mean">ⓘ</button></div><div class="chips" id="o-vc"></div>
         <div class="info-panel hidden" id="i-vc" role="note"></div></div>
-      <div class="opt-row" id="row-hdr"><div class="label">Colour <button type="button" class="info-btn" data-info="hdr" aria-controls="i-hdr" aria-expanded="false" aria-label="What HDR and SDR mean" title="What HDR and SDR mean">â“˜</button></div><div class="chips" id="o-hdr"></div>
+      <div class="opt-row" id="row-hdr"><div class="label">Colour <button type="button" class="info-btn" data-info="hdr" aria-controls="i-hdr" aria-expanded="false" aria-label="What HDR and SDR mean" title="What HDR and SDR mean">ⓘ</button></div><div class="chips" id="o-hdr"></div>
         <div class="info-panel hidden" id="i-hdr" role="note"></div></div>
     </div>
 
@@ -2058,60 +2057,60 @@
       <div class="opt-row"><div class="label">Cover &amp; info</div><div class="chips" id="o-meta"></div></div>
       <div class="opt-row" id="row-sponsor"><div class="label">Sponsors</div><div class="chips" id="o-sponsor"></div></div>
     </div>
-    <button id="dl">â¬‡ Download</button>
-    <div class="dl-tools"><button type="button" class="chip hidden" id="notify" aria-pressed="false">ðŸ”” Tell me when it's ready</button>
+    <button id="dl">⬇ Download</button>
+    <div class="dl-tools"><button type="button" class="chip hidden" id="notify" aria-pressed="false">🔔 Tell me when it's ready</button>
       <span class="hint" id="notify-hint"></span></div>
     <div class="hint" id="conv-hint"></div>
     <div class="hint" id="compat-hint"></div>
-    <div class="hint legal-hint">Â© Only download videos you own or have permission to save, and respect the creator's copyright.</div>
+    <div class="hint legal-hint">© Only download videos you own or have permission to save, and respect the creator's copyright.</div>
 
     <div id="progress" class="hidden">
       <div class="prow"><div class="bar" id="bar"><div></div></div>
-        <button type="button" class="ghost stop-btn hidden" id="stop" title="Stop this download">âœ• Stop</button></div>
-      <div class="row"><span id="pstatus">Startingâ€¦</span><span id="pdetail"></span></div>
+        <button type="button" class="ghost stop-btn hidden" id="stop" title="Stop this download">✕ Stop</button></div>
+      <div class="row"><span id="pstatus">Starting…</span><span id="pdetail"></span></div>
     </div>
     <div id="done" class="msg ok hidden"></div>
   </section>
 
   <section id="batch" class="glass">
     <div class="sp-head">
-      <div class="sp-title">ðŸ“š Batch &amp; playlist<small>Paste up to 15 links, one per line, or a playlist link</small></div>
+      <div class="sp-title">📚 Batch &amp; playlist<small>Paste up to 15 links, one per line, or a playlist link</small></div>
       <button type="button" class="ghost hidden" id="b-clear">Clear</button>
     </div>
-    <textarea id="b-in" rows="3" placeholder="https://www.youtube.com/playlist?list=â€¦&#10;https://www.tiktok.com/@â€¦/video/â€¦" aria-label="Links to download"></textarea>
+    <textarea id="b-in" rows="3" placeholder="https://www.youtube.com/playlist?list=…&#10;https://www.tiktok.com/@…/video/…" aria-label="Links to download"></textarea>
     <div class="b-row">
       <div class="chips" id="b-q"></div>
       <button type="button" id="b-go">Add to queue</button>
     </div>
-    <div class="hint legal-hint">Â© Only download videos you own or have permission to save. Videos download one after another (the free server handles one at a time), so keep this page open.</div>
+    <div class="hint legal-hint">© Only download videos you own or have permission to save. Videos download one after another (the free server handles one at a time), so keep this page open.</div>
     <div id="b-pick" class="b-pick hidden"></div>
     <ol id="b-list"></ol>
     <div class="b-actions hidden" id="b-actions">
-      <a id="b-zip" class="btn" href="#" download>â¬‡ Download all as ZIP</a>
+      <a id="b-zip" class="btn" href="#" download>⬇ Download all as ZIP</a>
       <span class="hint" id="b-sum"></span>
     </div>
   </section>
 
   <section id="speed" class="glass" aria-live="polite">
     <div class="sp-head">
-      <div class="sp-title">âš¡ Your internet speed<small>Checks how fast your Wi-Fi or mobile data is right now</small></div>
+      <div class="sp-title">⚡ Your internet speed<small>Checks how fast your Wi-Fi or mobile data is right now</small></div>
       <button type="button" class="ghost" id="sp-run">Start test</button>
     </div>
     <div class="sp-grid">
-      <div class="sp-cell" id="sp-c-down"><div class="sp-lbl">â†“ Download</div><div class="sp-val"><b id="sp-down">â€“</b><small>Mbps</small></div><div class="sp-bar"><i id="sp-b-down"></i></div></div>
-      <div class="sp-cell" id="sp-c-up"><div class="sp-lbl">â†‘ Upload</div><div class="sp-val"><b id="sp-up">â€“</b><small>Mbps</small></div><div class="sp-bar"><i id="sp-b-up"></i></div></div>
-      <div class="sp-cell" id="sp-c-ping"><div class="sp-lbl">â—· Ping</div><div class="sp-val"><b id="sp-ping">â€“</b><small>ms</small></div><div class="sp-bar"><i id="sp-b-ping"></i></div></div>
+      <div class="sp-cell" id="sp-c-down"><div class="sp-lbl">↓ Download</div><div class="sp-val"><b id="sp-down">–</b><small>Mbps</small></div><div class="sp-bar"><i id="sp-b-down"></i></div></div>
+      <div class="sp-cell" id="sp-c-up"><div class="sp-lbl">↑ Upload</div><div class="sp-val"><b id="sp-up">–</b><small>Mbps</small></div><div class="sp-bar"><i id="sp-b-up"></i></div></div>
+      <div class="sp-cell" id="sp-c-ping"><div class="sp-lbl">◷ Ping</div><div class="sp-val"><b id="sp-ping">–</b><small>ms</small></div><div class="sp-bar"><i id="sp-b-ping"></i></div></div>
     </div>
     <div id="sp-verdict"></div>
   </section>
 
   <section id="chat" class="glass">
     <div class="sp-head">
-      <div class="sp-title">âœ¨ Ask Claude AI â€” free<small>Ask anything, or attach photos, PDFs or text files</small></div>
+      <div class="sp-title">✨ Ask Claude AI — free<small>Ask anything, or attach photos, PDFs or text files</small></div>
       <button type="button" class="ghost" id="ch-clear" title="Start a new chat">New chat</button>
     </div>
     <div id="ch-log" aria-live="polite">
-      <div class="ch-msg ai">Hi! I'm the errordownloads AI. Ask me anything ðŸ‘‹</div>
+      <div class="ch-msg ai">Hi! I'm the errordownloads AI. Ask me anything 👋</div>
     </div>
     <div class="ch-tips" id="ch-tips">
       <button type="button" class="chip">How do I download a YouTube video?</button>
@@ -2120,14 +2119,14 @@
     </div>
     <div class="ch-files hidden" id="ch-files"></div>
     <form id="ch-form" autocomplete="off">
-      <button type="button" class="ch-ico" id="ch-attach" title="Attach photos or files" aria-label="Attach photos or files">ðŸ“Ž</button>
+      <button type="button" class="ch-ico" id="ch-attach" title="Attach photos or files" aria-label="Attach photos or files">📎</button>
       <input type="file" id="ch-file" multiple hidden accept="image/*,application/pdf,audio/*,video/*,text/*,.txt,.md,.csv,.tsv,.json,.xml,.html,.htm,.css,.js,.ts,.jsx,.tsx,.py,.java,.c,.h,.cpp,.cs,.go,.rs,.php,.rb,.kt,.swift,.sql,.sh,.yml,.yaml,.ini,.log,.srt,.vtt">
-      <textarea id="ch-in" rows="1" maxlength="8000" placeholder="Message the AIâ€¦" aria-label="Message the AI"></textarea>
-      <button type="button" class="ch-ico hidden" id="ch-mic" title="Speak your message" aria-label="Speak your message">ðŸŽ¤</button>
-      <button type="submit" id="ch-send" aria-label="Send" title="Send">âž¤</button>
+      <textarea id="ch-in" rows="1" maxlength="8000" placeholder="Message the AI…" aria-label="Message the AI"></textarea>
+      <button type="button" class="ch-ico hidden" id="ch-mic" title="Speak your message" aria-label="Speak your message">🎤</button>
+      <button type="submit" id="ch-send" aria-label="Send" title="Send">➤</button>
     </form>
     <div class="ch-opts">
-      <label class="ch-toggle" title="Look up fresh information on the internet"><input type="checkbox" id="ch-web"> ðŸŒ Search the web</label>
+      <label class="ch-toggle" title="Look up fresh information on the internet"><input type="checkbox" id="ch-web"> 🌐 Search the web</label>
       <span>Tip: paste or drop files here too</span>
     </div>
   </section>
@@ -2137,23 +2136,23 @@
     <details><summary>Is errordownloads really free?</summary><p>Yes, completely free: no sign-up, no ads, no watermark. To keep the free server working for everyone, there are fair-use limits (about 20 downloads per 10 minutes per person).</p></details>
     <details><summary>Is it legal to download videos?</summary><p>Only download videos you own, that are in the public domain or licensed for reuse, or that you have the owner's permission to save. Downloading other people's videos may break copyright law or the video site's rules. You are responsible for what you download. See the <a href="/terms">Terms of Service</a>.</p></details>
     <details><summary>Which sites work?</summary><p>YouTube and YouTube Music (videos, Shorts, playlists and channels), TikTok, Instagram, X/Twitter, Facebook, Reddit, Vimeo, Twitch clips, Streamable, Tumblr, LinkedIn, Rumble, Bilibili, Snapchat Spotlight, Pinterest, Bluesky, Flickr, Dailymotion, SoundCloud and over 1000 other sites. Paste the link of one video or post: a profile or channel page isn't one video (for a YouTube channel, press <b>Get the latest videos</b>). Videos that need a login, like private, members-only or age-restricted ones, can't be downloaded: errordownloads never asks for your password or cookies.</p></details>
-    <details><summary>Can I save the photos from a post?</summary><p>Yes, from Bluesky, X/Twitter, Flickr and Reddit posts. When a post has no video, its photos open by themselves, in full size. Tap â¬‡ on a photo to save just that one, or tick several and save them as a ZIP.</p></details>
+    <details><summary>Can I save the photos from a post?</summary><p>Yes, from Bluesky, X/Twitter, Flickr and Reddit posts. When a post has no video, its photos open by themselves, in full size. Tap ⬇ on a photo to save just that one, or tick several and save them as a ZIP.</p></details>
     <details><summary>A post has several videos. Can I pick which ones?</summary><p>Yes. When a post or playlist has more than one video, press <b>Choose videos</b>, tick the ones you want, and they download one after another in the Batch &amp; playlist box.</p></details>
     <details><summary>Can I get subtitles as separate files?</summary><p>Yes. Under <b>Captions</b> pick up to 5 languages and choose <b>Separate files</b>. Each language is saved as its own .srt file next to the video, which almost every player and TV can show (give it the same name as the video).</p></details>
-    <details><summary>The video won't play on my phone, TV or iPhone. Why?</summary><p>Usually it's the codec, not the file. <b>Best</b> often means AV1 or VP9 on YouTube: small files, but older phones, many TVs and iPhones can't play them. HDR videos look grey on screens without HDR. Choose <b>H.264</b> as the video codec (it plays everywhere), <b>SDR</b> as the colour, or <b>ðŸ“º TV / USB</b> for a TV. The line under the Download button warns you when your choice may not play everywhere, and the <b>â“˜</b> buttons explain each choice.</p></details>
+    <details><summary>The video won't play on my phone, TV or iPhone. Why?</summary><p>Usually it's the codec, not the file. <b>Best</b> often means AV1 or VP9 on YouTube: small files, but older phones, many TVs and iPhones can't play them. HDR videos look grey on screens without HDR. Choose <b>H.264</b> as the video codec (it plays everywhere), <b>SDR</b> as the colour, or <b>📺 TV / USB</b> for a TV. The line under the Download button warns you when your choice may not play everywhere, and the <b>ⓘ</b> buttons explain each choice.</p></details>
     <details><summary>What do AV1, H.265, H.264, Opus and MP3 mean?</summary><p>They are ways of packing video or sound into a smaller file. <b>H.264</b> plays everywhere. <b>H.265 (HEVC)</b> is about a quarter to a third smaller and plays on most new devices. <b>AV1</b> is the smallest but needs a recent device. For sound, <b>MP3</b> plays on everything, <b>M4A</b> is Apple's usual one, and <b>Opus</b> sounds great in small files. Lossless formats like FLAC can't add back quality the site's sound never had.</p></details>
-    <details><summary>I picked the wrong option. Can I stop a download?</summary><p>Yes. Press <b>âœ• Stop</b> next to the progress bar. The server stops at once and frees your place, and you can change the options and press Download again. In the Batch box, <b>âœ•</b> stops a running video or removes one that is still waiting.</p></details>
-    <details><summary>Can the page tell me when my download is ready?</summary><p>Yes. Press <b>ðŸ”” Tell me when it's ready</b> under the Download button and allow notifications. You get a notification when the download is ready or fails, usually even when you have switched to another app (keep the page open in the background), and the tab title shows the progress. The site only asks for permission when you press that button.</p></details>
+    <details><summary>I picked the wrong option. Can I stop a download?</summary><p>Yes. Press <b>✕ Stop</b> next to the progress bar. The server stops at once and frees your place, and you can change the options and press Download again. In the Batch box, <b>✕</b> stops a running video or removes one that is still waiting.</p></details>
+    <details><summary>Can the page tell me when my download is ready?</summary><p>Yes. Press <b>🔔 Tell me when it's ready</b> under the Download button and allow notifications. You get a notification when the download is ready or fails, usually even when you have switched to another app (keep the page open in the background), and the tab title shows the progress. The site only asks for permission when you press that button.</p></details>
     <details><summary>Is there a file size limit?</summary><p>No fixed limit. Videos longer than 30 minutes are streamed straight to your device (keep the page open). If a big download stops, your browser can resume it. A batch or playlist holds up to 15 videos.</p></details>
     <details><summary>How do I download a whole playlist?</summary><p>Paste the playlist link into the <b>Batch &amp; playlist</b> box and press <b>Add to queue</b>. When the videos are ready, save them one by one or all at once as a ZIP.</p></details>
     <details><summary>Why do I sometimes have to wait?</summary><p>The site runs on a small free server that handles one video at a time. When it's busy you're placed in line automatically.</p></details>
-    <details><summary>Can I install it as an app?</summary><p>Yes. On Android open the browser menu and tap <b>Add to Home screen</b> / <b>Install app</b>; on iPhone tap Share â†’ <b>Add to Home Screen</b>. Then you can share a video straight from the YouTube or TikTok app to errordownloads.</p></details>
+    <details><summary>Can I install it as an app?</summary><p>Yes. On Android open the browser menu and tap <b>Add to Home screen</b> / <b>Install app</b>; on iPhone tap Share → <b>Add to Home Screen</b>. Then you can share a video straight from the YouTube or TikTok app to errordownloads.</p></details>
     <details><summary>Do you keep my data?</summary><p>Downloaded files are deleted after about an hour, and there are no accounts or tracking cookies. Read the <a href="/privacy">Privacy Policy</a>.</p></details>
   </section>
 
   <section id="suggest" class="glass">
     <div class="sp-head">
-      <div class="sp-title">ðŸ’¡ Suggestion box<small>Ideas, bugs, a site that doesn't work? Tell us â€” it goes straight to the owner</small></div>
+      <div class="sp-title">💡 Suggestion box<small>Ideas, bugs, a site that doesn't work? Tell us — it goes straight to the owner</small></div>
     </div>
     <form id="sg-form" autocomplete="off">
       <div class="sg-row">
@@ -2161,13 +2160,13 @@
         <input id="sg-contact" maxlength="120" placeholder="Email or Instagram, if you want a reply (optional)" aria-label="How to reply to you (optional)">
       </div>
       <input id="sg-web" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="sg-trap">
-      <textarea id="sg-text" rows="3" maxlength="2000" required placeholder="Write your suggestionâ€¦" aria-label="Your suggestion"></textarea>
+      <textarea id="sg-text" rows="3" maxlength="2000" required placeholder="Write your suggestion…" aria-label="Your suggestion"></textarea>
       <div class="sg-row sg-end"><span id="sg-status" aria-live="polite"></span><button type="submit" id="sg-send">Send suggestion</button></div>
     </form>
   </section>
 
   <footer>Downloads in the highest quality available.<br>Only download videos you own or have permission to save.
-    <nav class="foot-links"><a href="/privacy">Privacy</a> Â· <a href="/terms">Terms</a> Â· <a href="#faq">FAQ</a> Â· <a href="#suggest">Suggest</a></nav>
+    <nav class="foot-links"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="#faq">FAQ</a> · <a href="#suggest">Suggest</a></nav>
     <div class="foot-ver" id="ytv"></div></footer>
 </main>
 <!-- the floating "Paste a link" pill and the scroll edge under it (shown by the "layers and prism" script) -->
@@ -2183,12 +2182,12 @@
     e.preventDefault();
     const message = $('sg-text').value.trim();
     if (message.length < 3) return say('Please write your suggestion first.', 'err');
-    btn.disabled = true; say('Sendingâ€¦');
+    btn.disabled = true; say('Sending…');
     try {
       const r = await fetch('/api/suggest', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: $('sg-name').value, contact: $('sg-contact').value, message, website: $('sg-web').value }) });
       const j = await r.json().catch(() => ({}));
-      if (r.ok && j.ok) { say('Thanks! Your suggestion was sent ðŸ’Œ', 'ok'); $('sg-text').value = ''; }
+      if (r.ok && j.ok) { say('Thanks! Your suggestion was sent 💌', 'ok'); $('sg-text').value = ''; }
       else say(j.error || 'Couldn\'t send it right now. Please try again later.', 'err');
     } catch { say('No connection. Please try again.', 'err'); }
     btn.disabled = false;
@@ -4260,7 +4259,7 @@
   }
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-  // ---- the spring: x(t) = e^(-B t) cos(W t), i.e. mass 1, stiffness WÂ² + BÂ² â‰ˆ 733, damping 2B = 12 (Î¶ â‰ˆ 0.22) ----
+  // ---- the spring: x(t) = e^(-B t) cos(W t), i.e. mass 1, stiffness W² + B² ≈ 733, damping 2B = 12 (ζ ≈ 0.22) ----
   const W = 2 * Math.PI * 4.2, B = 6, SPRING = 650, STEP = 1000 / 60;
   const wob = t => t >= SPRING ? 0 : Math.exp(-B * t / 1000) * Math.cos(W * t / 1000);
   // keyframes sampled at 60 per second (linear in between), so any curve plays exactly
@@ -5150,7 +5149,7 @@
   /* eb-tint: cells a little deeper too, so nothing behind reads through sharp */
   :root.eb-tint:not(#eb) :is(.group, .sp-cell, .b-pick, #b-list li, #progress, #ch-form)::after { background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.02) 40%), rgba(255,255,255,.04); }
 
-  /* ---------- the last few: chat answer actions, small links and the âœ• on a file, the trim hint, a dimmed save,
+  /* ---------- the last few: chat answer actions, small links and the ✕ on a file, the trim hint, a dimmed save,
      the (i) buttons, progress tracks, long chips ---------- */
   :root.eb:not(#eb) .ch-acts { gap: 6px; margin-top: 6px; }
   :root.eb:not(#eb) .ch-acts button { opacity: 1; color: #fff; padding: 4px 11px; border-radius: 999px; --eb-f: rgba(8,10,26,.3); }
@@ -5450,7 +5449,7 @@ const ERROR_HINTS = {
   age: 'We never ask for passwords or cookies, so sign-in-only videos can\'t be saved here.',
   gone: 'Check the link, or look for another copy of the video that is still up.',
   region: 'This is the site\'s own rule; nothing on your side can change it.',
-  not_video_page: 'Tip: open the video on the site, then use Share â†’ Copy link.',
+  not_video_page: 'Tip: open the video on the site, then use Share → Copy link.',
   no_video: 'Photo posts, and posts that only link to another site, have no video of their own.',
   expired: 'Some links only work for a short time. A fresh copy of the link usually works.',
   refused: 'Sites sometimes limit how often our server may ask. Waiting a few minutes usually helps.',
@@ -5481,8 +5480,8 @@ function showError(text, kind, opts = {}) {
     if (kind === 'profile') show($('linkbadge'), false);   // the badge said the same thing: say it once
     const hint = ERROR_HINTS[kind];
     if (hint) { const h = document.createElement('div'); h.className = 'err-hint'; h.textContent = hint; box.append(h); }
-    if (opts.photos && opts.url && window.loadPhotos) box.append(errButton('ðŸ–¼ Look for photos in this post', () => window.loadPhotos(opts.url)));
-    if (opts.lists && opts.url && window.batchFromLink) box.append(errButton('ðŸ“š Get the latest videos', () => { showError(''); window.batchFromLink(channelVideos(opts.url)); }));
+    if (opts.photos && opts.url && window.loadPhotos) box.append(errButton('🖼 Look for photos in this post', () => window.loadPhotos(opts.url)));
+    if (opts.lists && opts.url && window.batchFromLink) box.append(errButton('📚 Get the latest videos', () => { showError(''); window.batchFromLink(channelVideos(opts.url)); }));
   }
   show(box, !!text);
   // make sure the message is on screen (on phones it could appear below the visible area)
@@ -5531,17 +5530,17 @@ function linkBadge() {
   if (!/^https?:\/\/\S+$/i.test(u)) { show(box, false); return null; }
   const c = classifyLink(u);
   let text = '', cls = 'ok';
-  if (c.kind === 'video') text = c.site + (PHOTO_POST_SITES.includes(c.site) ? ' post âœ“' : c.audio ? ' track âœ“' : ' video âœ“');
-  else if (c.kind === 'playlist') text = c.site + ' playlist âœ“ it opens in the Batch & playlist box';
+  if (c.kind === 'video') text = c.site + (PHOTO_POST_SITES.includes(c.site) ? ' post ✓' : c.audio ? ' track ✓' : ' video ✓');
+  else if (c.kind === 'playlist') text = c.site + ' playlist ✓ it opens in the Batch & playlist box';
   else if (c.kind === 'profile') { text = c.site + ' profile: open one video and copy its link'; cls = 'warn'; }
   else if (c.kind === 'page') { text = c.site + ' list or feed page: open one video and copy its link'; cls = 'warn'; }
-  else if (c.kind === 'file') text = 'Direct file link âœ“';
+  else if (c.kind === 'file') text = 'Direct file link ✓';
   else if (c.site) text = c.site + ' link';
   if (!text) { show(box, false); return c; }
   const s = document.createElement('span'); s.textContent = text; box.append(s);
   if (c.kind === 'profile' && c.lists) {
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'ghost'; b.textContent = 'ðŸ“š Get the latest videos';
+    b.type = 'button'; b.className = 'ghost'; b.textContent = '📚 Get the latest videos';
     b.onclick = () => window.batchFromLink && window.batchFromLink(channelVideos(u));
     box.append(b);
   }
@@ -5576,7 +5575,7 @@ $('form').onsubmit = async e => {
     showError(notOneVideo(kind), 'profile', { lists: kind.lists && kind.kind === 'profile', url });
     return;
   }
-  // an X link that points at one photo of a post (â€¦/status/ID/photo/1): that's the photos, not a video
+  // an X link that points at one photo of a post (…/status/ID/photo/1): that's the photos, not a video
   if (/^https?:\/\/(www\.|mobile\.)?(x|twitter)\.com\/\w{1,15}\/status\/\d+\/photo\/\d/i.test(url) && window.loadPhotos) {
     window.loadPhotos(url); return;
   }
@@ -5590,7 +5589,7 @@ $('form').onsubmit = async e => {
       const { r: pr, data: d } = await getJSON('/api/info?id=' + start.id, 20);
       data = d;
       if (data.pending && data.queued) {
-        $('note').textContent = 'â³ The server is busy with another video. You\'re in line, please waitâ€¦'; show($('note'));
+        $('note').textContent = '⏳ The server is busy with another video. You\'re in line, please wait…'; show($('note'));
       } else show($('note'), false);
       if (!data.pending) { if (!pr.ok || data.error) throw apiError(data, 'Could not read that link.'); break; }
     }
@@ -5616,8 +5615,8 @@ const AUDIO_RATES = [320, 256, 192, 128, 96, 64];
 const STD_FPS = [120, 60, 50, 30, 25, 24];
 const CODECS = [
   { v: 'auto', label: 'Auto', note: 'best available' },
-  { v: 'h264', label: 'H.264', note: 'AVC Â· plays everywhere' },
-  { v: 'h265', label: 'H.265', note: 'HEVC Â· smaller files' },
+  { v: 'h264', label: 'H.264', note: 'AVC · plays everywhere' },
+  { v: 'h265', label: 'H.265', note: 'HEVC · smaller files' },
   { v: 'vp9',  label: 'VP9' },
   { v: 'av1',  label: 'AV1', note: 'smallest files' }
 ];
@@ -5714,7 +5713,7 @@ function renderInfo({ meta, formats, captions, ai_subs, count }) {
   }
   const usedPrefs = applyPrefs();
   show($('prefs-line'), usedPrefs);
-  if (usedPrefs) $('prefs-what').textContent = 'âœ“ Your usual: ' + prefsText();   // say what was kept
+  if (usedPrefs) $('prefs-what').textContent = '✓ Your usual: ' + prefsText();   // say what was kept
   renderOptions();
   show($('progress'), false); show($('done'), false);
   show($('info'));
@@ -5754,11 +5753,11 @@ function chips(id, items, current, onPick) {
   });
 }
 
-// ---- plain-words explanations behind the â“˜ buttons (built with textContent only) ----
+// ---- plain-words explanations behind the ⓘ buttons (built with textContent only) ----
 const EXPLAIN = {
   vc: [['Auto', 'Takes the best the site has. On YouTube that is often AV1 or VP9, which some devices can\'t play.'],
        ['H.264 (AVC)', 'The safe choice: plays on every phone, computer, TV and browser. Files are a bit bigger.'],
-       ['H.265 (HEVC)', 'About 25â€“40% smaller than H.264 for the same picture. iPhones, recent Android phones and newer TVs play it; some browsers and older computers can\'t.'],
+       ['H.265 (HEVC)', 'About 25–40% smaller than H.264 for the same picture. iPhones, recent Android phones and newer TVs play it; some browsers and older computers can\'t.'],
        ['VP9', 'Google\'s format, common on YouTube. Fine in browsers and on Android; iPhones, Macs and many TVs have trouble with it.'],
        ['AV1', 'The smallest files for the same picture, but it needs a recent device. Older phones and TVs may stutter or show no picture at all.'],
        ['"convert"', 'The site doesn\'t have this one, so our server re-makes the video. That is slow, so avoid it for long videos.']],
@@ -5834,9 +5833,9 @@ function compatLine() {
     const lead = sel.q === 'best' && sel.vc === 'auto' ? 'Best here is ' : 'This choice is ';
     const names = [CODEC_NAME[f.vc] && MAY_NOT_PLAY[f.vc] ? CODEC_NAME[f.vc] : '', f.hdr ? 'HDR' : ''].filter(Boolean).join(' + ');
     text = MAY_NOT_PLAY[f.vc]
-      ? 'ðŸ“± ' + lead + names + ': great on new phones, ' + MAY_NOT_PLAY[f.vc] + '.' + (f.hdr ? ' HDR looks grey on normal screens.' : '') +
+      ? '📱 ' + lead + names + ': great on new phones, ' + MAY_NOT_PLAY[f.vc] + '.' + (f.hdr ? ' HDR looks grey on normal screens.' : '') +
         ' Pick H.264 or TV / USB for those.'
-      : 'ðŸ“± ' + lead + 'HDR: it looks grey or washed out on screens without HDR. Pick SDR for those.';
+      : '📱 ' + lead + 'HDR: it looks grey or washed out on screens without HDR. Pick SDR for those.';
   }
   $('compat-hint').textContent = text;
 }
@@ -5844,9 +5843,9 @@ function compatLine() {
 function renderOptions() {
   const isVideo = sel.type !== 'audio';
   chips('o-type', [
-    { v: 'video', label: 'ðŸŽ¬ Video' },
-    { v: 'mute', label: 'ðŸ”‡ Video only', note: 'no sound' },
-    { v: 'audio', label: 'ðŸŽµ Audio only' }
+    { v: 'video', label: '🎬 Video' },
+    { v: 'mute', label: '🔇 Video only', note: 'no sound' },
+    { v: 'audio', label: '🎵 Audio only' }
   ], sel.type, v => {
     const wasAudio = sel.type === 'audio';
     sel.type = v;
@@ -5864,9 +5863,9 @@ function renderOptions() {
       if (!c.length) return '';
       const f = c.reduce((a, b) => ((b.fps || 0) > (a.fps || 0) || ((b.fps || 0) === (a.fps || 0) && b.size > a.size)) ? b : a);
       const total = f.size + (f.both || sel.type === 'mute' ? 0 : audioSize);
-      return 'â‰ˆ' + fmtSize(total);
+      return '≈' + fmtSize(total);
     };
-    const note = (...p) => p.filter(Boolean).join(' Â· ');
+    const note = (...p) => p.filter(Boolean).join(' · ');
     chips('o-res', [{ v: 'best', label: 'Best', note: hs.length ? note(resLabel(hs[0]), sizeAt(hs[0])) : '' }]
       .concat(hs.map(h => ({ v: h, label: resLabel(h), note: note(h >= 1440 ? h + 'p' : '', sizeAt(h)) }))), sel.q, v => {
       sel.q = String(v);
@@ -5911,7 +5910,7 @@ function renderOptions() {
       { v: 'mp4', label: 'MP4', note: 'plays everywhere' },
       { v: 'mkv', label: 'MKV' },
       { v: 'webm', label: 'WEBM' },
-      { v: 'tv', label: 'ðŸ“º TV / USB', note: 'old TVs Â· H.264 + AAC' }
+      { v: 'tv', label: '📺 TV / USB', note: 'old TVs · H.264 + AAC' }
     ], sel.fmt, v => {
       const wasTv = tvMode();
       sel.fmt = v;
@@ -5920,8 +5919,8 @@ function renderOptions() {
       if (v === 'tv' && /^\d+$/.test(sel.q) && Number(sel.q) > 1080) sel.q = 'best';
     });
     $('tv-hint').textContent = tvMode()
-      ? 'ðŸ“º Plays on older smart TVs from a USB stick: MP4, H.264 video up to 1080p, AAC sound. ' +
-        'Copy the file to the USB stick, then on the TV open HOME â†’ USB â†’ Video.' : '';
+      ? '📺 Plays on older smart TVs from a USB stick: MP4, H.264 video up to 1080p, AAC sound. ' +
+        'Copy the file to the USB stick, then on the TV open HOME → USB → Video.' : '';
   } else {
     chips('o-fmt', [
       { v: 'orig', label: 'Original', note: 'fastest, no quality loss' },
@@ -5956,7 +5955,7 @@ function renderOptions() {
       const keep = new Set([mine, 'en', sel.alang].filter(Boolean));
       quick = audioLangs.filter(l => keep.has(l.code));
       more.innerHTML = '';
-      const first = document.createElement('option'); first.value = ''; first.textContent = '+ More languagesâ€¦';
+      const first = document.createElement('option'); first.value = ''; first.textContent = '+ More languages…';
       more.append(first);
       audioLangs.filter(l => !keep.has(l.code)).forEach(l => {
         const o = document.createElement('option'); o.value = l.code; o.textContent = l.label; more.append(o);
@@ -5979,7 +5978,7 @@ function renderOptions() {
     if (!aiOk) sel.ai = false;
     const opts = [{ v: 'no', label: 'No captions' }];
     if (captionList.length) opts.push({ v: 'yes', label: 'Add captions' });
-    if (aiOk) opts.push({ v: 'ai', label: 'ðŸ¤– AI captions', note: captionList.length ? 'written by AI' : 'none ready-made? AI writes them' });
+    if (aiOk) opts.push({ v: 'ai', label: '🤖 AI captions', note: captionList.length ? 'written by AI' : 'none ready-made? AI writes them' });
     if (!captionList.length && !aiOk) opts.push({ v: 'yes', label: 'Add captions', disabled: true });
     chips('o-subs', opts, sel.ai ? 'ai' : sel.subs ? 'yes' : 'no', v => { sel.subs = v === 'yes'; sel.ai = v === 'ai'; });
     show($('o-aiburn'), sel.ai);
@@ -5992,11 +5991,11 @@ function renderOptions() {
         lang.append(o);
       });
       lang.onchange = () => { sel.aiLang = lang.value; renderOptions(); };
-      chips('o-aiburn', [{ v: 'track', label: 'âš¡ Fast', note: 'shows in most phone & PC players' },
-                         { v: 'burn', label: 'ðŸ“Œ Always on the picture', note: 'every player & old TVs Â· slow' }],
+      chips('o-aiburn', [{ v: 'track', label: '⚡ Fast', note: 'shows in most phone & PC players' },
+                         { v: 'burn', label: '📌 Always on the picture', note: 'every player & old TVs · slow' }],
         sel.aiBurn ? 'burn' : 'track', v => { sel.aiBurn = v === 'burn'; });
       $('subs-hint').textContent = sel.aiBurn
-        ? 'âš  The captions are drawn onto the video itself, so they show everywhere (TVs too) but can\'t be turned off. ' +
+        ? '⚠ The captions are drawn onto the video itself, so they show everywhere (TVs too) but can\'t be turned off. ' +
           'Re-making the video is slow on our free server: often several times the video\'s length. You also get a .srt file.'
         : 'AI writes the captions in a few seconds after downloading. They\'re inside the video and turned on, ' +
           'and you also get a .srt file. Long videos (over 30 min) get the .srt file only.';
@@ -6011,13 +6010,13 @@ function renderOptions() {
         .filter(i => i >= 0 && captionList[i]);
       show($('o-sublangs'), sel.subs); show($('o-subwhere'), sel.subs); show(lang, sel.subs && captionList.length > quick.length);
       if (sel.subs) {
-        chips('o-sublangs', quick.map(i => ({ v: i, label: (sel.subPick.includes(i) ? 'âœ“ ' : '+ ') + captionList[i].name, on: sel.subPick.includes(i) })), null, i => {
+        chips('o-sublangs', quick.map(i => ({ v: i, label: (sel.subPick.includes(i) ? '✓ ' : '+ ') + captionList[i].name, on: sel.subPick.includes(i) })), null, i => {
           if (sel.subPick.includes(i)) { if (sel.subPick.length > 1) sel.subPick = sel.subPick.filter(x => x !== i); }
           else if (sel.subPick.length < SUBS_MAX) sel.subPick.push(i);
         });
         lang.innerHTML = '';
         const first = document.createElement('option');
-        first.value = ''; first.textContent = sel.subPick.length >= SUBS_MAX ? 'Up to ' + SUBS_MAX + ' languages' : '+ More languagesâ€¦';
+        first.value = ''; first.textContent = sel.subPick.length >= SUBS_MAX ? 'Up to ' + SUBS_MAX + ' languages' : '+ More languages…';
         lang.append(first);
         captionList.map((c, i) => [c.name, i]).filter(([, i]) => !quick.includes(i))
           .sort((a, b) => a[0].localeCompare(b[0])).forEach(([name, i]) => {   // A to Z by name
@@ -6037,22 +6036,22 @@ function renderOptions() {
   }
 
   // Trim: download only part of the video.
-  chips('o-trim', [{ v: 'no', label: 'Whole video' }, { v: 'yes', label: 'âœ‚ Cut a part' }], sel.trim ? 'yes' : 'no',
+  chips('o-trim', [{ v: 'no', label: 'Whole video' }, { v: 'yes', label: '✂ Cut a part' }], sel.trim ? 'yes' : 'no',
     v => { sel.trim = v === 'yes'; });
   show($('trim-box'), sel.trim);
   $('trim-hint').textContent = !sel.trim ? ''
     : trimValid() ? 'Times like 1:30 or 0:01:30. Leave "to" empty to go to the end.'
-    : 'âš  Enter a start and/or end time like 1:30 (end must be after start).';
+    : '⚠ Enter a start and/or end time like 1:30 (end must be after start).';
   $('trim-hint').style.color = sel.trim && !trimValid() ? 'var(--err)' : '';
 
   // Cover art, title/artist tags and chapters inside the file.
-  chips('o-meta', [{ v: 'no', label: 'Off' }, { v: 'yes', label: 'ðŸ–¼ Add cover & title', note: 'chapters too' }],
+  chips('o-meta', [{ v: 'no', label: 'Off' }, { v: 'yes', label: '🖼 Add cover & title', note: 'chapters too' }],
     sel.meta ? 'yes' : 'no', v => { sel.meta = v === 'yes'; });
 
   // SponsorBlock: YouTube only.
   show($('row-sponsor'), isYoutube);
   if (isYoutube) {
-    chips('o-sponsor', [{ v: 'no', label: 'Keep all' }, { v: 'yes', label: 'â­ Skip sponsors', note: 'ads, intros, subscribe reminders' }],
+    chips('o-sponsor', [{ v: 'no', label: 'Keep all' }, { v: 'yes', label: '⏭ Skip sponsors', note: 'ads, intros, subscribe reminders' }],
       sel.sponsor ? 'yes' : 'no', v => { sel.sponsor = v === 'yes'; });
   }
 
@@ -6066,17 +6065,17 @@ function renderOptions() {
     const hdr = !conv && sel.hdr === 'best' && hdrAt(h) && at(h).some(f => f.hdr && matches(f, sel)) ? 'HDR' : '';
     summary = [h ? resLabel(h) : 'Best quality', fps, CODEC_NAME[sel.vc] || '', hdr, tvMode() ? 'MP4 for TV' : sel.fmt.toUpperCase(),
                sel.type === 'mute' ? 'no sound' : (aqText ? 'audio ' + aqText : ''), sel.alang ? 'sound: ' + langName(sel.alang) : '',
-               sel.ai ? 'AI CC' : sel.subs && sel.subPick.length ? (sel.subPick.length > 1 ? sel.subPick.length + ' CC' : 'CC') : ''].filter(Boolean).join(' Â· ');
+               sel.ai ? 'AI CC' : sel.subs && sel.subPick.length ? (sel.subPick.length > 1 ? sel.subPick.length + ' CC' : 'CC') : ''].filter(Boolean).join(' · ');
   } else {
-    summary = ['Audio', sel.fmt === 'orig' ? 'original' : sel.fmt.toUpperCase(), aqText, sel.alang ? langName(sel.alang) : ''].filter(Boolean).join(' Â· ');
+    summary = ['Audio', sel.fmt === 'orig' ? 'original' : sel.fmt.toUpperCase(), aqText, sel.alang ? langName(sel.alang) : ''].filter(Boolean).join(' · ');
   }
-  const extras = [sel.trim && trimValid() ? 'âœ‚ ' + (sel.start.trim() || '0:00') + 'â€“' + (sel.end.trim() || 'end') : '',
+  const extras = [sel.trim && trimValid() ? '✂ ' + (sel.start.trim() || '0:00') + '–' + (sel.end.trim() || 'end') : '',
                   sel.meta ? 'cover' : '', isYoutube && sel.sponsor ? 'no sponsors' : ''].filter(Boolean);
-  $('dl').textContent = 'â¬‡ Download ' + summary + (extras.length ? ' Â· ' + extras.join(' Â· ') : '') + (conv ? ' (converted)' : '');
+  $('dl').textContent = '⬇ Download ' + summary + (extras.length ? ' · ' + extras.join(' · ') : '') + (conv ? ' (converted)' : '');
   if (!busy) $('dl').disabled = !trimValid();
   $('conv-hint').textContent = conv
-    ? 'âš  The site doesn\'t offer this exact combination, so the video is converted after downloading. ' +
-      'This keeps good quality but takes much longer â€” often longer than the video itself.'
+    ? '⚠ The site doesn\'t offer this exact combination, so the video is converted after downloading. ' +
+      'This keeps good quality but takes much longer — often longer than the video itself.'
     : '';
   compatLine();
   refreshInfo();
@@ -6137,7 +6136,7 @@ function applyPrefs() {
   if (typeof p.alang === 'string' && LANG_RE.test(p.alang) && audioLangs.some(l => l.code === p.alang)) sel.alang = p.alang;
   return used;
 }
-// "Audio only Â· MP3 Â· 128 kbps", "Video Â· 1080p Â· H.264": the remembered choices, in a few words
+// "Audio only · MP3 · 128 kbps", "Video · 1080p · H.264": the remembered choices, in a few words
 function prefsText() {
   const t = { video: 'Video', mute: 'Video only (no sound)', audio: 'Audio only' }[sel.type] || 'Video';
   const fmt = sel.fmt === 'orig' ? 'Original sound' : sel.fmt === 'tv' ? 'TV / USB' : String(sel.fmt).toUpperCase();
@@ -6149,7 +6148,7 @@ function prefsText() {
   }
   if (sel.alang) parts.push('sound: ' + langName(sel.alang));
   if (sel.subs) parts.push('captions');
-  return parts.join(' Â· ');
+  return parts.join(' · ');
 }
 $('prefs-reset').onclick = () => {
   try { localStorage.removeItem(PREFS_KEY); } catch (e) {}
@@ -6186,7 +6185,7 @@ function drawNotify() {
   const on = notifyOn();
   b.classList.toggle('on', on);
   b.setAttribute('aria-pressed', String(on));
-  b.textContent = on ? 'ðŸ”” I\'ll tell you when it\'s ready' : 'ðŸ”” Tell me when it\'s ready';
+  b.textContent = on ? '🔔 I\'ll tell you when it\'s ready' : '🔔 Tell me when it\'s ready';
 }
 $('notify').onclick = async () => {
   $('notify-hint').textContent = '';
@@ -6212,7 +6211,7 @@ async function tellUser(title, body, tag, ok) {
 }
 window.tellUser = tellUser;
 function titleProgress(pct, indeterminate) {
-  document.title = (indeterminate ? 'â³' : Math.floor(Math.max(0, Math.min(100, pct))) + '%') + ' Â· errordownloads';
+  document.title = (indeterminate ? '⏳' : Math.floor(Math.max(0, Math.min(100, pct))) + '%') + ' · errordownloads';
 }
 
 // ---- Stop: ends the download on the server at once and frees the place in line ----
@@ -6225,7 +6224,7 @@ function stopShown(id) {
 $('stop').onclick = async () => {
   if (!curJob || stopping) return;
   stopping = true; $('stop').disabled = true;
-  setProgress(0, 'Stoppingâ€¦', '', true);
+  setProgress(0, 'Stopping…', '', true);
   try {
     const { r } = await getJSON('/api/cancel?id=' + encodeURIComponent(curJob), 3);
     if (!r.ok && r.status !== 404) throw new Error('not stopped');
@@ -6237,7 +6236,7 @@ async function startDownload() {
   busy = true; showError(''); show($('done'), false);
   keptStop(); activeSet(null);   // a new download: forget the last one's timer and the "after a reload" note
   setOptionsDisabled(true);
-  show($('progress')); show($('bar')); setProgress(0, 'Startingâ€¦', '', true);
+  show($('progress')); show($('bar')); setProgress(0, 'Starting…', '', true);
   const q = sel.type === 'audio' ? 'audio' : sel.q;
   try {
     const isVideo = sel.type !== 'audio';
@@ -6282,8 +6281,8 @@ async function startDownload() {
 function downloadFailed(err) {
   activeSet(null);
   if (stopping || err.kind === 'stopped') {
-    setProgress(0, $('info').classList.contains('restoring') ? 'â–  Stopped. Press Fetch to start again.'
-      : 'â–  Stopped. Change any option and press Download to start again.', '');
+    setProgress(0, $('info').classList.contains('restoring') ? '■ Stopped. Press Fetch to start again.'
+      : '■ Stopped. Change any option and press Download to start again.', '');
     show($('bar'), false);
   } else {
     show($('progress'), false);
@@ -6319,7 +6318,7 @@ async function getJSON(url, tries = 1, onRetry) {
 // Long videos (over 30 minutes) are not saved on the server first: the server sends them straight to
 // the visitor's device while it downloads them, so even 2-4 hour videos work. The page shows progress.
 async function streamDownload(d) {
-  setProgress(0, 'Long video: sending it straight to your deviceâ€¦', '', true);
+  setProgress(0, 'Long video: sending it straight to your device…', '', true);
   const a = document.createElement('a');
   a.href = '/api/stream?id=' + d.id; a.download = d.name;
   document.body.append(a); a.click(); a.remove();
@@ -6330,7 +6329,7 @@ async function streamDownload(d) {
     if (s.error && s.state !== 'cancelled') throw new Error(s.error);
     if (s.state === 'done') {
       setProgress(100, 'Done!', fmtSize(s.sent));
-      $('done').textContent = 'âœ“ Saved: ' + s.name;
+      $('done').textContent = '✓ Saved: ' + s.name;
       show($('done'));
       tellUser('Ready: ' + s.name, 'Your long video has been saved to this device.', 'ed-' + d.id, true);
       return;
@@ -6338,30 +6337,30 @@ async function streamDownload(d) {
     if (s.state === 'cancelled') throw new Error('The download was stopped on your device. Press Download to try again.');
     if (s.state === 'ready') {
       if (++waits > 40) throw new Error('Your browser did not start the download. Please press Download again.');
-      setProgress(0, 'Waiting for your browser to start the downloadâ€¦', '', true);
+      setProgress(0, 'Waiting for your browser to start the download…', '', true);
       continue;
     }
     const pct = s.total ? Math.min(99.9, s.sent / s.total * 100) : 0;
-    const label = s.state === 'queued' ? 'Waiting for a free spot on the serverâ€¦'
-      : s.state === 'starting' ? 'Preparing your long videoâ€¦'
-      : 'Downloading long video' + (s.total ? 'â€¦ ' + pct.toFixed(1) + '%' : 'â€¦') + ' (keep this page open)';
+    const label = s.state === 'queued' ? 'Waiting for a free spot on the server…'
+      : s.state === 'starting' ? 'Preparing your long video…'
+      : 'Downloading long video' + (s.total ? '… ' + pct.toFixed(1) + '%' : '…') + ' (keep this page open)';
     setProgress(pct, label, fmtSize(s.sent) + (s.total ? ' of about ' + fmtSize(s.total) : ''), !s.total || s.state === 'starting' || s.state === 'queued');
   }
 }
 
-// Caption files saved next to the video: one "â¬‡ English (.srt)" link per language.
+// Caption files saved next to the video: one "⬇ English (.srt)" link per language.
 function addSubLinks(subs, href) {
   (Array.isArray(subs) ? subs : []).forEach(x => {
     if (!x || typeof x.n !== 'number') return;
     const c = captionList.find(c => c.code === x.lang);
-    addSrtLink(href(x.n), 'â¬‡ ' + (c ? c.name.replace(/ \(auto-generated\)$/, '') : langName(String(x.lang || '')) || 'Captions') +
+    addSrtLink(href(x.n), '⬇ ' + (c ? c.name.replace(/ \(auto-generated\)$/, '') : langName(String(x.lang || '')) || 'Captions') +
       ' (.' + (String(x.name || '').split('.').pop() || 'srt') + ')', x.name);
   });
 }
 // Long videos are streamed, so caption files are fetched afterwards in a separate light run.
 async function subFilesOnly(cap) {
   try {
-    setProgress(0, 'Getting the caption filesâ€¦', '', true);
+    setProgress(0, 'Getting the caption files…', '', true);
     const { r, data } = await getJSON('/api/subfiles?' + new URLSearchParams({ url: currentUrl, subs: cap.code, subsAuto: cap.auto ? '1' : '0' }));
     if (!r.ok || data.error) throw new Error(data.error);
     while (true) {
@@ -6377,7 +6376,7 @@ async function subFilesOnly(cap) {
 // AI captions as a .srt file: a link under "Saved", plus a note when something went wrong.
 function addSrtLink(href, label, name) {
   const a = document.createElement('a');
-  a.href = href; a.textContent = label || 'â¬‡ Captions file (.srt)'; a.className = 'chip';
+  a.href = href; a.textContent = label || '⬇ Captions file (.srt)'; a.className = 'chip';
   if (name) a.setAttribute('download', name);
   // one row of tappable chips under the "Saved" line (easy to see and hit on a phone)
   let row = $('done').querySelector('.srt-row');
@@ -6386,7 +6385,7 @@ function addSrtLink(href, label, name) {
 }
 function addDoneNote(text) {
   const n = document.createElement('div');
-  n.textContent = 'âš  ' + text;
+  n.textContent = '⚠ ' + text;
   n.style.cssText = 'margin-top:6px;font-size:.9em;opacity:.85';
   $('done').append(n);
 }
@@ -6394,7 +6393,7 @@ function addDoneNote(text) {
 // Long videos are streamed, so their AI captions are made afterwards as a separate .srt download.
 async function aiSrtOnly(english) {
   try {
-    setProgress(0, 'ðŸ¤– Making AI captionsâ€¦', 'Getting the soundâ€¦', true);
+    setProgress(0, '🤖 Making AI captions…', 'Getting the sound…', true);
     const { r, data } = await getJSON('/api/aisubs?' + new URLSearchParams({ url: currentUrl, tr: english ? '1' : '0' }));
     if (!r.ok || data.error) throw new Error(data.error);
     while (true) {
@@ -6409,7 +6408,7 @@ async function aiSrtOnly(english) {
         addSrtLink('/api/aisubs?file=1&id=' + data.id);
         return;
       }
-      const label = s.state === 'queued' ? 'ðŸ¤– AI captions: waiting for a free spotâ€¦' : `ðŸ¤– AI captionsâ€¦ ${(s.percent || 0).toFixed(0)}%`;
+      const label = s.state === 'queued' ? '🤖 AI captions: waiting for a free spot…' : `🤖 AI captions… ${(s.percent || 0).toFixed(0)}%`;
       setProgress(s.percent || 0, label, s.detail || '', !s.percent);
     }
   } catch (e) {
@@ -6417,7 +6416,7 @@ async function aiSrtOnly(english) {
   }
 }
 
-// ---- the "Saved" box: name, "â¬‡ Save again" and how much longer the server keeps the file ----
+// ---- the "Saved" box: name, "⬇ Save again" and how much longer the server keeps the file ----
 const ACTIVE_KEY = 'ed-active';
 let keptTimer = 0;
 function keptStop() { clearInterval(keptTimer); keptTimer = 0; }
@@ -6447,12 +6446,12 @@ function showSaved(id, s, autoSave) {
   box.textContent = '';
   const head = document.createElement('div');
   head.className = 'done-name';
-  head.textContent = (autoSave ? 'âœ“ Saved: ' : 'âœ“ Ready: ') + s.name;
+  head.textContent = (autoSave ? '✓ Saved: ' : '✓ Ready: ') + s.name;
   box.append(head);
   const row = document.createElement('div'); row.className = 'keep-row';
   const a = document.createElement('a');
   a.className = 'chip'; a.href = href; a.download = s.name || '';
-  a.textContent = autoSave ? 'â¬‡ Save again' : 'â¬‡ Save';
+  a.textContent = autoSave ? '⬇ Save again' : '⬇ Save';
   if (!autoSave) a.addEventListener('click', () => activeSet(null));
   const left = document.createElement('span'); left.className = 'keep-left';
   row.append(a, left);
@@ -6492,7 +6491,7 @@ async function poll(id) {
   while (true) {
     await new Promise(r => setTimeout(r, 700));
     const { data: s } = await getJSON('/api/status?id=' + encodeURIComponent(id), 60,
-      () => setProgress(100, 'Server is busy with your big video, still workingâ€¦', '', true));
+      () => setProgress(100, 'Server is busy with your big video, still working…', '', true));
     if (s.state === 'error' || s.error) throw apiError(s, 'Download failed.');
     if (s.state === 'done') {
       setProgress(100, 'Ready!', fmtSize(s.size));
@@ -6509,17 +6508,17 @@ async function poll(id) {
       return;
     }
     if (s.state === 'subtitles') {
-      setProgress(s.percent || 0, `ðŸ¤– AI captionsâ€¦ ${(s.percent || 0).toFixed(0)}%`, s.detail || '', !s.percent);
+      setProgress(s.percent || 0, `🤖 AI captions… ${(s.percent || 0).toFixed(0)}%`, s.detail || '', !s.percent);
       continue;
     }
-    if (s.state === 'queued') { setProgress(0, 'Waiting for a free spot on the serverâ€¦', '', true); continue; }
-    if (s.state === 'processing') { setProgress(100, 'Processing (merging / converting)â€¦', '', true); continue; }
+    if (s.state === 'queued') { setProgress(0, 'Waiting for a free spot on the server…', '', true); continue; }
+    if (s.state === 'processing') { setProgress(100, 'Processing (merging / converting)…', '', true); continue; }
     if (s.state === 'converting') {
-      setProgress(s.percent, `Convertingâ€¦ ${(s.percent || 0).toFixed(1)}%`, s.speed ? 'speed ' + s.speed : '', !s.percent);
+      setProgress(s.percent, `Converting… ${(s.percent || 0).toFixed(1)}%`, s.speed ? 'speed ' + s.speed : '', !s.percent);
       continue;
     }
-    const label = s.stage > 1 ? `Downloading part ${s.stage}â€¦ ${s.percent.toFixed(1)}%` : `Downloadingâ€¦ ${s.percent.toFixed(1)}%`;
-    const detail = [s.speed, s.eta && s.eta !== 'NA' ? 'ETA ' + s.eta : ''].filter(x => x && x !== 'NA' && !/Unknown/i.test(x)).join(' Â· ');
+    const label = s.stage > 1 ? `Downloading part ${s.stage}… ${s.percent.toFixed(1)}%` : `Downloading… ${s.percent.toFixed(1)}%`;
+    const detail = [s.speed, s.eta && s.eta !== 'NA' ? 'ETA ' + s.eta : ''].filter(x => x && x !== 'NA' && !/Unknown/i.test(x)).join(' · ');
     setProgress(s.percent, label, detail, s.percent === 0);
   }
 }
@@ -6629,17 +6628,17 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
 
   async function run() {
     if (running) return;
-    running = true; btn.disabled = true; btn.textContent = 'Testingâ€¦';
+    running = true; btn.disabled = true; btn.textContent = 'Testing…';
     shown.down = shown.up = 0;
-    ['down', 'up', 'ping'].forEach(k => setVal(k, 'â€“', 0));
+    ['down', 'up', 'ping'].forEach(k => setVal(k, '–', 0));
     let d = 0, u = 0, p = 0;
     try {
-      verdict.textContent = 'Measuring pingâ€¦'; live('ping', true);
+      verdict.textContent = 'Measuring ping…'; live('ping', true);
       p = await ping(); live('ping', false);
       setVal('ping', p.toFixed(0), Math.max(4, 100 - Math.log10(1 + p) / Math.log10(500) * 100));
-      verdict.textContent = 'Measuring download speedâ€¦'; live('down', true);
+      verdict.textContent = 'Measuring download speed…'; live('down', true);
       d = await download(); live('down', false); tween('down', d);
-      verdict.textContent = 'Measuring upload speedâ€¦'; live('up', true);
+      verdict.textContent = 'Measuring upload speed…'; live('up', true);
       u = await upload(); live('up', false); tween('up', u);
       verdict.innerHTML = describe(d);
       fetch('/api/speedlog?' + new URLSearchParams({ down: d.toFixed(1), up: u.toFixed(1), ping: p.toFixed(0) })).catch(() => {});
@@ -6662,7 +6661,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
 (() => {
   const box = $('ch-log'), form = $('ch-form'), inp = $('ch-in'), send = $('ch-send'), tips = $('ch-tips');
   const tray = $('ch-files'), picker = $('ch-file'), mic = $('ch-mic'), web = $('ch-web'), chat = $('chat');
-  const KEY = 'ed-chat', HELLO = "Hi! I'm the errordownloads AI. Ask me anything, or attach a photo, PDF or file ðŸ‘‹";
+  const KEY = 'ed-chat', HELLO = "Hi! I'm the errordownloads AI. Ask me anything, or attach a photo, PDF or file 👋";
   const MAX_TOTAL = 15 * 1024 * 1024;            // all attached files together (Google's limit is about 20 MB)
   const OK_IMG = /^image\/(png|jpeg|webp|heic|heif)$/;
   const TEXT_EXT = /\.(txt|md|csv|tsv|json|xml|html?|css|js|ts|jsx|tsx|py|java|c|h|cpp|cs|go|rs|php|rb|kt|swift|sql|sh|ya?ml|ini|log|srt|vtt)$/i;
@@ -6689,7 +6688,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     for (const line of t.split('\n')) {
       let m;
       if (/^\x01\d+\x01$/.test(line.trim())) { flush(); endList(); html += line.trim(); }
-      else if ((m = line.match(/^\s*[-*â€¢]\s+(.*)/))) { flush(); if (list !== 'ul') { endList(); html += '<ul>'; list = 'ul'; } html += '<li>' + m[1] + '</li>'; }
+      else if ((m = line.match(/^\s*[-*•]\s+(.*)/))) { flush(); if (list !== 'ul') { endList(); html += '<ul>'; list = 'ul'; } html += '<li>' + m[1] + '</li>'; }
       else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) { flush(); if (list !== 'ol') { endList(); html += '<ol>'; list = 'ol'; } html += '<li>' + m[1] + '</li>'; }
       else if ((m = line.match(/^#{1,6}\s+(.*)/))) { flush(); endList(); html += '<h4>' + m[1] + '</h4>'; }
       else if (!line.trim()) { flush(); endList(); }
@@ -6701,8 +6700,8 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
 
   // ---------- attached files ----------
   const kb = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
-  const icon = f => f.mime.startsWith('image/') ? 'ðŸ–¼ï¸' : f.mime === 'application/pdf' ? 'ðŸ“•' : f.mime.startsWith('audio/') ? 'ðŸŽµ'
-    : f.mime.startsWith('video/') ? 'ðŸŽ¬' : 'ðŸ“„';
+  const icon = f => f.mime.startsWith('image/') ? '🖼️' : f.mime === 'application/pdf' ? '📕' : f.mime.startsWith('audio/') ? '🎵'
+    : f.mime.startsWith('video/') ? '🎬' : '📄';
   const readAs = (blob, how) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r[how](blob); });
   function mimeOf(file) {
     let t = (file.type || '').toLowerCase();
@@ -6763,11 +6762,11 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     const d = document.createElement('div');
     d.className = 'ch-file' + (f.bad ? ' bad' : '');
     if (f.thumb) { const im = new Image(); im.src = f.thumb; im.alt = ''; d.append(im); }
-    else { const i = document.createElement('span'); i.className = 'ic'; i.textContent = f.bad ? 'âš ï¸' : icon(f); d.append(i); }
+    else { const i = document.createElement('span'); i.className = 'ic'; i.textContent = f.bad ? '⚠️' : icon(f); d.append(i); }
     const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = f.name; nm.title = f.name;
     const sm = document.createElement('small'); sm.textContent = f.bad || (f.size ? kb(f.size) : ''); nm.append(sm); d.append(nm);
     if (onRemove) {
-      const x = document.createElement('button'); x.type = 'button'; x.className = 'ghost'; x.textContent = 'âœ•';
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'ghost'; x.textContent = '✕';
       x.setAttribute('aria-label', 'Remove ' + f.name); x.addEventListener('click', onRemove); d.append(x);
     }
     return d;
@@ -6792,13 +6791,13 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   function speak(text, b) {
     speechSynthesis.cancel();
     const was = speaking; speaking = null;
-    if (was) was.textContent = 'ðŸ”Š Listen';
+    if (was) was.textContent = '🔊 Listen';
     if (was === b) return;
     const plain = text.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_#`>|]/g, '');
     const u = new SpeechSynthesisUtterance(plain.slice(0, 8000));
-    u.lang = /[à¤€-à¥¿]/.test(plain) ? 'hi-IN' : /[à¦€-à§¿]/.test(plain) ? 'bn-IN' : (navigator.language || 'en-US');
-    u.onend = u.onerror = () => { if (speaking === b) { speaking = null; b.textContent = 'ðŸ”Š Listen'; } };
-    speaking = b; b.textContent = 'â¹ Stop'; speechSynthesis.speak(u);
+    u.lang = /[ऀ-ॿ]/.test(plain) ? 'hi-IN' : /[ঀ-৿]/.test(plain) ? 'bn-IN' : (navigator.language || 'en-US');
+    u.onend = u.onerror = () => { if (speaking === b) { speaking = null; b.textContent = '🔊 Listen'; } };
+    speaking = b; b.textContent = '⏹ Stop'; speechSynthesis.speak(u);
   }
   function bubble(m) {
     const d = document.createElement('div');
@@ -6810,7 +6809,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       d.innerHTML = md(m.text);
       if (m.sources && m.sources.length) {
         const s = document.createElement('div'); s.className = 'ch-src';
-        for (const x of m.sources) { const a = document.createElement('a'); a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'ðŸ”— ' + x.title; s.append(a); }
+        for (const x of m.sources) { const a = document.createElement('a'); a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = '🔗 ' + x.title; s.append(a); }
         d.append(s);
       }
     }
@@ -6821,11 +6820,11 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     row.className = 'ch-acts' + (m.role === 'me' ? ' me' : '');
     const btn = (label, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.addEventListener('click', fn); row.append(b); return b; };
     if (m.role === 'ai') {
-      btn('â§‰ Copy', 'Copy the answer', async e => { const b = e.currentTarget; await copy(m.text); b.textContent = 'âœ“ Copied'; setTimeout(() => { b.textContent = 'â§‰ Copy'; }, 1500); });
-      if ('speechSynthesis' in window) btn('ðŸ”Š Listen', 'Read the answer aloud', e => speak(m.text, e.currentTarget));
-      if (i === history.length - 1) btn('â†» Retry', 'Get a different answer', () => { if (waiting) return; history.pop(); ask(null, true); });
+      btn('⧉ Copy', 'Copy the answer', async e => { const b = e.currentTarget; await copy(m.text); b.textContent = '✓ Copied'; setTimeout(() => { b.textContent = '⧉ Copy'; }, 1500); });
+      if ('speechSynthesis' in window) btn('🔊 Listen', 'Read the answer aloud', e => speak(m.text, e.currentTarget));
+      if (i === history.length - 1) btn('↻ Retry', 'Get a different answer', () => { if (waiting) return; history.pop(); ask(null, true); });
     } else if (i === history.length - 1 || (i === history.length - 2 && history[i + 1].role === 'ai')) {
-      btn('âœŽ Edit', 'Change this message and ask again', () => {
+      btn('✎ Edit', 'Change this message and ask again', () => {
         if (waiting) return;
         const mine = history.splice(i)[0];
         inp.value = mine.text || ''; pending = (mine.files || []).filter(f => f.data || f.text != null);
@@ -6851,7 +6850,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   };
   const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 150) + 'px'; };
   function setSend(on) {
-    send.classList.toggle('stop', on); send.textContent = on ? 'â– ' : 'âž¤';
+    send.classList.toggle('stop', on); send.textContent = on ? '■' : '➤';
     send.title = on ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
   }
   // The last 14 messages go to the AI. Files are sent again for follow-up questions (newest first, up to the limit).
@@ -6901,7 +6900,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
         : e instanceof TypeError ? "Couldn't reach the AI. Check your internet connection and press Try again."
         : (e.message || 'Something went wrong. Please try again.');
       const row = document.createElement('div'); row.className = 'ch-acts';
-      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'â†» Try again';
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = '↻ Try again';
       b.addEventListener('click', () => ask(null, true)); row.append(b);
       box.append(d, row); box.scrollTop = box.scrollHeight;
     } finally {
@@ -6915,14 +6914,14 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   if (SR) {
     show(mic, true);
     let rec = null;
-    const micOff = () => { rec = null; mic.classList.remove('rec'); mic.textContent = 'ðŸŽ¤'; };
+    const micOff = () => { rec = null; mic.classList.remove('rec'); mic.textContent = '🎤'; };
     mic.addEventListener('click', () => {
       if (rec) { rec.stop(); return; }
       rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = false;
       const before = inp.value ? inp.value.replace(/\s*$/, ' ') : '';
       rec.onresult = e => { let t = ''; for (const r of e.results) t += r[0].transcript; inp.value = before + t; grow(); };
       rec.onend = micOff; rec.onerror = micOff;
-      mic.classList.add('rec'); mic.textContent = 'âº';
+      mic.classList.add('rec'); mic.textContent = '⏺';
       try { rec.start(); } catch (e) { micOff(); }
     });
   }
@@ -6978,7 +6977,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   if (!r.ok || !s) return;   // busy or rate-limited: keep it and try again on the next load
   if (s.state === 'error' || s.error) {   // it failed (or was stopped) while the page was away: say why
     activeSet(null); linkBack();
-    if (s.kind === 'stopped') note('â–  Stopped. Press Fetch to start again.');
+    if (s.kind === 'stopped') note('■ Stopped. Press Fetch to start again.');
     else showError(s.error || 'Download failed.', s.kind);
     return;
   }
@@ -6992,7 +6991,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   // still running or waiting in line: the same progress, Stop button and ending as a normal download
   busy = true;
   view(); show($('done'), false);
-  show($('progress')); show($('bar')); setProgress(0, 'Picking up your downloadâ€¦', '', true);
+  show($('progress')); show($('bar')); setProgress(0, 'Picking up your download…', '', true);
   stopShown(a.id);
   try {
     await poll(a.id);
@@ -7102,7 +7101,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
 (() => {
   const $ = id => document.getElementById(id);
   const MAXI = 15, CONC = 2;   // up to 15 videos; 2 requests at a time (the server still runs one video at a time)
-  const QUAL = [{ v: 'best', label: 'Best video' }, { v: '720', label: '720p' }, { v: 'audio', label: 'MP3 audio' }, { v: 'conv-mp3', label: 'ðŸ”„ Convert â†’ MP3' }, { v: 'conv-mp4', label: 'ðŸ”„ Convert â†’ MP4' }, { v: 'conv-opus', label: 'ðŸ”„ Convert â†’ Opus' }, { v: 'conv-webm', label: 'ðŸ”„ Convert â†’ WEBM' }];
+  const QUAL = [{ v: 'best', label: 'Best video' }, { v: '720', label: '720p' }, { v: 'audio', label: 'MP3 audio' }];
   let qual = 'best', running = 0, batchRan = false;
   try { const bq = (JSON.parse(localStorage.getItem('ed-prefs') || '{}') || {}).bq; if (QUAL.some(q => q.v === bq)) qual = bq; } catch (e) {}
   const items = [];
@@ -7134,7 +7133,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     const li = document.createElement('li');
     const t = document.createElement('div'); t.className = 't'; t.textContent = title;
     const a = document.createElement('div'); a.className = 'a';
-    const s = document.createElement('div'); s.className = 's'; s.textContent = 'Waitingâ€¦';
+    const s = document.createElement('div'); s.className = 's'; s.textContent = 'Waiting…';
     const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = '<div></div>';
     li.append(t, a, s, bar); $('b-list').append(li);
     return { li, t, a, s, bar };
@@ -7143,16 +7142,16 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     it.ui.li.className = cls; it.ui.s.textContent = text;
     if (pct != null) it.ui.bar.firstChild.style.width = Math.max(0, Math.min(100, pct)) + '%';
     show(it.ui.bar, cls === 'run');
-    if (it.ui.x) {   // âœ• Stop while it runs, âœ• to take it out of the line while it waits
+    if (it.ui.x) {   // ✕ Stop while it runs, ✕ to take it out of the line while it waits
       const live = it.state === 'run' || it.state === 'wait';
       show(it.ui.x, live && !it.stopped);
-      it.ui.x.textContent = it.state === 'run' ? 'âœ• Stop' : 'âœ•';
+      it.ui.x.textContent = it.state === 'run' ? '✕ Stop' : '✕';
       it.ui.x.setAttribute('aria-label', it.state === 'run' ? 'Stop this download' : 'Remove from the queue');
       it.ui.x.title = it.ui.x.getAttribute('aria-label');
     }
   }
-  function fail(it, msg) { it.state = 'err'; setS(it, 'err', 'âœ• ' + msg); }
-  function stopped(it) { it.state = 'stopped'; setS(it, 'stop', 'â–  Stopped'); }
+  function fail(it, msg) { it.state = 'err'; setS(it, 'err', '✕ ' + msg); }
+  function stopped(it) { it.state = 'stopped'; setS(it, 'stop', '■ Stopped'); }
   // waiting: taken out of the line (nothing was sent to the server yet); running: stopped on the server too
   async function stopItem(it) {
     if (it.state === 'wait') {
@@ -7163,7 +7162,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     }
     if (it.state !== 'run' || it.stopped) return;
     it.stopped = true;
-    setS(it, 'run', 'Stoppingâ€¦', 0);
+    setS(it, 'run', 'Stopping…', 0);
     if (it.id) { try { await j('/api/cancel?id=' + enc(it.id)); } catch (e) {} }
   }
   function addItem(url, title, err, item) {
@@ -7174,7 +7173,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     x.type = 'button'; x.className = 'ghost b-x';
     x.onclick = () => stopItem(it);
     it.ui.a.append(x); it.ui.x = x;
-    if (err) fail(it, err); else setS(it, '', 'Waitingâ€¦', 0);
+    if (err) fail(it, err); else setS(it, '', 'Waiting…', 0);
     items.push(it);
     return true;
   }
@@ -7189,11 +7188,11 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   // A red line for a link that can't go in the queue (it takes no place in it; "Clear finished" removes it).
   function errRow(url, msg) {
     const row = makeRow(url);
-    row.li.className = 'err'; row.s.textContent = 'âœ• ' + msg;
+    row.li.className = 'err'; row.s.textContent = '✕ ' + msg;
   }
   // Lists the videos of a playlist, channel or post, then lets you tick the ones you want.
   async function expand(url, post) {
-    const row = makeRow(post ? 'Reading the videos in this postâ€¦' : 'Reading playlistâ€¦');
+    const row = makeRow(post ? 'Reading the videos in this post…' : 'Reading playlist…');
     row.li.className = 'run';
     try {
       const { r, d } = await j('/api/playlist?url=' + enc(url) + (post ? '&post=1' : ''));
@@ -7203,14 +7202,14 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
         await sleep(1200);
         const { r: pr, d: pd } = await j('/api/playlist?id=' + d.id);
         if (!pd.pending) { if (!pr.ok || pd.error) throw new Error(pd.error || 'Could not read that playlist.'); data = pd; break; }
-        row.s.textContent = pd.queued ? 'â³ Server busy, waiting in lineâ€¦' : 'Reading the list of videosâ€¦';
+        row.s.textContent = pd.queued ? '⏳ Server busy, waiting in line…' : 'Reading the list of videos…';
       }
       if (!data) throw new Error('Timed out reading that playlist.');
       row.li.remove();
       if (!Array.isArray(data.entries) || !data.entries.length) throw new Error('No videos were found at this link.');
       pickFrom(data, !post);
     } catch (err) {
-      row.li.className = 'err'; row.s.textContent = 'âœ• ' + err.message; row.t.textContent = url;
+      row.li.className = 'err'; row.s.textContent = '✕ ' + err.message; row.t.textContent = url;
     }
   }
   const fmtDur = s => { s = Math.round(Number(s) || 0); if (!s) return ''; const h = s / 3600 | 0, m = (s % 3600) / 60 | 0, x = s % 60;
@@ -7249,7 +7248,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       const txt = document.createElement('span'); txt.className = 'pt';
       txt.textContent = (data.post ? (e.item || k + 1) + '. ' : '') + String(e.title || e.url);
       const small = document.createElement('small');
-      small.textContent = [fmtDur(e.duration), long ? 'longer than 30 min: too long for the queue' : ''].filter(Boolean).join(' Â· ');
+      small.textContent = [fmtDur(e.duration), long ? 'longer than 30 min: too long for the queue' : ''].filter(Boolean).join(' · ');
       txt.append(small);
       lab.append(cb, pic, txt); li.append(lab); list.append(li);
       if (long) {   // can't be ticked; it can be opened in the main box instead
@@ -7272,8 +7271,8 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     function upd() {
       let k = boxes.filter(b => b.cb.checked).length;
       boxes.forEach(b => { if (!b.cb.checked) b.cb.disabled = b.long || k >= room(); b.lab.classList.toggle('off', !b.cb.checked); });
-      count.textContent = k + ' ticked Â· the queue has room for ' + room();
-      go.textContent = k ? 'â¬‡ Add ' + k + ' to the queue' : 'Tick at least one video';
+      count.textContent = k + ' ticked · the queue has room for ' + room();
+      go.textContent = k ? '⬇ Add ' + k + ' to the queue' : 'Tick at least one video';
       go.disabled = !k;
     }
     all.onclick = () => { let k = 0; boxes.forEach(b => { b.cb.checked = !b.long && k < room(); if (b.cb.checked) k++; }); upd(); };
@@ -7294,7 +7293,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   async function runItem(it) {
-    it.state = 'run'; setS(it, 'run', 'Startingâ€¦', 0);
+    it.state = 'run'; setS(it, 'run', 'Starting…', 0);
     const fmt = it.q === 'audio' ? 'mp3' : 'mp4';
     let start = null;
     for (let tries = 0; tries < 40 && !start; tries++) {
@@ -7304,7 +7303,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       const { r, d } = res;
       if (r.status === 429 || r.status === 503) {
         if (it.stopped) return stopped(it);
-        setS(it, 'run', 'â³ ' + (d.error || 'Waitingâ€¦') + ' Retrying soonâ€¦', 0);
+        setS(it, 'run', '⏳ ' + (d.error || 'Waiting…') + ' Retrying soon…', 0);
         for (let w = 0; w < 30 && !it.stopped; w++) await sleep(500);
         continue;
       }
@@ -7323,16 +7322,16 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       if (s.state === 'error' || s.error) return fail(it, s.error || 'Download failed.');
       if (s.state === 'done') {
         it.state = 'done'; it.name = s.name;
-        setS(it, 'done', 'âœ“ Ready' + (s.size ? ' Â· ' + fmtSize(s.size) : ''), 100);
-        if (s.expires_in > 0) it.ui.s.textContent += ' Â· about ' + Math.max(1, Math.round(s.expires_in / 60)) + ' min left';
+        setS(it, 'done', '✓ Ready' + (s.size ? ' · ' + fmtSize(s.size) : ''), 100);
+        if (s.expires_in > 0) it.ui.s.textContent += ' · about ' + Math.max(1, Math.round(s.expires_in / 60)) + ' min left';
         if (s.name) it.ui.t.textContent = s.name;
-        const a = document.createElement('a'); a.href = '/api/file?id=' + it.id; a.textContent = 'â¬‡ Save'; a.setAttribute('download', s.name || '');
+        const a = document.createElement('a'); a.href = '/api/file?id=' + it.id; a.textContent = '⬇ Save'; a.setAttribute('download', s.name || '');
         it.ui.a.append(a);
         return;
       }
-      if (s.state === 'queued') setS(it, 'run', 'â³ Waiting in lineâ€¦', 0);
-      else if (s.state === 'processing' || s.state === 'converting') setS(it, 'run', 'Processingâ€¦', 100);
-      else setS(it, 'run', 'Downloading ' + (s.percent || 0).toFixed(0) + '%' + (s.speed ? ' Â· ' + s.speed : ''), s.percent || 0);
+      if (s.state === 'queued') setS(it, 'run', '⏳ Waiting in line…', 0);
+      else if (s.state === 'processing' || s.state === 'converting') setS(it, 'run', 'Processing…', 100);
+      else setS(it, 'run', 'Downloading ' + (s.percent || 0).toFixed(0) + '%' + (s.speed ? ' · ' + s.speed : ''), s.percent || 0);
     }
   }
   function pump() {
@@ -7403,10 +7402,10 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     a.classList.toggle('dim', !picked.length);
     if (picked.length === 1) { a.href = '/api/file?id=' + jid + '&n=' + picked[0]; a.setAttribute('download', ''); }
     else { a.href = '/api/zip?ids=' + jid + '&n=' + picked.join(','); a.setAttribute('download', ''); }
-    a.textContent = picked.length > 1 ? 'â¬‡ Save ' + picked.length + ' selected (ZIP)' : 'â¬‡ Save selected';
+    a.textContent = picked.length > 1 ? '⬇ Save ' + picked.length + ' selected (ZIP)' : '⬇ Save selected';
     // "all as ZIP" only when it adds something (not everything is ticked already)
     show($('ph-zip'), boxes.length > 1 && picked.length < boxes.length);
-    $('ph-sum').textContent = picked.length + ' of ' + boxes.length + ' ticked. ' + (boxes.length > 1 ? 'Tap â¬‡ on a photo to save just that one. ' : '')
+    $('ph-sum').textContent = picked.length + ' of ' + boxes.length + ' ticked. ' + (boxes.length > 1 ? 'Tap ⬇ on a photo to save just that one. ' : '')
       + 'Photos are kept for about an hour.';
   }
   // note: a short line shown above the photos (e.g. why photos are shown instead of a video)
@@ -7415,7 +7414,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     const sec = $('photos');
     show(sec, true); show($('ph-actions'), false); show($('ph-tools'), false);
     $('ph-title').textContent = 'Photos'; $('ph-sub').textContent = '';
-    wait('Getting the photos from the postâ€¦');
+    wait('Getting the photos from the post…');
     sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
       const { r, data: d } = await getJSON('/api/photos?url=' + encodeURIComponent(url), 2);
@@ -7425,15 +7424,15 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
         await sleep(900);
         const { r: pr, data: pd } = await getJSON('/api/photos?id=' + d.id, 20);
         if (!pd.pending) { if (!pr.ok || pd.error) throw apiError(pd); res = pd; break; }
-        wait(pd.queued ? 'â³ The server is busy. You\'re in line, please waitâ€¦' : 'Getting the photos from the postâ€¦');
+        wait(pd.queued ? '⏳ The server is busy. You\'re in line, please wait…' : 'Getting the photos from the post…');
       }
       if (!res) throw new Error('Timed out getting the photos.');
       jid = /^[0-9a-f]{32}$/.test(d.id) ? d.id : '';
       const list = Array.isArray(res.photos) ? res.photos.filter(p => p && Number.isInteger(p.n) && p.n >= 0) : [];
       $('ph-title').textContent = 'This post has ' + list.length + (list.length === 1 ? ' photo' : ' photos');
-      $('ph-sub').textContent = [note, res.site, res.title].filter(Boolean).join(' Â· ');
+      $('ph-sub').textContent = [note, res.site, res.title].filter(Boolean).join(' · ');
       $('ph-grid').textContent = '';
-      // phones: a ZIP doesn't go into the photo gallery, so nothing starts ticked there (each photo has its own â¬‡)
+      // phones: a ZIP doesn't go into the photo gallery, so nothing starts ticked there (each photo has its own ⬇)
       const phone = window.matchMedia && matchMedia('(pointer: coarse), (max-width: 700px)').matches;
       boxes = list.map((p, k) => {
         const lab = document.createElement('label'); lab.className = 'ph-item';
@@ -7441,9 +7440,9 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
         cb.setAttribute('aria-label', 'Photo ' + (k + 1));
         const img = document.createElement('img');
         img.src = '/api/file?id=' + jid + '&n=' + p.n; img.alt = 'Photo ' + (k + 1); img.loading = 'lazy';
-        const sz = document.createElement('span'); sz.textContent = 'Photo ' + (k + 1) + (p.size ? ' Â· ' + fmtSize(p.size) : '');
+        const sz = document.createElement('span'); sz.textContent = 'Photo ' + (k + 1) + (p.size ? ' · ' + fmtSize(p.size) : '');
         const one = document.createElement('a'); one.className = 'ph-save';
-        one.href = '/api/file?id=' + jid + '&n=' + p.n; one.setAttribute('download', ''); one.textContent = 'â¬‡';
+        one.href = '/api/file?id=' + jid + '&n=' + p.n; one.setAttribute('download', ''); one.textContent = '⬇';
         one.setAttribute('aria-label', 'Save photo ' + (k + 1)); one.title = 'Save this photo';
         one.onclick = e => e.stopPropagation();
         lab.append(img, cb, sz, one);
@@ -7477,17 +7476,17 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   function shortLink(u) {
     const p = new URL(u);
     let path = p.pathname + p.search;
-    if (path.length > 22) path = path.slice(0, 21) + 'â€¦';
+    if (path.length > 22) path = path.slice(0, 21) + '…';
     return p.hostname.replace(/^www\./, '') + (path === '/' ? '' : path);
   }
   function offer(u) {
     box.textContent = '';
     const use = document.createElement('button');
     use.type = 'button'; use.className = 'ghost clip-use';
-    use.textContent = 'ðŸ“‹ Use copied link: ' + shortLink(u);
+    use.textContent = '📋 Use copied link: ' + shortLink(u);
     use.onclick = () => { show(box, false); $('url').value = u; linkBadge(); $('form').requestSubmit(); };
     const x = document.createElement('button');
-    x.type = 'button'; x.className = 'ghost'; x.textContent = 'âœ•';
+    x.type = 'button'; x.className = 'ghost'; x.textContent = '✕';
     x.setAttribute('aria-label', 'Not now'); x.title = 'Not now';
     x.onclick = () => show(box, false);
     box.append(use, x);
@@ -7719,4 +7718,3 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
 </script>
 </body>
 </html>
-
