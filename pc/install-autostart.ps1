@@ -2,6 +2,8 @@
 # It adds a Windows "Scheduled Task" named 'ErrorDownloads backup' that runs pc\run.ps1 for you only,
 # in a hidden window, with normal (not administrator) rights. Remove it again with pc\uninstall-autostart.ps1.
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\errordownloads\pc\install-autostart.ps1"
+# With -Auto at the end it starts the server right away without asking.
+param([switch]$Auto)
 
 $ErrorActionPreference = 'Stop'
 $TaskName = 'ErrorDownloads backup'
@@ -29,7 +31,8 @@ try {
 }
 Write-Host "Done. The backup server will now start by itself when you sign in to Windows." -ForegroundColor Cyan
 
-$answer = Read-Host 'Start it now in the background? (Y/n)'
+$answer = ''
+if (-not $Auto) { $answer = Read-Host 'Start it now in the background? (Y/n)' }
 if ($answer -notmatch '^[nN]') {
     Start-ScheduledTask -TaskName $TaskName
     Write-Host "Started. Its messages are saved in $env:USERPROFILE\errordownloads-pc.log" -ForegroundColor Cyan

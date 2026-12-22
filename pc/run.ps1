@@ -119,7 +119,6 @@ if (-not $owned) { Write-Host 'The ErrorDownloads backup server is already runni
 
 if ((Test-Path $LogFile) -and (Get-Item $LogFile).Length -gt 5MB) { Move-Item -Force $LogFile "$LogFile.old" }
 Write-BackupLog '== ErrorDownloads backup server (PC) starting =='
-if ("$GhToken" -like 'ghp_*') { Write-BackupLog 'Warning: the saved GitHub token is a "classic" token that can change all your projects. Run pc\setup.ps1 and make a fine-grained one for errordownloads only.' }
 
 Update-PathNow
 if (-not (Test-Path $ServerPy)) { Write-BackupLog "The code is missing ($Repo). Run pc\setup.ps1 first."; exit 1 }
@@ -144,6 +143,27 @@ if (-not $OpenSsl) {
 
 # Pick up fixes automatically, like the phone does.
 if ($GitExe) { & $GitExe -C "$Repo" pull -q --ff-only 2>$null | Out-Null }
+
+# The GitHub sign-in that Git for Windows already keeps for this Windows user. Asked without any window or
+# prompt, so it also works in the hidden sign-in task. The answer stays in this script's memory only.
+function Get-GitLogin {
+    if (-not $GitExe) { return '' }
+    $oldPrompt = $env:GIT_TERMINAL_PROMPT; $oldGcm = $env:GCM_INTERACTIVE
+    $env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'never'
+    $out = $null
+    try { $out = "protocol=https`nhost=github.com`n`n" | & $GitExe -c core.askPass= credential fill 2>$null } catch { }
+    $env:GIT_TERMINAL_PROMPT = $oldPrompt; $env:GCM_INTERACTIVE = $oldGcm
+    foreach ($line in @($out)) { if ("$line" -match '^password=(.+)$') { return $Matches[1].Trim() } }
+    return ''
+}
+# No token saved for this PC (or only an old "classic" one): use the git sign-in instead when there is one.
+$GitLoginUsed = $false
+if (-not $GhToken -or "$GhToken" -like 'ghp_*') {
+    $login = Get-GitLogin
+    if ($login) { $GhToken = $login; $GitLoginUsed = $true; Write-BackupLog "Using this PC's GitHub sign-in (from Git) to publish the backup link." }
+    $login = $null
+}
+if (-not $GitLoginUsed -and "$GhToken" -like 'ghp_*') { Write-BackupLog 'Warning: the saved GitHub token is a "classic" token that can change all your projects. Run pc\setup.ps1 and make a fine-grained one for errordownloads only.' }
 
 # ---------- the secret shared only with our Cloudflare Worker ----------
 # Random, kept in a private file, and published only encrypted to the Worker's public key, so only the
@@ -248,7 +268,7 @@ function Wait-TunnelUrl($proc) {
 # Returns $true when saved with the encrypted key (then the Worker can answer /__topic for us).
 function Publish-Link($url) {
     Write-BackupLog "PUBLIC LINK (backup): $url"
-    if (-not $GhToken) { Write-BackupLog 'No GitHub token saved, so the Worker cannot find this backup. Run pc\setup.ps1.'; return $false }
+    if (-not $GhToken) { Write-BackupLog 'No GitHub sign-in or token on this PC, so the Worker cannot find this backup. Run pc\setup.ps1.'; return $false }
     $enc = Get-EncryptedKey
     if (-not $enc) { Write-BackupLog 'Warning: could not encrypt the Worker key with openssl.' }
     $headers = @{ Authorization = "Bearer $GhToken"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'errordownloads-pc'; 'X-GitHub-Api-Version' = '2022-11-28' }
@@ -269,7 +289,16 @@ function Publish-Link($url) {
             Start-Sleep -Seconds 3
         }
     }
-    Write-BackupLog "Could not save the link to GitHub (answer: $why). Check the token: run pc\setup.ps1 again."
+    if (-not $script:GitLoginUsed -and ($why -eq 401 -or $why -eq 403 -or $why -eq 404)) {
+        # The saved token was refused (expired, or not allowed to write): try this PC's git sign-in once.
+        $login = Get-GitLogin
+        if ($login) {
+            $script:GhToken = $login; $script:GitLoginUsed = $true; $login = $null
+            Write-BackupLog "The saved token was refused (answer: $why). Trying this PC's GitHub sign-in (from Git) instead."
+            return (Publish-Link $url)
+        }
+    }
+    Write-BackupLog "Could not save the link to GitHub (answer: $why). Check the GitHub sign-in or token: run pc\setup.ps1 again."
     return $false
 }
 
