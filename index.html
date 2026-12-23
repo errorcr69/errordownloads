@@ -39,8 +39,8 @@
 // requests are answered with "no": for scripts through matchMedia, for the style sheets by taking them out of the @media
 // rules. Everything else still counts: more contrast, Data Saver, Samsung Internet, weak devices. Off = the normal page.
 (() => {
-  // the glass style (see LOOK): Frost Veil, the one that was chosen; ?look=prism|dome|crystal previews another
-  window.edLook = (/^(prism|dome|crystal|frost)$/.exec(new URLSearchParams(location.search).get('look') || '') || ['frost'])[0];
+  // the glass style (see LOOK): Prism Warp, the one that was chosen; ?look=frost|dome|crystal previews another
+  window.edLook = (/^(prism|dome|crystal|frost)$/.exec(new URLSearchParams(location.search).get('look') || '') || ['prism'])[0];
   document.documentElement.classList.add('look-' + window.edLook);
   try { window.edLight = Date.now() - (+localStorage.getItem('ed-light') || 0) < 14 * 864e5; } catch (e) {}   // (see goLight)
   const ASK = /\(\s*prefers-reduced-(?:motion|transparency)\s*:\s*reduce\s*\)/, real = window.matchMedia && matchMedia.bind(window);
