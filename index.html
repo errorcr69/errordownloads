@@ -32,6 +32,79 @@
 {"@type":"Question","name":"Can I download a whole YouTube playlist?","acceptedAnswer":{"@type":"Answer","text":"Yes. Paste the playlist link into the Batch & playlist box to download up to 15 videos, then save them one by one or all together as a ZIP file."}}]}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Error Downloads","alternateName":["errordownloads","Error Download","errordownload"],"url":"https://errordownloads.onrender.com/","description":"Free online video downloader for YouTube, Instagram, TikTok, X and 1000+ sites, with a free AI chat.","applicationCategory":"MultimediaApplication","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2300fff9'/%3E%3Cstop offset='1' stop-color='%23ff00c1'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='6' fill='url(%23g)'/%3E%3Cpath d='M32 14v26m-11-11 11 11 11-11M18 48h28' stroke='%230a0a0f' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>
+// Full effects (the button under the title). Some devices ask websites for less motion / less transparency (on Windows:
+// Settings > Accessibility > Visual effects), and the page then shows its plain panels: no Prism, no liquid glass. The
+// visitor can ask for the full look on this site only ('ed-fx' in localStorage). Then, before anything is drawn, both
+// requests are answered with "no": for scripts through matchMedia, for the style sheets by taking them out of the @media
+// rules. Everything else still counts: more contrast, Data Saver, Samsung Internet, weak devices. Off = the normal page.
+(() => {
+  // the glass style (see LOOK): Frost Veil, the one that was chosen; ?look=prism|dome|crystal previews another
+  window.edLook = (/^(prism|dome|crystal|frost)$/.exec(new URLSearchParams(location.search).get('look') || '') || ['frost'])[0];
+  document.documentElement.classList.add('look-' + window.edLook);
+  try { window.edLight = Date.now() - (+localStorage.getItem('ed-light') || 0) < 14 * 864e5; } catch (e) {}   // (see goLight)
+  const ASK = /\(\s*prefers-reduced-(?:motion|transparency)\s*:\s*reduce\s*\)/, real = window.matchMedia && matchMedia.bind(window);
+  if (!real) return;
+  const asks = real('(prefers-reduced-motion: reduce)').matches || real('(prefers-reduced-transparency: reduce)').matches;
+  let want = false;
+  try { want = localStorage.getItem('ed-fx') === 'full'; } catch (e) {}
+  const fx = window.edFx = { asks, on: asks && want };
+  if (!fx.on) return;
+  window.matchMedia = q => real(ASK.test(q) ? String(q).split(',').filter(m => !ASK.test(m)).join(',') || 'not all' : q);
+  const seen = new WeakSet();
+  const sweep = () => {
+    for (const sheet of document.styleSheets) {
+      if (seen.has(sheet)) continue;
+      let rules;
+      try { rules = sheet.cssRules; } catch (e) { seen.add(sheet); continue; }   // the web font's sheet (another site)
+      seen.add(sheet);
+      for (const r of rules) {
+        if (r.media && ASK.test(r.media.mediaText)) r.media.mediaText = [...r.media].filter(m => !ASK.test(m)).join(', ') || 'not all';
+      }
+    }
+  };
+  // each <style> is swept right after it is read, before the scripts that follow it run
+  const mo = new MutationObserver(sweep);
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+  addEventListener('DOMContentLoaded', () => { mo.disconnect(); sweep(); });
+})();
+</script>
+<script>
+// Computers: a very short test of the graphics chip (about 0.1 s, once per tab), before the page picks its glass. The live
+// liquid glass on every box needs a fairly new one: a 2014 laptop drew it 2-3 times a second. A slower chip gets the light
+// glass from the first frame (tinted boxes, no live blur; the glass tile over the title keeps its full effect). It counts
+// how long 32 small drawings take, the best of 3 tries: ~10 ms on that laptop. What slips through is caught by
+// goLight() below.
+(() => {
+  const mm = q => window.matchMedia && matchMedia(q).matches;
+  if (window.edLight || mm('(pointer: coarse), (max-width: 820px)') || mm('(prefers-reduced-transparency: reduce)') || mm('(prefers-contrast: more)')) return;
+  try { const v = sessionStorage.getItem('ed-gpu'); if (v) { window.edLight = v === 'light'; return; } } catch (e) {}
+  let best = 1e3;
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const gl = c.getContext('webgl', { antialias: false, depth: false, alpha: false }), pr = gl.createProgram();
+    for (const [ty, src] of [[gl.VERTEX_SHADER, 'attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }'],
+      [gl.FRAGMENT_SHADER, 'precision highp float; uniform float k; void main(){ vec3 v = vec3(gl_FragCoord.xy * .01, k); for (int i = 0; i < 12; i++) v = fract(v.yzx * 1.31 + sin(v.zxy * 2.7)) + .1; gl_FragColor = vec4(v, 1.); }']]) {
+      const h = gl.createShader(ty); gl.shaderSource(h, src); gl.compileShader(h); gl.attachShader(pr, h);
+    }
+    gl.linkProgram(pr); gl.useProgram(pr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const a = gl.getAttribLocation(pr, 'a'), k = gl.getUniformLocation(pr, 'k'), px = new Uint8Array(4);
+    gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+    const run = n => {
+      const t = performance.now();
+      for (let i = 0; i < n; i++) { gl.uniform1f(k, i * .1); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);   // (waits until it is all drawn)
+      return performance.now() - t;
+    };
+    run(1);                                                    // (gets the shader ready)
+    for (let i = 0; i < 3 && best > 4; i++) best = Math.min(best, run(32));
+    const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext();
+  } catch (e) {}                                                // no WebGL: no graphics chip to speak of
+  window.edLight = best > 4; window.edGpuMs = +best.toFixed(1);
+  try { sessionStorage.setItem('ed-gpu', window.edLight ? 'light' : 'full'); } catch (e) {}
+})();
+</script>
 <style>
   /* ---------- Glass UI ---------- */
   :root {
@@ -371,14 +444,17 @@
   let pin = new URLSearchParams(location.search).get('eb'), kept = null;
   if (!/^(live|l1|im|tint|off)$/.test(pin || '')) pin = null;
   try { kept = sessionStorage.getItem('eb-step'); } catch (e) {}
+  let cf = false;                                // (can a canvas blur a picture? Safari can't)
+  try { cf = 'filter' in document.createElement('canvas').getContext('2d'); } catch (e) {}
   let level = mm('(prefers-reduced-transparency: reduce)') || mm('(prefers-contrast: more)') || conn.saveData ? 'off'
-    : (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 ? 'tint' : sam ? 'im' : 'live';
+    : (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 ? 'tint'
+    : window.edLight ? (window.edLook === 'frost' && cf ? 'im' : 'tint') : sam ? 'im' : 'live';   // (Frost Veil stays frosted on a slow chip too)
   if (level !== 'off' && order.indexOf(kept) > order.indexOf(level)) level = kept;
   if (pin) level = sam && (pin === 'live' || pin === 'l1') ? 'im' : pin;
   if (sam) root.classList.add('eb-sam');
   if (level !== 'off') root.classList.add('eb', level === 'l1' ? 'eb-live' : 'eb-' + level);
   if (level === 'l1') root.classList.add('eb-l1');
-  window.ebGlass = { level, pinned: !!pin, sam, steps: [] };
+  window.ebGlass = { level, pinned: !!pin, sam, cf, steps: [] };
 })();
 </script>
 <div id="scene"></div>
@@ -609,7 +685,8 @@
   // ---------- one animation loop, every display frame, for buttery motion ----------
   const live = new Set();
   // phones: draw at ~30 frames a second and at lower resolution so scrolling stays smooth
-  const lite = matchMedia('(pointer: coarse), (max-width: 820px)').matches;
+  let lite = matchMedia('(pointer: coarse), (max-width: 820px)').matches || !!window.edLight;   // phones, slow graphics chips
+  addEventListener('edlight', () => { lite = true; });      // (found slow while running: from the next wallpaper on)
   let lastDraw = 0;
   (function loop(ts) {
     requestAnimationFrame(loop);
@@ -1178,7 +1255,8 @@
     p.vx = R(-.4, .4); p.vy = R(-.4, .4); p.s = R(0, 1000); p.sp = R(0, sprites.length) | 0; p.tw = R(0, 6.28);
     return p;
   }
-  const lite = matchMedia('(pointer: coarse), (max-width: 820px)').matches;
+  let lite = matchMedia('(pointer: coarse), (max-width: 820px)').matches || !!window.edLight;   // phones, slow graphics chips
+  addEventListener('edlight', () => { lite = true; });      // (~30 drawings a second from here on)
   function size() {
     const dpr = Math.min(devicePixelRatio || 1, lite ? 1 : 1.5);
     W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
@@ -1289,20 +1367,20 @@
 </script>
 <style id="extras">
   /* batch & playlist queue, FAQ, footer links, sound button */
-  #batch, #faq { margin-top: 22px; padding: 18px; }
-  #b-in { width: 100%; margin-top: 12px; min-height: 76px; resize: vertical; background: rgba(0,0,0,.35); color: var(--cg-text);
+  #batch, #convert, #faq { margin-top: 22px; padding: 18px; }
+  #b-in, #c-in { width: 100%; margin-top: 12px; min-height: 76px; resize: vertical; background: rgba(0,0,0,.35); color: var(--cg-text);
           border: 1px solid rgba(0,255,249,.35); padding: 10px 12px; font: 15px/1.45 var(--cg-ui); outline: 0; }
-  #b-in:focus { border-color: var(--cg-c); box-shadow: 0 0 14px -4px rgba(0,255,249,.6); }
+  #b-in:focus, #c-in:focus { border-color: var(--cg-c); box-shadow: 0 0 14px -4px rgba(0,255,249,.6); }
   .b-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 10px; }
-  #b-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  #b-list li { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 9px 11px;
+  #b-list, #c-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  #b-list li, #c-list li { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 9px 11px;
                background: rgba(255,255,255,.03); border-left: 3px solid rgba(255,255,255,.2); font-size: 14px; }
-  #b-list li .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cg-text); }
-  #b-list li .s { font-size: 12px; color: var(--cg-muted); grid-column: 1 / -1; }
-  #b-list li .bar { grid-column: 1 / -1; margin: 2px 0 0; height: 5px; }
-  #b-list li.done { border-left-color: var(--ok); } #b-list li.err { border-left-color: var(--err); }
-  #b-list li.err .s { color: var(--err); } #b-list li.run { border-left-color: var(--cg-c); }
-  #b-list li a { color: var(--cg-c); font-size: 13px; text-decoration: none; white-space: nowrap; }
+  #b-list li .t, #c-list li .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cg-text); }
+  #b-list li .s, #c-list li .s { font-size: 12px; color: var(--cg-muted); grid-column: 1 / -1; }
+  #b-list li .bar, #c-list li .bar { grid-column: 1 / -1; margin: 2px 0 0; height: 5px; }
+  #b-list li.done, #c-list li.done { border-left-color: var(--ok); } #b-list li.err, #c-list li.err { border-left-color: var(--err); }
+  #b-list li.err .s, #c-list li.err .s { color: var(--err); } #b-list li.run, #c-list li.run { border-left-color: var(--cg-c); }
+  #b-list li a, #c-list li a { color: var(--cg-c); font-size: 13px; text-decoration: none; white-space: nowrap; }
   .b-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
   .btn { display: inline-block; text-decoration: none; background: var(--cg-c); color: var(--cg-bg); font: 700 14px var(--cg-ui);
          text-transform: uppercase; letter-spacing: .06em; padding: 11px 18px; }
@@ -1407,10 +1485,14 @@
   .clip-sug { display: flex; gap: 8px; align-items: center; margin: 8px 2px 0; }
   .clip-sug button { font-size: 13px; padding: 6px 12px; min-height: 36px; }
   .clip-sug .clip-use { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  #b-list li .a { display: flex; gap: 8px; align-items: center; }
-  #b-list li .b-x { font-size: 12px; padding: 3px 10px; min-height: 30px; }
-  #b-list li.stop { border-left-color: rgba(255,255,255,.35); } #b-list li.stop .s { color: var(--cg-muted); }
+  #b-list li .a, #c-list li .a { display: flex; gap: 8px; align-items: center; }
+  #b-list li .b-x, #c-list li .b-x { font-size: 12px; padding: 3px 10px; min-height: 30px; }
+  #b-list li.stop, #c-list li.stop { border-left-color: rgba(255,255,255,.35); } #b-list li.stop .s, #c-list li.stop .s { color: var(--cg-muted); }
   .foot-ver { margin-top: 4px; font-size: 11px; opacity: .75; }
+  /* the Full effects button (hidden on devices that show the full look anyway) */
+  #convert #c-in { min-height: 50px; }
+  #fx-row { text-align: center; margin: -14px 0 18px; }
+  #fx-btn { font-size: 14px; min-height: 40px; padding: 8px 18px; }
 </style>
 <style id="calm">
   /* Easier to read: brighter text with a dark outline, more solid boxes, and every effect toned down a little
@@ -1477,8 +1559,8 @@
   .ch-msg { border-radius: 20px; }
   .ch-msg.ai { background: rgba(255,255,255,.08); box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 0 0 .5px rgba(255,255,255,.12); }
   .ch-msg.me { background: rgba(10,132,255,.55); box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
-  #b-in, #sg-form textarea { border-radius: var(--lg-ri); }
-  #b-in, #sg-form input, #sg-form textarea, #ch-form { background: rgba(255,255,255,.07); border: 0;
+  #b-in, #c-in, #sg-form textarea { border-radius: var(--lg-ri); }
+  #b-in, #c-in, #sg-form input, #sg-form textarea, #ch-form { background: rgba(255,255,255,.07); border: 0;
     box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 0 .5px rgba(255,255,255,.16); }
   #sg-form input { border-radius: 999px; min-height: 44px; }
   #ch-form { border-radius: 26px; }
@@ -1561,8 +1643,8 @@
                 rgba(8,10,26,clamp(.6, calc(var(--lg-tint, .34) + .22), .88));
   }
   .glass::after { opacity: .5; }   /* the coloured glow of the lights behind: softer, so it never washes out the words */
-  #b-in, #sg-form input, #sg-form textarea, #ch-form { background: rgba(8,10,26,.34); }
-  #b-in::placeholder, #ch-in::placeholder, #sg-form input::placeholder, #sg-form textarea::placeholder { color: rgba(255,255,255,.62); }
+  #b-in, #c-in, #sg-form input, #sg-form textarea, #ch-form { background: rgba(8,10,26,.34); }
+  #b-in::placeholder, #c-in::placeholder, #ch-in::placeholder, #sg-form input::placeholder, #sg-form textarea::placeholder { color: rgba(255,255,255,.62); }
   /* rim: lit at the top-left, a cool second tone at the bottom-right, and a hot spot where the pointer / tilt light is */
   .glass::before {
     padding: 1.25px;
@@ -1677,7 +1759,7 @@
              background: linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,.1) 48%, rgba(255,255,255,0) 55%),
                          linear-gradient(90deg, #00c8d4, #6f5cff, #d63cae);
              box-shadow: 0 0 12px rgba(0,255,249,.45), inset 0 -1px 0 rgba(0,0,0,.2); }
-  #b-list li .bar { height: 6px; }
+  #b-list li .bar, #c-list li .bar { height: 6px; }
   .bar.indeterminate div { margin-left: 0; animation: lg-slide 1.2s ease-in-out infinite; }   /* only while the server is busy */
   @keyframes lg-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 
@@ -1965,6 +2047,8 @@
 <main>
   <h1><span data-text="errordownloads">errordownloads</span></h1>
   <p class="sub">Paste a link from YouTube, Instagram, TikTok, X, Vimeo, Reddit, Facebook and 1000+ other sites.</p>
+  <!-- only on devices that ask for less motion / less transparency (see "Full effects" in <head>) -->
+  <div id="fx-row" class="hidden"><button type="button" id="fx-btn" class="chip"></button></div>
 
   <form id="form" class="glass">
     <input id="url" type="url" placeholder="https://..." autocomplete="off" required autofocus>
@@ -2091,6 +2175,20 @@
     </div>
   </section>
 
+  <section id="convert" class="glass">
+    <div class="sp-head">
+      <div class="sp-title">🔁 Convert<small>Turn a video link into the file type you want</small></div>
+      <button type="button" class="ghost hidden" id="c-clear">Clear</button>
+    </div>
+    <input id="c-in" type="url" placeholder="https://..." autocomplete="off" aria-label="Link of the video to convert">
+    <div class="b-row">
+      <div class="chips" id="c-f" role="group" aria-label="File type"></div>
+      <button type="button" id="c-go">Convert</button>
+    </div>
+    <div class="hint" id="c-hint" role="status"></div>
+    <ol id="c-list"></ol>
+  </section>
+
   <section id="speed" class="glass" aria-live="polite">
     <div class="sp-head">
       <div class="sp-title">⚡ Your internet speed<small>Checks how fast your Wi-Fi or mobile data is right now</small></div>
@@ -2170,8 +2268,29 @@
     <div class="foot-ver" id="ytv"></div></footer>
 </main>
 <!-- the floating "Paste a link" pill and the scroll edge under it (shown by the "layers and prism" script) -->
-<button type="button" id="ag-float" aria-hidden="true" tabindex="-1"><i class="ag-rim" aria-hidden="true"></i>&#8593; Paste a link</button>
+<style>#ag-float { position: fixed; visibility: hidden; }</style><button type="button" id="ag-float" aria-hidden="true" tabindex="-1"><i class="ag-rim" aria-hidden="true"></i>&#8593; Paste a link</button>
 <div id="ag-edge" aria-hidden="true"></div>
+<script>
+// The Full effects button. The look is picked while the page loads, so a press saves the choice and loads the page again.
+(() => {
+  const fx = window.edFx, b = document.getElementById('fx-btn'), conn = navigator.connection || {};
+  // more contrast and Data Saver keep the plain panels anyway: nothing to offer there (but it can always be turned off)
+  if (!fx || !fx.asks || (!fx.on && (conn.saveData || matchMedia('(prefers-contrast: more)').matches))) return;
+  b.textContent = fx.on ? 'Turn off full effects' : '✨ Turn on full glass effects';
+  b.title = fx.on ? 'Go back to the calm page your device asks for'
+    : 'Your device asks websites for less motion or transparency. This shows the moving glass and Prism effects on this site only.';
+  document.getElementById('fx-row').classList.remove('hidden');
+  b.addEventListener('click', () => {
+    const busy = document.querySelector('#b-list li, #c-list li') || !document.getElementById('stop').classList.contains('hidden');
+    if (busy && !confirm('This loads the page again, which clears the Batch and Convert lists and can stop a running download. Continue?')) return;
+    try {
+      if (fx.on) localStorage.removeItem('ed-fx'); else localStorage.setItem('ed-fx', 'full');
+      localStorage.removeItem('ed-light'); localStorage.removeItem('ed-slow'); sessionStorage.removeItem('ed-gpu');   // (tested afresh)
+    } catch (e) { b.textContent = 'Your browser blocks saving this choice'; b.disabled = true; return; }
+    location.reload();
+  });
+})();
+</script>
 <script>
 // Suggestion box: sent to our own server, which mails it to the owner (the address stays on the server).
 (() => {
@@ -2271,6 +2390,8 @@
   const set = (g, k, v) => { if (g.style.getPropertyValue(k) !== v) g.style.setProperty(k, v); };
   function sample() {
     if (document.hidden) return;
+    // a slow graphics chip: every read makes the whole page wait for it, so its panels get one deeper, fixed tint instead
+    if (window.edLight) { for (const g of panels()) { set(g, '--lg-tint', '.5'); set(g, '--lg-glow', 'transparent'); } return; }
     const live = document.querySelectorAll('#scene canvas.live'), src = live[live.length - 1];
     if (!src || !src.width) return;
     let d;
@@ -2302,7 +2423,7 @@
       set(g, '--ly', pct(((by + .5) / 18 * H - r.top) / r.height * 100));
     }
   }
-  setInterval(sample, 300);
+  setInterval(sample, window.edLight ? 3000 : 1200);   // (each read makes the graphics chip finish first: not often)
   setTimeout(sample, 600);
   // 4. the Liquid Glass lens (glass that bends what's behind it) is in the "real liquid glass" script below.
 })();
@@ -2320,7 +2441,7 @@
 //     A lens level is watched for 60 frames each time a new surface gets it (and every 20 s); if the page can't stay
 //     smooth the Prism eases (fewer colour bands; on phones also a lower canvas resolution and ~20 drawings a second)
 //     but stays live for the whole visit. Less transparency / more contrast and Data Saver never get it (solid), nor
-//     does Samsung Internet, nor weak devices (2 GB / 2 cores: the plain level, no tile, a frosted entrance).
+//     does Samsung Internet, nor weak devices (2 GB / 2 cores: the plain level, a frosted entrance; the tile runs there too, see 5b).
 //  2. The lens maths, shared by both lens levels: over the curved edge (the bezel) of a thick convex glass slab a straight-
 //     down view ray bends by Snell's law and lands further in, so what's behind is magnified at the rim while the flat
 //     middle stays undistorted. Worked out once per size and cached.
@@ -2358,15 +2479,24 @@
   const canvasOK = (() => { try { return !!document.createElement('canvas').getContext('2d'); } catch (e) { return false; } })();
   // never Samsung Internet: live glass made it freeze (see #lite)
   // weak devices (2 GB / 2 cores or less): no Prism at all (it redraws for the whole visit), the plain level instead
-  const weak = (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2;
+  const old = (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2, weak = old || !!window.edLight;
   let tier = mm('(prefers-reduced-transparency: reduce)') || mm('(prefers-contrast: more)') || conn.saveData ? 'solid'
            : weak ? 'plain'
            : canLens && desk ? 'lens'
            : (ios || safari || phone) && canvasOK && !/SamsungBrowser/.test(ua) ? 'refract' : 'plain';
+  const LOOK = window.edLook;
+  // Frost Veil bends nothing: no lens anywhere, the same soft glass on every box in every browser (#frost-css)
+  if (LOOK === 'frost' && tier !== 'solid') tier = 'plain';
   if (/^(lens|refract|frost|solid|plain)$/.test(pick || '')) tier = pick === 'lens' && !canLens ? 'plain' : pick;
   if (tier !== 'plain') root.classList.add('lg-' + tier);
   const stats = window.lgGlass = { tier, surfaces: 0, maps: 0, buildMs: [], checks: [], materialize: () => {} };
   if (tier === 'lens' || tier === 'refract') root.classList.add('ag-prism');   // the rainbow rim etc. (#ag-css)
+  // the glass style, the four of the reel (?look=... previews one):
+  //   prism    Prism Warp: clear glass, the edge folds back like a mirror and splits into colours
+  //   dome     Deep Dome: a thick dome, blurry in the middle, its edge bends sharply like a lens
+  //   crystal  Clear Crystal: the edge bends hard, no blur and no colours, everything stays readable
+  //   frost    Frost Veil: soft frosted glass, no bend at all (the lightest)
+  stats.look = LOOK;
   // the glass unlock entrance (see #ed-unlock-css): its slab gets this level's lens, or frosted glass on other levels
   // and on weak devices (2 GB / 2 cores or less)
   const U = window.edUnlock && !window.edUnlock.done ? window.edUnlock : null;
@@ -2374,7 +2504,6 @@
     U.frost(); stats.intro = 'frost';
   }
   const intro = U && !U.frozen ? U : null;
-  if (tier !== 'lens' && tier !== 'refract') return;
 
   // 2a. the bezel profile, once: a squircle-shaped convex edge h(x) = (1 - (1 - x)^4)^(1/4), x = 0 at the outer edge,
   //     1 where the flat top starts. For a straight-down view ray the surface tilts by atan(h'), the ray bends by
@@ -2419,10 +2548,24 @@
   //      Each colour band of the split bends by its own share of the shift (red most, blue least: spread -9%), so
   //      colour appears only in the folded copy (none at all in the flat middle): a thin warm / cool fringe on its
   //      strokes, growing a little towards the rim.
-  const BAND = .22, FW = .08, FK = .75, XF = 1 - FW, SPREAD = -.09, BS = 0, BT = .3;
-  const SM = (1 + FK) * XF;                                  // the largest shift (at the rim), in band widths
+  const FOLD = LOOK === 'prism', BAND = { prism: .22, dome: .32, crystal: .24, frost: .22 }[LOOK];
+  const FW = .08, FK = .75, XF = 1 - FW, SPREAD = FOLD ? -.09 : 0, BS = 0, BT = .3;
+  // the largest shift (at the rim), in band widths. Dome and Crystal: a plain convex edge, S(x) = SM (1 - x)^2 (Crystal
+  // steep enough to turn over right at the rim: "bends hard"); Frost bends nothing (its filters are never built)
+  const SM = FOLD ? (1 + FK) * XF : LOOK === 'crystal' ? .85 : .5;
+  // The tile over the title has its own numbers, measured on the reel: the same shader was run on the reel's own pictures
+  // and its numbers moved until its picture matched the reel's (mean difference per colour, 0 .. 255: Prism 18 -> 5,
+  // Dome 32 -> 4, Crystal 30 -> 8, Frost 11 -> 4). In parts of the tile's side: the edge band, the shift at the rim
+  // (`sm` bands, falling with (1 - x)^pw), the blur's sigma, where the blur starts and is full (Dome), the white in it.
+  // Prism pulls straight to the tile's centre and splits its colours by 12% each way.
+  const TILE = { prism: { band: .2736, sm: 1.0975, pw: 2.86, split: .118, blur: 0, tint: 0 },
+    dome: { band: .2171, sm: .8312, pw: 3.8, split: 0, blur: .0918, e0: .0608, e1: .1281, tint: .06 },
+    crystal: { band: .137, sm: 1.03, pw: 1.98, split: 0, blur: 0, tint: 0 },
+    // (Frost: the reel's has no bend and no colours. Asked for on top: the light scattered at its edge like the Prism's)
+    frost: { band: .22, sm: .8, pw: 2, split: .5, blur: .0414, e0: -2, e1: -1, tint: .063 } }[LOOK];
   const ramp = z => z <= -FW ? 0 : z >= FW ? z : (z + FW) * (z + FW) / (4 * FW);
-  const ppf = x => (1 + FK) * ramp(XF - Math.min(1, Math.max(0, x))) / SM;   // 0..1 of the largest shift
+  const ppf = !FOLD ? x => Math.pow(1 - Math.min(1, Math.max(0, x)), 2)
+    : x => (1 + FK) * ramp(XF - Math.min(1, Math.max(0, x))) / SM;   // 0..1 of the largest shift
   stats.prism = { fold: XF, round: FW, mirror: FK, reach: +SM.toFixed(3), band: BAND, spread: SPREAD, side: BS, top: BT, bands: 5 };
   // 2b. the field of one rounded rectangle: for every pixel (sc pixels per CSS px) the distance in from the edge
   //     (signed distance field) and the outward normal. Pixels just outside the shape carry the rim value (the
@@ -2463,7 +2606,7 @@
       const cm = Math.min(hx, hy), cx = hx - cm, cy = hy - cm;
       const ex = px - Math.max(-cx, Math.min(cx, px)), ey = py - Math.max(-cy, Math.min(cy, py)), el = Math.hypot(ex, ey);
       if (el > 1e-6) {
-        const be = BS + (BT - BS) * uy * uy;
+        const be = co === 2 ? 1 : BS + (BT - BS) * uy * uy;   // (2: the tile, straight to the core)
         ux += (ex / el - ux) * be; uy += (ey / el - uy) * be;
         const l = Math.hypot(ux, uy);
         if (l > 1e-6) { nx = ux / l; ny = uy / l; }
@@ -2519,8 +2662,8 @@
   //    frosts the middle (see pzLens). refract: a small canvas in each box draws the band only, from one wallpaper copy
   //    per frame shared by all of them (see pzRefract). On screen only; the link box, Download, the slab and the tile
   //    keep their own (above).
-  const PZ_AFTER = 'main > section.glass, main > .msg, .group, .sp-cell, .b-pick, #b-list li, #progress, #info .msg, #ch-form, .info-panel';
-  const PZ_OWN = '.chip, button, .btn, #ph-sel, #ph-zip, .tag, select, .time, #b-in, #sg-form input:not(.sg-trap), #sg-form textarea, .ch-msg, .ch-file, ' +
+  const PZ_AFTER = 'main > section.glass, main > .msg, .group, .sp-cell, .b-pick, #b-list li, #c-list li, #progress, #info .msg, #ch-form, .info-panel';
+  const PZ_OWN = '.chip, button, .btn, #ph-sel, #ph-zip, .tag, select, .time, #b-in, #c-in, #sg-form input:not(.sg-trap), #sg-form textarea, .ch-msg, .ch-file, ' +
                  '.ch-src a, .pick-list label, .ph-save, .ch-toggle input, .ch-ico, #faq details, #credit, #ag-float';
   const PZ_NOT = '#form, #go, #dl, #pr-tile, #pr-tile *, #ed-unlock, #ed-unlock *, .linkish, .bar, .bar *, .ch-typing, .lg-rc, .pz-rc, .eb-imc, #scene *';
   const pzKind = el => el.matches(PZ_AFTER) ? 'after' : 'own';
@@ -2672,8 +2815,8 @@
   // 5. One free-floating Prism tile (decorative): a small rounded-square block of the same clear glass, resting over the
   //    right part of the title, that can be dragged along the title with a mouse or a finger and bends the words under
   //    it. aria-hidden, never focusable; only the tile itself takes the pointer, and its drag is kept to the title's
-  //    band (never over the link box or anything below it). Shown once the entrance is over, only on the lens / refract
-  //    levels (hidden again if the level steps down), never on weak devices, Data Saver or Samsung Internet. It never
+  //    band (never over the link box or anything below it). Shown once the entrance is over, on every level
+  //    but solid (what it shows: 5b), never with Data Saver. It never
   //    moves by itself (it only follows the pointer), so it is the same with less motion.
   //    Shape: straight sides and superellipse ("squircle") corners, |x|^4.2 + |y|^4.2 = r^4.2; the same curve cuts the
   //    tile (clip-path), draws its hairline rim (an SVG path) and shapes its lens (field()).
@@ -2685,7 +2828,7 @@
   //    the bottom strip brings their legs back as one upside-down copy hugging the edge; always above the line below.
   //    Dropped lower than that, it settles back up (it may pass over that line, it doesn't stay on it).
   const tile = (() => {
-    if ((navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 || conn.saveData || /SamsungBrowser/.test(ua)) return null;
+    if (tier === 'solid' || conn.saveData) return null;
     const h1 = document.querySelector('main h1'), word = h1 && h1.querySelector('span'), form = document.getElementById('form');
     const sub = document.querySelector('main .sub');
     if (!h1 || !word || !form || !window.ResizeObserver) return null;
@@ -2713,9 +2856,29 @@
     const NS = 'http://www.w3.org/2000/svg', sv = document.createElementNS(NS, 'svg'), at = (e, o) => { for (const k in o) e.setAttribute(k, o[k]); return e; };
     at(sv, { class: 'pr-rim', viewBox: '0 0 ' + T + ' ' + T, width: T, height: T, focusable: 'false' });
     const gr = at(document.createElementNS(NS, 'linearGradient'), { id: 'pr-rim-g', x1: 0, y1: 0, x2: 1, y2: 1 });
-    [[0, .55], [.32, .42], [.68, .35], [1, .45]].forEach(([o, a]) => gr.appendChild(at(document.createElementNS(NS, 'stop'), { offset: o, 'stop-color': '#fff', 'stop-opacity': a })));
+    // (measured on the reel: Prism a faint hairline, the three thicker glasses a clear white line all the way round)
+    const lit = LOOK === 'prism' ? [.55, .42, .35, .45] : LOOK === 'crystal' ? [.92, .85, .78, .86] : [.98, .92, .86, .94];
+    [0, .32, .68, 1].forEach((o, i) => gr.appendChild(at(document.createElementNS(NS, 'stop'), { offset: o, 'stop-color': '#fff', 'stop-opacity': lit[i] })));
     const defs = document.createElementNS(NS, 'defs'); defs.appendChild(gr); sv.appendChild(defs);
-    sv.appendChild(at(document.createElementNS(NS, 'path'), { d: 'M' + outline(.5).join(' L') + ' Z', fill: 'none', stroke: 'url(#pr-rim-g)', 'stroke-width': 1 }));
+    if (LOOK === 'dome' || LOOK === 'frost') {   // the light caught inside the thick lower edge: soft, only near the bottom
+      const gl2 = at(document.createElementNS(NS, 'linearGradient'), { id: 'pr-rim-b', x1: 0, y1: 0, x2: 0, y2: 1 });
+      [[0, .05], [.55, .06], [1, .3]].forEach(([o, a]) => gl2.appendChild(at(document.createElementNS(NS, 'stop'), { offset: o, 'stop-color': '#fff', 'stop-opacity': a })));
+      defs.appendChild(gl2);
+      for (const [ins, wd, op] of [[1.4, 2.8, .7], [2.6, 5.2, .5]]) sv.appendChild(at(document.createElementNS(NS, 'path'), { d: 'M' + outline(ins).join(' L') + ' Z', fill: 'none', stroke: 'url(#pr-rim-b)', 'stroke-width': wd, opacity: op }));
+    }
+    sv.appendChild(at(document.createElementNS(NS, 'path'), { d: 'M' + outline(FOLD ? .5 : .6).join(' L') + ' Z', fill: 'none', stroke: 'url(#pr-rim-g)', 'stroke-width': FOLD ? 1 : 1.2 }));
+    if (LOOK === 'frost') {   // the light scattered in its corners: a small spectrum along each one, painted once
+      const c = document.createElement('canvas'), k = Math.min(2, Math.max(1, devicePixelRatio || 1)), W = c.width = c.height = Math.round(T * k), x = c.getContext('2d'), im = x.createImageData(W, W);
+      const SP = [[255, 60, 90], [255, 165, 45], [255, 240, 110], [80, 255, 160], [50, 190, 255], [130, 90, 255]];
+      c.className = 'pr-sp';
+      field(T, T, R, T * .13, k, W, W, (i, px, py, m, nx, ny, sp, d) => {
+        if (d === undefined) return;
+        const cw = Math.min(1, Math.pow(Math.abs(nx * ny) * 2, .42) * 1.1), h = (nx * ny > 0 ? d : 1 - d) * 4.999, a = h | 0, u = h - a;
+        for (let q = 0; q < 3; q++) im.data[i * 4 + q] = SP[a][q] * (1 - u) + SP[a + 1][q] * u;
+        im.data[i * 4 + 3] = 255 * .7 * cw * Math.min(1, (1 - d) * 2.2) * (.55 + .45 * (1 - d));
+      }, null, PN, 0);
+      x.putImageData(im, 0, 0); el.appendChild(c);
+    }
     el.appendChild(sv);
     // where it may be: along the title's band (page px, layout boxes, so the title's own entrance doesn't move it)
     const box = e => { let x = 0, y = 0; for (let n = e; n; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; } return { x, y, w: e.offsetWidth, h: e.offsetHeight }; };
@@ -2737,6 +2900,7 @@
       const n = word.firstChild, rg = document.createRange(), wr = word.getBoundingClientRect(), ox = wb.x - wr.left, oy = wb.y - wr.top;
       const cs = getComputedStyle(word), fs = parseFloat(cs.fontSize) || 40, end = wb.x + wb.w;
       let x = end - T * .75, base = wb.y + wb.h / 2 + fs * .35;
+      if (LOOK === 'dome' || LOOK === 'frost') return { x: end - T * .3, base };   // (they blur: over the word's end only, so it stays readable)
       if (!n || n.nodeType !== 3 || n.length < 2) return { x, base };
       const cx = document.createElement('canvas').getContext('2d');
       cx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
@@ -2754,8 +2918,13 @@
       return { x, base };
     };
     let u = null, v = 0, X = 0, Y = 0, free = true, wait = 0;
-    const api = { el, words: [word, sub].filter(Boolean), moved: null };
-    const at2 = (x, y) => { X = x; Y = y; el.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)'; if (api.moved) api.moved(); };
+    // like the reel's: held, it grows a little (4.5%); moving, it leans back against its way (up to 4 degrees; half of both without a graphics chip, where the picture inside turns with it), then
+    // settles upright. Only while it is dragged and just after; never with less motion.
+    let rot = 0, grow = 1, jr = 0, jt = 0, jx = 0;
+    const api = { el, words: [word, sub].filter(Boolean), moved: null, lean: () => [rot, grow], page: () => [X, Y], at: () => [X - scX, Y - scY] };
+    let scX = scrollX, scY = scrollY;                        // (kept here: asking for it mid-frame makes the page lay out)
+    addEventListener('scroll', () => { scX = scrollX; scY = scrollY; }, { passive: true });
+    const at2 = (x, y) => { X = x; Y = y; el.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)' + (rot || grow !== 1 ? ' rotate(' + rot.toFixed(2) + 'deg) scale(' + grow.toFixed(4) + ')' : ''); if (api.moved) api.moved(); };
     function put() {
       const r = range();
       if (!r.hb.w) return;
@@ -2773,27 +2942,36 @@
       at2(r.x0 + (r.x1 - r.x0) * u, Math.min(r.yr, r.y0 + (r.y1 - r.y0) * v));
     }
     // dragging: the tile follows the pointer (once per frame), kept to the band
-    let drag = null, raf = 0, px = 0, py = 0;
-    const step = () => {
-      raf = 0;
-      if (!drag) return;
-      const r = drag.r, x = clamp(px - drag.ox, r.x0, r.x1), y = clamp(py - drag.oy, r.y0, r.y1);
-      u = (x - r.x0) / ((r.x1 - r.x0) || 1); v = (y - r.y0) / ((r.y1 - r.y0) || 1);
-      at2(x, y);
+    let drag = null, px = 0, py = 0;
+    const step = t => {
+      jr = 0;
+      const dt = Math.min(.05, Math.max(.004, (t - jt) / 1000)), still = mm('(prefers-reduced-motion: reduce)');
+      let x = X, y = Y;
+      if (drag) {
+        const r = drag.r; x = clamp(px - drag.ox, r.x0, r.x1); y = clamp(py - drag.oy, r.y0, r.y1);
+        u = (x - r.x0) / ((r.x1 - r.x0) || 1); v = (y - r.y0) / ((r.y1 - r.y0) || 1);
+      }
+      const f = 1 - Math.exp(-dt / .09), half = api.flat ? .5 : 1, to = still ? 0 : clamp((jx - x) / T / dt * 1.3, -4, 4) * half, big = drag && !still ? 1 + .045 * half : 1;
+      jt = t; jx = x; rot += (to - rot) * f; grow += (big - grow) * f;
+      const rests = still || Math.abs(to) < .05 && Math.abs(rot) < .05 && Math.abs(big - grow) < .001;
+      if (rests) { rot = 0; grow = big; }
+      if (!glide) at2(x, y);                                  // (while it glides back up, the glide draws it)
+      if (!rests) jr = requestAnimationFrame(step);
     };
+    const kick = () => { if (!jr) { jt = performance.now() - 16; jx = X; jr = requestAnimationFrame(step); } };
     el.addEventListener('pointerdown', e => {
       if (e.button > 0 || drag) return;
       e.preventDefault();                                     // no text selection, the link box keeps its focus
       if (glide) { cancelAnimationFrame(glide); glide = 0; }
       free = false;
       drag = { id: e.pointerId, ox: e.pageX - X, oy: e.pageY - Y, r: range() };
+      px = e.pageX; py = e.pageY;
       try { el.setPointerCapture(e.pointerId); } catch (_) {}
-      el.classList.add('pr-held');
+      el.classList.add('pr-held'); kick();
     });
     el.addEventListener('pointermove', e => {
       if (!drag || e.pointerId !== drag.id) return;
-      px = e.pageX; py = e.pageY;
-      if (!raf) raf = requestAnimationFrame(step);
+      px = e.pageX; py = e.pageY; kick();
     });
     // let go below its lowest rest: it glides back up (~0.2 s of transform; at once with less motion)
     let glide = 0;
@@ -2812,7 +2990,7 @@
       };
       glide = requestAnimationFrame(tick);
     };
-    const end = e => { if (drag && e.pointerId === drag.id) { drag = null; el.classList.remove('pr-held'); settle(); } };
+    const end = e => { if (drag && e.pointerId === drag.id) { drag = null; el.classList.remove('pr-held'); kick(); settle(); } };
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, end));
     el.addEventListener('dragstart', e => e.preventDefault());
     document.body.appendChild(el);
@@ -2826,7 +3004,405 @@
     return api;
   })();
 
-  if (tier === 'lens') lensLevel(); else refractLevel();
+  // the words under the tile, drawn into its strip at their real place, font and size (each word fitted to its box).
+  // Each element's words are measured once (page px) and again only when its text, size or place changes.
+  const wcache = new WeakMap();
+  function words(bx, els, R, k) {
+    const ls = 'letterSpacing' in bx;
+    for (const el of els) {
+      // (its place and its glitch slices are read a few times a second, not on every drawing: each read lays the page out)
+      const tn = performance.now(); let c = wcache.get(el);
+      const er = c && tn - c.t < 400 ? c.er : el.getBoundingClientRect();
+      const cached = c && er === c.er, ex = er.left + (cached ? c.sx : scrollX), ey = er.top + (cached ? c.sy : scrollY), [px, py] = tile.page();
+      if (ey + er.height < py || ey > py + R.height || ex + er.width < px || ex > px + R.width) continue;
+      const fresh = !c || er !== c.er, key = !fresh ? c.key : el.textContent + '|' + [er.left + scrollX, er.top + scrollY, er.width, er.height].map(Math.round).join();
+      if (fresh && c) { c.er = er; c.t = tn; c.sx = scrollX; c.sy = scrollY; }
+      if (!c || c.key !== key) {
+        const cs = getComputedStyle(el);
+        c = { key, er, t: tn, sx: scrollX, sy: scrollY, ps: {}, psT: 0, list: [], skip: cs.visibility !== 'visible' || +cs.opacity < .05 };
+        let col = cs.webkitTextFillColor || cs.color;
+        if (!col || /rgba\(.*,\s*0\)$|transparent/.test(col)) col = '#fff';
+        c.col = col; c.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+        // its crisp text-shadows (the title's steady cyan / magenta edges), drawn under it, the last one lowest
+        c.sh = [];
+        for (const m of (cs.textShadow || '').matchAll(/(rgba?\([^)]*\)|#[0-9a-f]+)\s+(-?[\d.]+)px\s+(-?[\d.]+)px(?:\s+([\d.]+)px)?/gi)) {
+          if (!(+m[4] > 1)) c.sh.unshift({ col: m[1], x: +m[2], y: +m[3] });
+        }
+        c.pseudo = el.hasAttribute('data-text');   // the title's glitch slices (::before cyan, ::after magenta)
+        // the letters' own spacing where the canvas can space them too (so each letter lands where the page puts it;
+        // elsewhere the word is fitted to its box)
+        c.ls = ls && /^-?[\d.]+px$/.test(cs.letterSpacing) ? cs.letterSpacing : '0px';
+        bx.font = c.font; if (ls) bx.letterSpacing = c.ls;
+        const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), rg = document.createRange();
+        for (let n = tw.nextNode(); n && !c.skip; n = tw.nextNode()) {
+          const t = n.nodeValue, re = /\S+/g;
+          for (let m = re.exec(t); m; m = re.exec(t)) {
+            rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length);
+            const b = rg.getBoundingClientRect();
+            if (!b.width) continue;
+            const mt = bx.measureText(m[0]), asc = mt.fontBoundingBoxAscent || parseFloat(cs.fontSize) * .93, dsc = mt.fontBoundingBoxDescent || parseFloat(cs.fontSize) * .24;
+            c.list.push({ t: m[0], x: b.left + scrollX, y: b.top + scrollY + (b.height - asc - dsc) / 2 + asc, top: b.top + scrollY, bot: b.bottom + scrollY, w: b.width, fx: mt.width ? b.width / mt.width : 1 });
+          }
+        }
+        wcache.set(el, c);
+      }
+      if (c.skip) continue;
+      bx.font = c.font; bx.textBaseline = 'alphabetic'; if (ls) bx.letterSpacing = c.ls;
+      const [ox, oy] = tile.page();
+      const fill = (col, sx2, sy2) => {
+        bx.fillStyle = col;
+        for (const w of c.list) {
+          if (w.bot + 12 < oy || w.top - 12 > oy + R.height || w.x + w.w + 12 < ox || w.x - 12 > ox + R.width) continue;
+          bx.setTransform(k * w.fx, 0, 0, k, (w.x - ox + sx2) * k, (w.y - oy + sy2) * k);
+          bx.fillText(w.t, 0, 0);
+        }
+        bx.setTransform(1, 0, 0, 1, 0, 0);
+      };
+      for (const sh of c.sh) fill(sh.col, sh.x, sh.y);
+      fill(c.col, 0, 0);
+      // the glitch slices as they are this moment: each a coloured copy cut to a band (its clip-path inset) and
+      // pushed sideways (its transform), drawn on top like the page draws them
+      if (c.pseudo && tn - c.psT > 70) {
+        c.psT = tn;
+        for (const ps of ['::before', '::after']) { const q = getComputedStyle(el, ps); c.ps[ps] = { display: q.display, content: q.content, opacity: q.opacity, clipPath: q.clipPath, transform: q.transform, color: q.color }; }
+      }
+      if (c.pseudo) for (const ps of ['::before', '::after']) {
+        const p = c.ps[ps];
+        if (p.display === 'none' || p.content === 'none' || +p.opacity < .05) continue;
+        const H = er.height, px2 = v => /%$/.test(v) ? parseFloat(v) / 100 * H : parseFloat(v) || 0;
+        let t = 0, b = 0;
+        const ins = /^inset\(([^)]*)\)/.exec(p.clipPath);
+        if (ins) { const q = ins[1].split(/\s+/); t = px2(q[0]); b = px2(q.length > 2 ? q[2] : q[0]); }
+        if (t + b >= H - .5) continue;
+        const mt = /^matrix\(([^)]*)\)/.exec(p.transform), tx = mt ? parseFloat(mt[1].split(',')[4]) || 0 : 0;
+        bx.save(); bx.beginPath();
+        bx.rect(0, (er.top + c.sy + t - oy) * k, bx.canvas.width, Math.max(0, H - t - b) * k); bx.clip();
+        fill(p.color, tx, 0);
+        bx.restore();
+      }
+    }
+    bx.setTransform(1, 0, 0, 1, 0, 0); if (ls) bx.letterSpacing = '0px';
+  }
+
+  // 5b. What the tile shows, on every level and in every browser: a small canvas (no backdrop-filter, no SVG filter), so it
+  //     looks the same in Chrome, Edge, Firefox and Safari. The square of wallpaper behind the tile and the words under it
+  //     are copied, then bent by a small WebGL shader: all of it stays on the graphics chip. (Reading the pixels back into
+  //     JavaScript makes an old computer wait ~40 ms for its graphics chip each time.) Without WebGL there is no graphics
+  //     chip to wait for, and the same is done in JavaScript:
+  //       Dome / Frost   a 1/3-size copy is blurred and drawn back up over the whole tile;
+  //       all but Frost  the edge band is moved pixel by pixel by a table made once (Prism: in 5 colour bands).
+  //     Prism and Crystal leave the flat middle empty: the real page shows through it, sharp.
+  //     ~30 drawings a second while it is on screen and the page is shown; a slow device gets fewer (and fewer canvas
+  //     pixels), never none. Weak devices and Samsung Internet start on the lowest step.
+  function tileGlass(noGL) {
+    const scene = document.getElementById('scene'), T = tile.el.offsetWidth || parseFloat(tile.el.style.width);
+    const c = document.createElement('canvas'); c.className = 'pr-rc'; c.setAttribute('aria-hidden', 'true');
+    tile.el.prepend(c);
+    const mkx = o => document.createElement('canvas').getContext('2d', o), rd = { willReadFrequently: true };
+    const gl = noGL ? null : c.getContext('webgl', { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
+    const cx = gl ? null : c.getContext('2d'), sx = mkx(), bx = gl ? null : mkx(rd), qx = gl ? null : mkx(rd), rx = gl ? null : mkx();
+    const PAD = 260;   // (Chrome keeps a smaller canvas off the graphics chip, and copying into it would be the slow read)
+    const blurry = TILE.blur > 0, bends = TILE.sm > 0;
+    const LV = [{ gap: 30, k: 2, nb: 5 }, { gap: 45, k: 1.5, nb: 3 }, { gap: 62, k: 1, nb: 3 }, { gap: 80, k: 1, nb: 1 }];
+    let lv = old || !gl || /SamsungBrowser/.test(ua) ? 2 : 0, W = 0, k = 1, n = 0, nb = 1, pix, al, bi, bw, out, vg = null, bg = '';
+    tile.flat = !gl;
+    const st = stats.tileGlass = { look: LOOK, gl: !!gl, level: lv, draws: 0, drawMs: 0 };
+    const size = (x, w) => { if (x.canvas.width !== w || x.canvas.height !== w) x.canvas.width = x.canvas.height = w; };
+
+    // the shader: the same shape, fold and constants as field() / ppf() above
+    let U1 = null, UM = null, main = null, soft = null;
+    function setupGL() {
+      const f = v => { const t = String(+v.toFixed(5)); return /\./.test(t) ? t : t + '.0'; };
+      const vs = 'attribute vec2 a; varying vec2 v; void main(){ v = vec2(a.x, -a.y) * .5 + .5; gl_Position = vec4(a, 0., 1.); }';
+      const make = fs => {
+        const pr = gl.createProgram();
+        for (const [ty, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(ty); gl.shaderSource(h, src); gl.compileShader(h); gl.attachShader(pr, h); }
+        gl.bindAttribLocation(pr, 0, 'a'); gl.linkProgram(pr);
+        if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error('tile glass: ' + gl.getProgramInfoLog(pr));
+        return pr;
+      };
+      const tex = () => {
+        const x = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, x);
+        for (const [k2, v2] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k2, v2);
+        return x;
+      };
+      // s: tile px -> texture; M: the tile's lean and growth (what is under a point of the leaning tile)
+      main = make(`precision highp float; varying vec2 v; uniform sampler2D t, q; uniform vec2 s; uniform mat2 M;
+        const float T = ${f(T)}, R = ${f(tile.el.prR)}, N = ${f(tile.el.prN)}, B = ${f(T * (TILE.band || .1))};
+        vec3 at(vec2 p) { return texture2D(t, clamp(M * p + T * .5, .5, T - .5) * s).rgb; }
+        vec3 sq(vec2 p) { return texture2D(q, clamp(M * p / T + .5, 0., 1.)).rgb; }
+        void main() {
+          vec2 p = (v - .5) * T, q0 = abs(p) - (T * .5 - R), n; float d;
+          if (q0.x > 0. && q0.y > 0.) { d = pow(pow(q0.x, N) + pow(q0.y, N), 1. / N) - R; n = normalize(pow(q0 / R, vec2(N - 1.)) + 1e-6); }
+          else if (q0.x > q0.y) { d = q0.x - R; n = vec2(1., 0.); } else { d = q0.y - R; n = vec2(0., 1.); }
+          n *= vec2(p.x < 0. ? -1. : 1., p.y < 0. ? -1. : 1.);
+          float x = clamp(-d / B, 0., 1.);
+          ${LOOK === 'prism' ? 'n = p / max(length(p), 1e-3);' : ''}
+          vec2 o = n * pow(1. - x, ${f(TILE.pw)}) * ${f(TILE.sm * T * TILE.band)};
+          ${LOOK === 'frost' ? `vec3 c = vec3(sq(p - o * ${f(1 + TILE.split)}).r, sq(p - o).g, sq(p - o * ${f(1 - TILE.split)}).b);
+          gl_FragColor = vec4(mix(c, vec3(1.), ${f(TILE.tint)}), 1.);` : ''}
+          ${LOOK === 'dome' ? `vec3 c = texture2D(q, clamp((M * (p - o)) / T + .5, 0., 1.)).rgb;
+          c = mix(at(p - o), c, smoothstep(${f(TILE.e0)}, ${f(TILE.e1)}, -d / T));
+          gl_FragColor = vec4(mix(c, vec3(1.), ${f(TILE.tint)}), 1.);` : ''}
+          ${LOOK === 'prism' ? `vec3 r = at(p - o * ${f(1 + TILE.split)}), y = at(p - o * ${f(1 + TILE.split / 2)}), g = at(p - o), c = at(p - o * ${f(1 - TILE.split / 2)}), b = at(p - o * ${f(1 - TILE.split)});
+          gl_FragColor = vec4((r.r + y.r) * .5, (y.g + g.g + c.g) / 3., (c.b + b.b) * .5, 1.) * clamp(length(o) / .8, 0., 1.);` : ''}
+          ${LOOK === 'crystal' ? 'gl_FragColor = vec4(at(p - o), 1.) * clamp(length(o) / .8, 0., 1.);' : ''}
+        }`);
+      soft = null;
+      if (blurry) {   // the blur: along the rows, then the columns, into two full-size pictures (25 reads each)
+        const pr = make(`precision highp float; varying vec2 v; uniform sampler2D t; uniform vec2 s, d;
+          void main() { vec3 c = vec3(0.); float w = 0.;
+            for (int i = -12; i <= 12; i++) { float x = float(i), g = exp(-x * x * .0242); c += texture2D(t, clamp(v * ${f(T)} + d * x, .5, ${f(T - .5)}) * s).rgb * g; w += g; }
+            gl_FragColor = vec4(c / w, 1.); }`);
+        const S = Math.ceil(T / 2) * 2, fb = [0, 1].map(() => {
+          const x = tex(), b = gl.createFramebuffer();
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, S, S, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, b); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, x, 0);
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) throw new Error('tile glass: no blur picture');
+          return { x, b };
+        });
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        soft = { pr, S, fb, s: gl.getUniformLocation(pr, 's'), d: gl.getUniformLocation(pr, 'd') };
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      src = tex();
+      gl.useProgram(main);
+      if (soft) gl.uniform1i(gl.getUniformLocation(main, 'q'), 1);
+      UM = gl.getUniformLocation(main, 'M'); U1 = gl.getUniformLocation(main, 's');
+    }
+    let src = null;
+    // one drawing on the graphics chip: the copied square in, (blurred,) bent, out
+    function drawGL() {
+      const s1 = k / sx.canvas.width, s2 = k / sx.canvas.height, [deg, gw] = tile.lean(), ca = Math.cos(deg * Math.PI / 180) * gw, sa = Math.sin(deg * Math.PI / 180) * gw;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, sx.canvas);
+      if (soft) {
+        const st2 = T * TILE.blur * .22;
+        gl.useProgram(soft.pr); gl.viewport(0, 0, soft.S, soft.S);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, soft.fb[0].b); gl.uniform2f(soft.s, s1, s2); gl.uniform2f(soft.d, st2, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindTexture(gl.TEXTURE_2D, soft.fb[0].x);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, soft.fb[1].b); gl.uniform2f(soft.s, 1 / T, 1 / T); gl.uniform2f(soft.d, 0, st2); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, soft.fb[1].x);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
+      }
+      gl.useProgram(main); gl.viewport(0, 0, W, W);
+      gl.uniform2f(U1, s1, s2); gl.uniformMatrix2fv(UM, false, [ca, sa, -sa, ca]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    if (gl) {
+      try { setupGL(); } catch (e) { c.remove(); return tileGlass(true); }
+      let lostT = 0;
+      c.addEventListener('webglcontextlost', e => { e.preventDefault(); UM = null; clearTimeout(lostT); lostT = setTimeout(plainWay, 4000); });
+      c.addEventListener('webglcontextrestored', () => { clearTimeout(lostT); try { setupGL(); } catch (e) { plainWay(); } });
+    }
+    // the graphics chip gave up on this page: the same glass, made in JavaScript
+    let gone = false, io = null;
+    function plainWay() {
+      if (gone) return;
+      gone = true; cancelAnimationFrame(raf); raf = 0; if (io) io.disconnect();
+      document.removeEventListener('visibilitychange', run);
+      c.remove();
+      try { tileGlass(true); } catch (e) { tile.el.remove(); }
+    }
+
+    // without WebGL, the table: for every pixel of the edge band where each colour band reads (4 neighbours and 2 fractions)
+    function build() {
+      const L = LV[lv];
+      k = Math.max(1, Math.min(L.k, devicePixelRatio || 1)); W = Math.round(T * k); nb = FOLD ? L.nb : TILE.split ? 3 : 1;
+      if (gl) { if (c.width !== W) c.width = c.height = W; size(sx, Math.max(PAD, W)); return; }   // (setting the size wipes the picture)
+      size(cx, W); size(sx, W); size(bx, W); size(qx, Math.ceil(T / 3)); size(rx, W);
+      if (!bends) return;
+      const hid = !tile.el.offsetWidth;                      // (still waiting for the entrance: shown for the measuring)
+      if (hid) tile.el.style.setProperty('display', 'block', 'important');
+      const g = shape(tile.el, true); if (hid) tile.el.style.removeProperty('display');
+      const P = [], A = [], ks = Array.from({ length: nb }, (_, i) => nb < 2 ? 1 : 1 - 2 * TILE.split * (i / (nb - 1) - .5));
+      g.b = T * TILE.band; g.shift = TILE.sm * g.b; g.prof = x => Math.pow(1 - Math.min(1, Math.max(0, x)), TILE.pw);
+      field(T, T, g.r, g.b, k, W, W, (i, x, y, m, nx, ny, sp, xb) => {
+        // Prism / Crystal fade out where nothing bends any more; Dome fades into its blur earlier
+        const u = Math.min(1, Math.max(0, (TILE.e1 - xb * TILE.band) / (TILE.e1 - TILE.e0)));
+        const a = LOOK === 'dome' ? u * u * (3 - 2 * u) : Math.min(1, m * g.shift / .8);
+        if (m && a > .004) { P.push(i, x, y, -nx * m * g.shift * k, -ny * m * g.shift * k); A.push(a * 255); }
+      }, g.prof, g.pn, FOLD ? 2 : 0);
+      n = A.length; al = Uint8ClampedArray.from(A); pix = new Int32Array(n); bi = new Int32Array(n * nb); bw = new Float32Array(n * nb * 2);
+      for (let q = 0; q < n; q++) {
+        const o = q * 5; pix[q] = P[o] * 4;
+        for (let j = 0; j < nb; j++) {
+          const X = Math.min(W - 1.001, Math.max(0, P[o + 1] + P[o + 3] * ks[j])), Y = Math.min(W - 1.001, Math.max(0, P[o + 2] + P[o + 4] * ks[j]));
+          const e = q * nb + j; bi[e] = ((Y | 0) * W + (X | 0)) * 4; bw[e * 2] = X - (X | 0); bw[e * 2 + 1] = Y - (Y | 0);
+        }
+      }
+      out = rx.createImageData(W, W);
+    }
+    // the wallpaper behind the tile: every layer at its opacity, with its vignette (the same as the refract level's copy)
+    function wall(R) {
+      if (!bg) bg = getComputedStyle(scene).backgroundColor || '#0a0a0f';
+      sx.globalAlpha = 1; sx.fillStyle = bg; sx.fillRect(0, 0, W, W);
+      const alone = scene.children.length === 1;             // (two while one wallpaper fades into the next)
+      for (const layer of scene.children) {
+        const cv = layer.querySelector('canvas.live'), op = !cv || !cv.width ? 0 : alone && layer.edBox ? 1 : +getComputedStyle(layer).opacity;
+        if (!(op > .01)) continue;
+        // (the wallpaper doesn't scroll but zooms very slowly: measured a few times a second, not on every drawing)
+        const tb = performance.now();
+        if (!layer.edBox || tb - layer.edT > 300) { layer.edBox = cv.getBoundingClientRect(); layer.edT = tb; }
+        const cr = layer.edBox;
+        if (!cr.width || !cr.height) continue;
+        const fx = cv.width / cr.width, fy = cv.height / cr.height;
+        sx.globalAlpha = op;
+        sx.drawImage(cv, (R.left - cr.left) * fx, (R.top - cr.top) * fy, T * fx, T * fy, 0, 0, W, W);
+        if (!layer.querySelector('.vignette')) continue;
+        if (!vg) { vg = sx.createRadialGradient(0, 0, 0, 0, 0, 1); vg.addColorStop(0, 'rgba(2,3,10,0)'); vg.addColorStop(.42, 'rgba(2,3,10,0)'); vg.addColorStop(1, 'rgba(2,3,10,.72)'); }
+        sx.save();
+        sx.setTransform(k * cr.width * .5 * Math.SQRT2, 0, 0, k * cr.height * .58 * Math.SQRT2, (cr.left + cr.width * .5 - R.left) * k, (cr.top + cr.height * .42 - R.top) * k);
+        sx.fillStyle = vg; sx.fillRect(-4, -4, 8, 8);
+        sx.restore();
+      }
+      sx.globalAlpha = 1;
+    }
+    // a box blur along rows then columns, a few times over (close to a gaussian); N x N pixels, r cells each way
+    let tmp = null;
+    function blur(d, N, r, times) {
+      if (!tmp || tmp.length !== d.length) tmp = new Uint8ClampedArray(d.length);
+      const pass = (a, b, step, line) => {
+        const w = 1 / (2 * r + 1), at = v => v < 0 ? 0 : v > N - 1 ? N - 1 : v;
+        for (let l = 0; l < N; l++) for (let ch = 0; ch < 3; ch++) {
+          const o = l * line + ch;
+          let sum = 0;
+          for (let i = -r; i <= r; i++) sum += a[o + at(i) * step];
+          for (let i = 0; i < N; i++) { b[o + i * step] = sum * w; sum += a[o + at(i + r + 1) * step] - a[o + at(i - r) * step]; }
+        }
+      };
+      for (let i = 0; i < times; i++) { pass(d, tmp, 4, N * 4); pass(tmp, d, N * 4, 4); }
+    }
+    function bend() {
+      const s = bx.getImageData(0, 0, W, W).data, d = out.data, W4 = W * 4;
+      const rd1 = (e, ch) => {
+        const i = bi[e] + ch, j = i + W4, u = bw[e * 2], v = bw[e * 2 + 1];
+        return (s[i] + (s[i + 4] - s[i]) * u) * (1 - v) + (s[j] + (s[j + 4] - s[j]) * u) * v;
+      };
+      for (let q = 0; q < n; q++) {
+        const o = pix[q], e = q * nb;
+        if (nb === 1) { d[o] = rd1(e, 0); d[o + 1] = rd1(e, 1); d[o + 2] = rd1(e, 2); }
+        else if (nb === 3) { d[o] = rd1(e, 0); d[o + 1] = rd1(e + 1, 1); d[o + 2] = rd1(e + 2, 2); }
+        else {   // red, yellow, green, cyan, blue
+          d[o] = (rd1(e, 0) + rd1(e + 1, 0)) / 2;
+          d[o + 1] = (rd1(e + 1, 1) + rd1(e + 2, 1) + rd1(e + 3, 1)) / 3;
+          d[o + 2] = (rd1(e + 3, 2) + rd1(e + 4, 2)) / 2;
+        }
+        d[o + 3] = al[q];
+      }
+      rx.putImageData(out, 0, 0);
+    }
+    function draw() {
+      const [left, top] = tile.at(), R = { left, top, right: left + T, bottom: top + T, width: T, height: T };
+      if (R.bottom < 0 || top > innerHeight) return false;
+      if (gl && !UM) return false;                            // (the graphics chip was reset: back in a moment)
+      wall(R);
+      if (gl) {
+        words(sx, tile.words, R, k);
+        drawGL();
+        return true;
+      }
+      bx.drawImage(sx.canvas, 0, 0);
+      words(bx, tile.words, R, k);
+      cx.clearRect(0, 0, W, W);
+      if (blurry) {
+        const N = qx.canvas.width;
+        qx.imageSmoothingQuality = 'high'; qx.drawImage(bx.canvas, 0, 0, N, N);
+        const im = qx.getImageData(0, 0, N, N);
+        blur(im.data, N, LOOK === 'dome' ? 3 : 1, 3);
+        qx.putImageData(im, 0, 0);
+        cx.imageSmoothingQuality = 'high'; cx.drawImage(qx.canvas, 0, 0, W, W);
+      }
+      if (bends) { if (LOOK === 'frost') bx.drawImage(cx.canvas, 0, 0); bend(); cx.drawImage(rx.canvas, 0, 0); }   // (Frost splits its blurred picture)
+      if (blurry) { cx.fillStyle = 'rgba(255,255,255,' + TILE.tint + ')'; cx.fillRect(0, 0, W, W); }
+      return true;
+    }
+
+    // the loop, and how hard it works: the median cost of 40 drawings (over 6 ms) or of the page's own frames (over 34 ms
+    // apart) takes a step down; it stays there for the visit, so it never swings back and forth
+    let raf = 0, last = 0, prev = 0, seen = false, bad = 0, costs = [], gaps = [];
+    const mid = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
+    const once = () => {
+      const t0 = performance.now();
+      try { if (!draw()) return; bad = 0; } catch (e) { if (++bad > 4) { stop(); } return; }   // can't be drawn here: no tile
+      st.draws++; costs.push(performance.now() - t0);
+    };
+    const run = () => { if (!raf && !gone && seen && !document.hidden && bad < 5) { prev = 0; raf = requestAnimationFrame(frame); } };
+    function frame(t) {
+      raf = 0;
+      if (!seen || document.hidden || bad > 4) return;
+      raf = requestAnimationFrame(frame);
+      if (prev && t - prev < 1000) gaps.push(t - prev);
+      prev = t;
+      if (t - last < LV[lv].gap) return;
+      last = t;
+      once();
+      if (costs.length < 40) return;
+      st.drawMs = +mid(costs).toFixed(2); st.frameMs = gaps.length ? +mid(gaps).toFixed(1) : 0;
+      if (lv < LV.length - 1 && !/^(lens|refract|frost|plain)$/.test(pick || '') && (st.drawMs > 6 || st.frameMs > 34)) { st.level = ++lv; build(); once(); }
+      costs = []; gaps = [];
+    }
+    function stop() { cancelAnimationFrame(raf); raf = 0; tile.el.remove(); }
+    build();
+    tile.again = () => { lv = old || !gl || /SamsungBrowser/.test(ua) ? 2 : 0; st.level = lv; build(); if (seen && !document.hidden) once(); costs = []; gaps = []; };   // (the page got lighter: from the top)
+    tile.moved = () => { if (seen && !document.hidden) { once(); last = performance.now(); } };   // dragged: the glass follows at once
+    io = new IntersectionObserver(es => { seen = es[es.length - 1].isIntersecting; run(); }); io.observe(tile.el);
+    document.addEventListener('visibilitychange', run);
+  }
+  if (tile) { try { tileGlass(); } catch (e) { tile.el.remove(); } }
+
+  // 5c. Computers: is the live glass (a filter or a blur on every box, over a moving wallpaper) too much for the graphics
+  //     chip? Watched once the page has loaded and its entrance is over (loading alone makes a fast computer stutter): two
+  //     windows in a row with a median frame over 40 ms (under 25 a second), and the page goes on with the light glass at
+  //     once: tinted panels and buttons with their rims, no live blur; the tile over the title keeps its effect. This tab
+  //     stays light; a second slow visit is remembered for two weeks. After the first ~10 s it looks again every 20 s (a
+  //     long list of qualities can be what is too much). The heaviest part (the Prism on every box) waits for two good
+  //     windows (over 40 a second). (Phones have their own steps.)
+  let heavy = [], proven = true;
+  const whenFast = f => { if (proven) f(); else heavy.push(f); };
+  function goLight() {
+    heavy = [];
+    if (stats.stopRefract) stats.stopRefract();
+    root.classList.remove('lg-lens', 'lg-refract', 'ag-prism', 'eb-live', 'eb-l1');
+    stats.tier = 'plain'; stats.light = true; window.edLight = true;
+    if (LOOK === 'frost' && !old && window.ebGlass && window.ebGlass.set && window.ebGlass.cf) window.ebGlass.set('im');   // (frosted by a small blurred copy)
+    else { root.classList.add('eb-tint'); if (window.ebGlass) window.ebGlass.level = 'tint'; }
+    if (window.edUnlock && !window.edUnlock.done) window.edUnlock.frost();
+    if (tile && tile.again) tile.again();
+    dispatchEvent(new Event('edlight'));                    // (the wallpaper and the particles take their light way too)
+    try { sessionStorage.setItem('ed-gpu', 'light'); } catch (e) {}
+    try {
+      const now = Date.now(), again = now - (+localStorage.getItem('ed-slow') || 0) < 14 * 864e5;
+      localStorage.setItem(again ? 'ed-light' : 'ed-slow', now);
+    } catch (e) {}
+  }
+  if (!phone && !window.edLight && !pick && root.classList.contains('eb-live') && !(window.ebGlass && window.ebGlass.pinned)) {
+    proven = false;
+    let t0 = 0, last = 0, slow = 0, good = 0, left = 14, g = [];
+    const watch = t => {
+      if (stats.light) return;
+      if (document.hidden || document.readyState !== 'complete' || (window.edUnlock && !window.edUnlock.done)) {
+        last = t0 = 0; g = []; requestAnimationFrame(watch); return;
+      }
+      if (last) g.push(t - last); else t0 = t;
+      last = t;
+      if (t - t0 > 600 && (g.length > 3 || t - t0 > 2000)) {   // (one long pause is not a slow page)
+        const med = g.sort((a, b) => a - b)[g.length >> 1];
+        if (med > 40) { slow++; good = 0; } else { slow = 0; if (med < 25) good++; else good = 0; }
+        t0 = t; g = [];
+        if (slow > 1) { goLight(); return; }
+        if (good > 1 && !proven) { proven = true; heavy.splice(0).forEach(f => f()); }
+        if (--left <= 0 && !slow) { left = 2; last = 0; setTimeout(() => requestAnimationFrame(watch), 20000); return; }
+      }
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  }
+
+  if (tier === 'lens') lensLevel(); else if (tier === 'refract') refractLevel();
 
   // ======== lens: Chromium computers ========
   function lensLevel() {
@@ -2875,7 +3451,7 @@
       const dmap = res => mk('feDisplacementMap', { in: prism ? 'SourceGraphic' : 'soft', in2: 'map', xChannelSelector: 'R', yChannelSelector: 'G', result: res }, f);
       let dm, ks = FR;
       if (prism) {
-        const BANDS = nb === 1 ? BANDS1 : nb === 3 ? BANDS3 : BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0));
+        const BANDS = nb === 1 || !FOLD ? BANDS1 : nb === 3 ? BANDS3 : BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0));
         ks = bandK(spread || SPREAD, BANDS.length);
         dm = BANDS.map((b, i) => dmap('d' + i));
         BANDS.forEach((b, i) => {
@@ -2926,7 +3502,6 @@
     // see #lg-real). The options card is content: on computers it is lg-host too (so Download sees out through it) but
     // its layer is plain frosted glass with no lens. [selector, filter id, class, blur, kind]
     const list = [['#form', 'lens', 'lg-host', 0, 'prism'], ['#dl', 'lens-dl', 'lg-btn', 0, 'prism'], ['#ag-float', 'lens-fl', 'lg-btn', 0, 'prism']];
-    if (tile) list.push(['#pr-tile', 'lens-tile', 'pr-lens', 0, 'prism']);   // the prism tile over the title (see 5.)
     if (desk) { const info = document.getElementById('info'); if (info) info.classList.add('lg-host'); }
     const surfaces = [];
     for (const [sel, id, cls, blur, kind] of list) {
@@ -2978,7 +3553,7 @@
       if (s.prism && m.spread && s.parts.spread !== m.spread) { s.parts.ks = bandK(m.spread, s.parts.dm.length); s.parts.spread = m.spread; }
       setAmp(s.parts, m.shift, s.parts.rampId ? s.parts.amp : 1);
       s.h = h;
-      if (!s.el.style.getPropertyValue('--lg-bf')) s.el.style.setProperty('--lg-bf', 'url(#' + s.id + ')');
+      if (!s.el.style.getPropertyValue('--lg-bf')) s.el.style.setProperty('--lg-bf', LOOK === 'frost' ? 'blur(6px)' : (LOOK === 'dome' ? 'blur(4px) ' : '') + 'url(#' + s.id + ')');
       if (!s.mat || s.back) { s.mat = true; s.back = false; ramp(s.parts, s.el); }   // first shown (or shown again): it materializes
       if (!s.seen) { s.seen = true; frameCheck(s.id, med => judge(med)); }   // measured with this surface showing
     }
@@ -3131,7 +3706,7 @@
         mk('feFlood', { 'flood-color': 'rgb(128,128,0)', result: 'flat' }, f);
         mk('feImage', { href: url, x: 0, y: 0, width: g.w, height: g.h, preserveAspectRatio: 'none', result: 'img' }, f);
         const mg = mk('feMerge', { result: 'map' }, f); mk('feMergeNode', { in: 'flat' }, mg); mk('feMergeNode', { in: 'img' }, mg);
-        const BANDS = nb === 1 ? BANDS1 : nb === 3 ? BANDS3 : BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0)), ks = bandK(SPREAD, BANDS.length);
+        const BANDS = nb === 1 || !FOLD ? BANDS1 : nb === 3 ? BANDS3 : BANDS5, BSUM = [0, 1, 2].map(c => BANDS.reduce((a, b) => a + b[c], 0)), ks = bandK(SPREAD, BANDS.length);
         BANDS.forEach((b, i) => {
           mk('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', xChannelSelector: 'R', yChannelSelector: 'G', scale: (2 * g.shift * ks[i]).toFixed(2), result: 'd' + i }, f);
           if (BANDS.length === 1) return;
@@ -3273,7 +3848,7 @@
       let scT = 0;
       new MutationObserver(() => { clearTimeout(scT); scT = setTimeout(scan, 120); }).observe(document.body, { childList: true, subtree: true });
     }
-    if (root.classList.contains('eb-live')) pzLens();
+    if (root.classList.contains('eb-live') && LOOK !== 'frost') whenFast(pzLens);
   }
 
   // ======== refract: iPhone, iPad, Safari and other phones ========
@@ -3293,17 +3868,9 @@
     const S = [];
     // how hard it works (see judge()): lv 0 = full; each step down lowers the canvas resolution (lvK: canvas px per
     // CSS px at most, lvCap: share of each surface's pixel budget), the redraw rate (gap) and the colour bands
-    let lv = 0, lvK = 3, lvCap = 1, nbands = 5;
+    let lv = 0, lvK = 3, lvCap = 1, nbands = FOLD ? 5 : 1;
     if (form) { form.classList.add('lg-host'); const c = mkc('lg-rc-form'); form.prepend(c); S.push({ el: form, c, inner: go, prism: true, ring: true, cap: 40000 }); }
     if (dl) { const c = mkc('lg-rc-dl'); dl.before(c); S.push({ el: dl, c, place: true, prism: true }); }
-    if (tile) {   // the tile, its words drawn in
-      const c = mkc('pr-rc'); tile.el.prepend(c);
-      // the tile: drawn at the screen's own resolution (up to 3 canvas px per CSS px; it is small, and its folded
-      // letters need the pixels to stay crisp strokes) and never from the 1/3-size copy
-      const ts = { el: tile.el, c, prism: true, ring: true, sharp: true, cap: 40000, kmax: Math.min(3, Math.max(1, devicePixelRatio || 1)), words: tile.words };
-      S.push(ts);
-      tile.moved = () => { if (live && !document.hidden) { try { draw(ts, performance.now()); } catch (e) {} } };   // the warp follows at once
-    }
     S.forEach(s => { s.key = ''; s.x = s.c.getContext('2d'); });
     stats.surfaces = S.length;
     const small = document.createElement('canvas'), sx = small.getContext('2d');
@@ -3368,7 +3935,7 @@
       // two meet. The Prism's mirror magnifies (1 / FK) and never squeezes, so it reads the full-size strip.
       field(w, h, g.r, g.b, k, W, H, (i, x, y, m, nx, ny, sp, xb) => {
         dx[i] = -nx * m * g.shift * k; dy[i] = -ny * m * g.shift * k; mg[i] = m;
-        if (s.prism && !s.sharp && xb < 1) sq[i] = Math.min(1, Math.max(0, (Math.abs(1 + SM * (g.prof(xb + .01) - g.prof(xb - .01)) / .02) - 1.6) / 1.2));
+        if (s.prism && xb < 1) sq[i] = Math.min(1, Math.max(0, (Math.abs(1 + SM * (g.prof(xb + .01) - g.prof(xb - .01)) / .02) - 1.6) / 1.2));
       }, g.prof, g.pn, g.co);
       s.spread = g.spread || 0;
       if (inn) {   // the Fetch button: its own small convex bump in the link box's glass (one glass under both)
@@ -3420,78 +3987,6 @@
       s.dx = dx; s.dy = dy; s.out = s.x.createImageData(W, H);
       stats.maps++; stats.buildMs.push(+(performance.now() - t0).toFixed(1));
       return true;
-    }
-
-    // the words under the tile, drawn into its strip at their real place, font and size (each word fitted to its box).
-    // Each element's words are measured once (page px) and again only when its text, size or place changes.
-    const wcache = new WeakMap(), ls = 'letterSpacing' in bx;
-    function words(s, R, k) {
-      for (const el of s.words) {
-        const er = el.getBoundingClientRect();
-        if (er.bottom < R.top || er.top > R.bottom || er.right < R.left || er.left > R.right) continue;
-        const key = el.textContent + '|' + [er.left + scrollX, er.top + scrollY, er.width, er.height].map(Math.round).join();
-        let c = wcache.get(el);
-        if (!c || c.key !== key) {
-          const cs = getComputedStyle(el);
-          c = { key, list: [], skip: cs.visibility !== 'visible' || +cs.opacity < .05 };
-          let col = cs.webkitTextFillColor || cs.color;
-          if (!col || /rgba\(.*,\s*0\)$|transparent/.test(col)) col = '#fff';
-          c.col = col; c.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
-          // its crisp text-shadows (the title's steady cyan / magenta edges), drawn under it, the last one lowest
-          c.sh = [];
-          for (const m of (cs.textShadow || '').matchAll(/(rgba?\([^)]*\)|#[0-9a-f]+)\s+(-?[\d.]+)px\s+(-?[\d.]+)px(?:\s+([\d.]+)px)?/gi)) {
-            if (!(+m[4] > 1)) c.sh.unshift({ col: m[1], x: +m[2], y: +m[3] });
-          }
-          c.pseudo = el.hasAttribute('data-text');   // the title's glitch slices (::before cyan, ::after magenta)
-          // the letters' own spacing where the canvas can space them too (so each letter lands where the page puts it;
-          // elsewhere the word is fitted to its box)
-          c.ls = ls && /^-?[\d.]+px$/.test(cs.letterSpacing) ? cs.letterSpacing : '0px';
-          bx.font = c.font; if (ls) bx.letterSpacing = c.ls;
-          const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), rg = document.createRange();
-          for (let n = tw.nextNode(); n && !c.skip; n = tw.nextNode()) {
-            const t = n.nodeValue, re = /\S+/g;
-            for (let m = re.exec(t); m; m = re.exec(t)) {
-              rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length);
-              const b = rg.getBoundingClientRect();
-              if (!b.width) continue;
-              const mt = bx.measureText(m[0]), asc = mt.fontBoundingBoxAscent || parseFloat(cs.fontSize) * .93, dsc = mt.fontBoundingBoxDescent || parseFloat(cs.fontSize) * .24;
-              c.list.push({ t: m[0], x: b.left + scrollX, y: b.top + scrollY + (b.height - asc - dsc) / 2 + asc, top: b.top + scrollY, bot: b.bottom + scrollY, w: b.width, fx: mt.width ? b.width / mt.width : 1 });
-            }
-          }
-          wcache.set(el, c);
-        }
-        if (c.skip) continue;
-        bx.font = c.font; bx.textBaseline = 'alphabetic'; if (ls) bx.letterSpacing = c.ls;
-        const ox = R.left + scrollX, oy = R.top + scrollY;
-        const fill = (col, sx2, sy2) => {
-          bx.fillStyle = col;
-          for (const w of c.list) {
-            if (w.bot + 12 < oy || w.top - 12 > oy + R.height || w.x + w.w + 12 < ox || w.x - 12 > ox + R.width) continue;
-            bx.setTransform(k * w.fx, 0, 0, k, (w.x - ox + sx2) * k, (w.y - oy + sy2) * k);
-            bx.fillText(w.t, 0, 0);
-          }
-          bx.setTransform(1, 0, 0, 1, 0, 0);
-        };
-        for (const sh of c.sh) fill(sh.col, sh.x, sh.y);
-        fill(c.col, 0, 0);
-        // the glitch slices as they are this moment: each a coloured copy cut to a band (its clip-path inset) and
-        // pushed sideways (its transform), drawn on top like the page draws them
-        if (c.pseudo) for (const ps of ['::before', '::after']) {
-          const p = getComputedStyle(el, ps);
-          if (p.display === 'none' || p.content === 'none' || +p.opacity < .05) continue;
-          const H = er.height, px2 = v => /%$/.test(v) ? parseFloat(v) / 100 * H : parseFloat(v) || 0;
-          let t = 0, b = 0;
-          const ins = /^inset\(([^)]*)\)/.exec(p.clipPath);
-          if (ins) { const q = ins[1].split(/\s+/); t = px2(q[0]); b = px2(q.length > 2 ? q[2] : q[0]); }
-          if (t + b >= H - .5) continue;
-          const mt = /^matrix\(([^)]*)\)/.exec(p.transform), tx = mt ? parseFloat(mt[1].split(',')[4]) || 0 : 0;
-          bx.save(); bx.beginPath();
-          bx.rect(0, (er.top + t - R.top) * k, bx.canvas.width, Math.max(0, H - t - b) * k); bx.clip();
-          fill(p.color, tx, 0);
-          bx.restore();
-        }
-      }
-      bx.setTransform(1, 0, 0, 1, 0, 0); if (ls) bx.letterSpacing = '0px';
     }
 
     // the 5 colour bands of one pixel q0, read from src (rows W4 bytes long) between pixels (bilinear, written out:
@@ -3566,7 +4061,6 @@
       }
       sx.globalAlpha = 1;
       bx.drawImage(small, 0, 0, W, H);
-      if (s.words) words(s, R, W / R.width);
       const full = bx.getImageData(0, 0, W, H).data;
       let mip = full;
       if (s.lod) {   // the 1/3-size copy the squeezed outer strip reads (a smooth average, so it doesn't speckle)
@@ -3661,7 +4155,7 @@
     // up; if that step proves too much within 30 s, the next try waits twice as long (20 s, 40 s ... at most 5 min).
     const LV = [{ gap: 30, k: 3, cap: 1, nb: 5 }, { gap: 45, k: 2, cap: 1, nb: 5 }, { gap: 45, k: 1.5, cap: .6, nb: 3 }, { gap: 45, k: 1, cap: .4, nb: 1 }];
     let upT = 0, upWait = 20000;
-    const setLv = n => { const L = LV[lv = n]; lvT = performance.now(); lvK = L.k; lvCap = L.cap; nbands = L.nb; gap = L.gap; costs = []; stats.level = lv; stats.eased = lv > 0; };
+    const setLv = n => { const L = LV[lv = n]; lvT = performance.now(); lvK = L.k; lvCap = L.cap; nbands = FOLD ? L.nb : 1; gap = L.gap; costs = []; stats.level = lv; stats.eased = lv > 0; };
     function judge(med) {
       const cost = costs.slice().sort((a, b) => a - b)[costs.length >> 1] || 0, now = performance.now();
       stats.refractFrameMs = med;
@@ -3678,6 +4172,7 @@
       }
     }
     setInterval(() => { if (live && !document.hidden && shown.size) frameCheck('refract-again', judge); }, 20000);
+    stats.stopRefract = stop;                              // (goLight: a slow graphics chip)
     function stop() {
       live = false; cancelAnimationFrame(raf); raf = 0;
       root.classList.remove('lg-refract'); stats.tier = 'plain';
@@ -4174,7 +4669,7 @@
       if (U) U.after(() => run());
       setInterval(() => { if (raf) return; run(); }, 1000);   // (U.busy over, a box shown again)
     }
-    if (root.classList.contains('eb')) pzRefract();
+    if (root.classList.contains('eb') && LOOK !== 'frost') whenFast(() => { if (live) pzRefract(); });
   }
 })();
 </script>
@@ -4243,8 +4738,8 @@
   const phone = mm('(pointer: coarse), (max-width: 820px)');
   const st = window.lqGlass = { on: false, off: '', presses: 0, ripples: 0, merges: 0, stretches: 0 };
   const no = mm('(prefers-reduced-motion: reduce)') ? 'less motion' : mm('(prefers-reduced-transparency: reduce)') ? 'less transparency'
-    : conn.saveData ? 'data saver' : lg.tier === 'solid' ? 'solid' : lg.tier === 'plain' && phone ? 'lite'
-    : (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 ? 'weak device'
+    : conn.saveData ? 'data saver' : lg.tier === 'solid' ? 'solid' : lg.tier === 'plain' && phone && (window.edLook !== 'frost' || /SamsungBrowser/.test(navigator.userAgent)) ? 'lite'
+    : window.edLight || (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 ? 'weak device'
     : !Element.prototype.animate || !window.WeakMap || !window.Map ? 'old browser' : '';
   if (no) { st.off = no; return; }
   const tier0 = lg.tier, rm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -4252,7 +4747,7 @@
   // less motion turned on later, or the lens level stepped down (too slow): off for good
   function ok() {
     if (!st.on) return false;
-    if (rm.matches || (tier0 !== 'plain' && lg.tier === 'plain')) {
+    if (rm.matches || lg.light || (tier0 !== 'plain' && lg.tier === 'plain') || (phone && window.ebGlass && window.ebGlass.level === 'tint')) {
       st.on = false; st.off = rm.matches ? 'less motion' : 'slow'; root.classList.remove('lq'); unlean(); return false;
     }
     return !document.hidden && !(window.edUnlock && window.edUnlock.busy);
@@ -4718,11 +5213,11 @@
     box-shadow: inset 0 1px 0 rgba(255,255,255,.32), inset 0 0 0 .5px rgba(255,255,255,.4), 0 6px 16px -6px rgba(0,0,0,.55);
   }
   /* fields on a card: recessed */
-  #b-in, #sg-form input, #sg-form textarea, #ch-form {
+  #b-in, #c-in, #sg-form input, #sg-form textarea, #ch-form {
     background: rgba(0,0,12,.3);
     box-shadow: inset 0 1px 3px rgba(0,0,0,.38), inset 0 0 0 .5px rgba(255,255,255,.16);
   }
-  #b-in:focus, #sg-form input:focus, #sg-form textarea:focus, #ch-form:focus-within {
+  #b-in:focus, #c-in:focus, #sg-form input:focus, #sg-form textarea:focus, #ch-form:focus-within {
     box-shadow: inset 0 1px 3px rgba(0,0,0,.38), inset 0 0 0 1.5px rgba(10,132,255,.9);
   }
   /* a switch's knob lifts into glass only while it is held */
@@ -4735,7 +5230,7 @@
           box-shadow: inset 0 0 0 .5px rgba(61,255,176,.38), inset 0 1px 0 rgba(190,255,225,.16); }
 
   /* ---------- concentric corners: inner radius = the card's 32px - how far in it sits ---------- */
-  #b-in, .b-pick, .ph-item { border-radius: 14px; }                                   /* 18px in */
+  #b-in, #c-in, .b-pick, .ph-item { border-radius: 14px; }                                   /* 18px in */
   .sp-cell, #info .group, #info .meta img, #done, .info-panel { border-radius: 12px; } /* 20px in */
   #sg-form textarea { border-radius: 8px; }                                           /* 24px in */
 
@@ -4877,8 +5372,8 @@
     .chip.on, .chip.on:hover { background: #fff !important; color: #000 !important; }
     .chip.on small { color: #000 !important; }
     .label, .hint, .row, .group-title, .sp-lbl, .sub, footer, #faq details p, .link-badge, .sp-title small { color: #fff !important; }
-    #url::placeholder, #b-in::placeholder, #ch-in::placeholder { color: #e6e6ee !important; }
-    #b-in, #sg-form input, #sg-form textarea, #ch-form { background: #000 !important; box-shadow: inset 0 0 0 1.5px #fff !important; }
+    #url::placeholder, #b-in::placeholder, #c-in::placeholder, #ch-in::placeholder { color: #e6e6ee !important; }
+    #b-in, #c-in, #sg-form input, #sg-form textarea, #ch-form { background: #000 !important; box-shadow: inset 0 0 0 1.5px #fff !important; }
     .edu-slab { background: #06070d !important; box-shadow: inset 0 0 0 2px #fff !important; }
     .edu-slab::after, #ag-float > .ag-rim { display: none; }
     #ag-float { background: #06070d !important; color: #fff !important; box-shadow: inset 0 0 0 1.5px #fff !important; }
@@ -4947,12 +5442,13 @@
   #pr-tile { display: none; position: absolute; left: 0; top: 0; z-index: 30; pointer-events: auto; touch-action: none; cursor: grab;
     -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
     will-change: transform; contain: layout paint; }
-  html:is(.lg-lens, .lg-refract) #pr-tile:not(.pr-wait) { display: block; animation: pr-in .5s .3s ease-out both; }
+  html:not(.lg-solid) #pr-tile:not(.pr-wait) { display: block; animation: pr-in .5s .3s ease-out both; }
   @keyframes pr-in { from { opacity: 0; } to { opacity: 1; } }
   #pr-tile.pr-held { cursor: grabbing; }
-  html.lg-lens #pr-tile { -webkit-backdrop-filter: var(--lg-bf, none); backdrop-filter: var(--lg-bf, none); }
   #pr-tile > .pr-rim { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
-  #pr-tile > .pr-rc { pointer-events: none; }
+  #pr-tile > :is(.pr-rc, .pr-sp) { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+  /* Dome and Frost blur what's behind the link box too (phones, Safari: their canvas draws only its bent edge) */
+  html.lg-refract:is(.look-dome, .look-frost) #form.lg-host::after { -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
 
   /* ---------- less motion: it doesn't fade in; less transparency / more contrast: no decorative glass at all, and the
      link box gets a frosted, readable layer back ---------- */
@@ -5028,12 +5524,12 @@
 
   /* ---------- cells that hold other glass: option groups, speed cells, the playlist picker, queue rows, the progress
      and saved boxes, the chat field, popovers. Lighter glass on the card's glass, drawn by ::after ---------- */
-  :root.eb:not(#eb) :where(.group, .sp-cell, .b-pick, #b-list li, #progress, #info .msg, #ch-form, .info-panel) {
+  :root.eb:not(#eb) :where(.group, .sp-cell, .b-pick, :is(#b-list, #c-list) li, #progress, #info .msg, #ch-form, .info-panel) {
     position: relative; isolation: isolate; background: none !important; border: 0; border-left: 0;
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important; animation-fill-mode: backwards !important;
     will-change: transform; box-shadow: 0 6px 18px -12px rgba(0,0,12,.6);
   }
-  :root.eb:not(#eb) :where(.group, .sp-cell, .b-pick, #b-list li, #progress, #info .msg, #ch-form, .info-panel)::after {
+  :root.eb:not(#eb) :where(.group, .sp-cell, .b-pick, :is(#b-list, #c-list) li, #progress, #info .msg, #ch-form, .info-panel)::after {
     content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
     background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.03) 34%, rgba(255,255,255,.015) 70%, rgba(255,255,255,.04)),
                 linear-gradient(var(--eb-cf, rgba(255,255,255,.045)), var(--eb-cf, rgba(255,255,255,.045)));
@@ -5043,10 +5539,10 @@
   }
   :root.eb:not(#eb) #progress { margin-top: 14px; padding: 4px 14px 12px; border-radius: 16px; }
   :root.eb:not(#eb) .b-pick { border-radius: 14px; }
-  :root.eb:not(#eb) #b-list li { border-radius: 12px; padding: 10px 12px 10px 14px; }
-  :root.eb:not(#eb) #b-list li.run { --eb-cs: inset 3px 0 0 -0px rgba(0,255,249,.8); }
-  :root.eb:not(#eb) #b-list li.done { --eb-cs: inset 3px 0 0 -0px var(--ok); }
-  :root.eb:not(#eb) #b-list li.err { --eb-cs: inset 3px 0 0 -0px var(--err); }
+  :root.eb:not(#eb) :is(#b-list, #c-list) li { border-radius: 12px; padding: 10px 12px 10px 14px; }
+  :root.eb:not(#eb) :is(#b-list, #c-list) li.run { --eb-cs: inset 3px 0 0 -0px rgba(0,255,249,.8); }
+  :root.eb:not(#eb) :is(#b-list, #c-list) li.done { --eb-cs: inset 3px 0 0 -0px var(--ok); }
+  :root.eb:not(#eb) :is(#b-list, #c-list) li.err { --eb-cs: inset 3px 0 0 -0px var(--err); }
   :root.eb:not(#eb) .b-pick { --eb-cf: rgba(8,10,26,.3); --eb-cs: inset 3px 0 0 -0px rgba(0,255,249,.7); }
   :root.eb:not(#eb) #info #done { --eb-cf: rgba(4,34,26,.55); --eb-cs: inset 0 0 0 1px rgba(61,255,176,.34); }
   :root.eb:not(#eb) .info-panel { border-radius: 12px; --eb-cf: rgba(8,10,26,.62); --eb-cs: inset 3px 0 0 -0px rgba(0,255,249,.7); }
@@ -5056,7 +5552,7 @@
   :root.eb:not(#eb) .sp-cell.live { --eb-cs: inset 0 0 0 1px rgba(0,255,249,.55), 0 0 20px -8px #00fff9; }
 
   /* ---------- small glass: chips, every secondary / icon button, tags, fields, selects, bubbles, list rows, FAQ items ---------- */
-  :root.eb:not(#eb) :where(.chip, button.ghost, .btn, #ph-sel, #ph-zip, .tag, select, .time, #b-in, #sg-form input:not(.sg-trap), #sg-form textarea,
+  :root.eb:not(#eb) :where(.chip, button.ghost, .btn, #ph-sel, #ph-zip, .tag, select, .time, :is(#b-in, #c-in), #sg-form input:not(.sg-trap), #sg-form textarea,
       .ch-msg, .ch-file, .ch-src a, .pick-list label, .ph-save, .ch-toggle input, .ch-ico, #faq details, #credit, .bar,
       button:where(:not(.linkish, #go, #dl, #ag-float, #pr-tile *, #ed-unlock *))):where(:not(:root:is(.lg-lens, .lg-refract) #paste)) {
     --eb-f: rgba(255,255,255,.075);
@@ -5080,13 +5576,13 @@
   :root.eb:not(#eb) #ag-float.ag-text:not(.ag-light) { background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.03) 50%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.06)), rgba(12,14,32,.66); }
   :root.eb:is(.eb-im, .eb-tint):not(#eb) #ag-float:not(.ag-light) { background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.04) 50%, rgba(255,255,255,.02) 52%, rgba(255,255,255,.07)), rgba(16,18,36,.86); }
   /* fields: the same glass, recessed (a deeper fill, the shade at the top) */
-  :root.eb:not(#eb) :where(#b-in, #sg-form input:not(.sg-trap), #sg-form textarea, select, .time, .bar) {
+  :root.eb:not(#eb) :where(:is(#b-in, #c-in), #sg-form input:not(.sg-trap), #sg-form textarea, select, .time, .bar) {
     --eb-f: rgba(0,0,14,.26);
     box-shadow: inset 0 1px 3px rgba(0,0,0,.4), inset 0 0 0 .5px rgba(255,255,255,.22), inset 0 -1px 0 rgba(255,255,255,.12) !important; }
-  :root.eb:not(#eb) :where(#b-in, #sg-form input:not(.sg-trap), #sg-form textarea, select, .time):focus {
+  :root.eb:not(#eb) :where(:is(#b-in, #c-in), #sg-form input:not(.sg-trap), #sg-form textarea, select, .time):focus {
     box-shadow: inset 0 1px 3px rgba(0,0,0,.4), inset 0 0 0 1.5px rgba(10,132,255,.9) !important; }
   :root.eb:not(#eb) select option { background: #14162a; color: #fff; }
-  :root.eb:not(#eb) :where(#b-in, #sg-form input, #sg-form textarea, #ch-in, .time)::placeholder { color: rgba(255,255,255,.78); }
+  :root.eb:not(#eb) :where(:is(#b-in, #c-in), #sg-form input, #sg-form textarea, #ch-in, .time)::placeholder { color: rgba(255,255,255,.78); }
   :root.eb:not(#eb) .ch-opts { color: rgba(255,255,255,.9); }
   /* bubbles: the AI's on light glass, yours on blue glass */
   :root.eb:not(#eb) .ch-msg { border-radius: 20px; }
@@ -5130,7 +5626,7 @@
         button:where(:not(.linkish, #go, #dl, #ag-float, #pr-tile *, #ed-unlock *))):hover { --eb-f: rgba(255,255,255,.14); }
     :root.eb:not(#eb) .chip.on:hover { --eb-f: rgba(255,255,255,.15); }
   }
-  :root.eb:not(#eb) :where(.chip, button.ghost, .btn, #ph-sel, #ph-zip, .ch-ico, .ph-save, .pick-list label, #b-list li,
+  :root.eb:not(#eb) :where(.chip, button.ghost, .btn, #ph-sel, #ph-zip, .ch-ico, .ph-save, .pick-list label, :is(#b-list, #c-list) li,
       button:where(:not(.linkish, #go, #dl, #ag-float, #pr-tile *, #ed-unlock *))):not(:disabled):active {
     --eb-f: rgba(255,255,255,.22); scale: .97; filter: none; transition-duration: .12s; }
   :root.eb:not(#eb) #faq details:has(> summary:active) { --eb-f: rgba(255,255,255,.12); scale: .985; transition-duration: .12s; }
@@ -5147,7 +5643,7 @@
   .eb-imc { display: none; }
   :root.eb-im .eb-imc { display: block; position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; border-radius: inherit; pointer-events: none; }
   /* eb-tint: cells a little deeper too, so nothing behind reads through sharp */
-  :root.eb-tint:not(#eb) :is(.group, .sp-cell, .b-pick, #b-list li, #progress, #ch-form)::after { background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.02) 40%), rgba(255,255,255,.04); }
+  :root.eb-tint:not(#eb) :is(.group, .sp-cell, .b-pick, :is(#b-list, #c-list) li, #progress, #ch-form)::after { background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.02) 40%), rgba(255,255,255,.04); }
 
   /* ---------- the last few: chat answer actions, small links and the ✕ on a file, the trim hint, a dimmed save,
      the (i) buttons, progress tracks, long chips ---------- */
@@ -5187,9 +5683,77 @@
 
   /* ---------- less motion: no press scaling ---------- */
   @media (prefers-reduced-motion: reduce) {
-    :root.eb:not(#eb) :where(.chip, button, .btn, .pick-list label, #b-list li, #faq details):active { scale: none !important; }
+    :root.eb:not(#eb) :where(.chip, button, .btn, .pick-list label, :is(#b-list, #c-list) li, #faq details):active { scale: none !important; }
     :root.eb:not(#eb) :where(.chip, button, .btn, #faq details) { transition: none !important; }
   }
+</style>
+<style id="frost-css">
+  /* =================== Frost Veil on every part of the page ===================
+     One soft frosted glass for everything: the cards, their cells, every button, chip, field, bubble, the link box, Fetch,
+     Download, the floating pill and the entrance slab. A milky fill over the blur (the levels in #eb-css), a clear white
+     line all the way round and the light caught inside the lower edge. No colours on the boxes: the light scattered into
+     its colours is only on the glass over the title (asked for: a rainbow in every corner was too much).
+     Everything here is painted once and stands still: no filter, no script, no animation. */
+  /* ---------- the big boxes ---------- */
+  :root.eb.look-frost :is(main > section.glass, main > .msg, #form) { --eb-a1: clamp(.28, calc(var(--lg-tint, .34) + .02), .58); }
+  :root.eb-tint.look-frost :is(main > section.glass, main > .msg, #form) { --eb-a1: .8; }
+  :root.eb.look-frost:not(#eb):not(#fv) :is(main > section.glass, #form) { box-shadow: 0 26px 56px -30px rgba(0,0,14,.72), 0 3px 10px -5px rgba(0,0,14,.34); }
+  :root.eb.look-frost:not(#eb):not(#fv) #form:focus-within { box-shadow: 0 0 0 2px rgba(10,132,255,.6), 0 26px 56px -30px rgba(0,0,14,.72); }
+  :root.eb.look-frost:not(#eb):not(#fv) :is(main > section.glass, #form)::after {
+    background: linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,.12) 22%, rgba(255,255,255,.09) 70%, rgba(255,255,255,.18)),
+                linear-gradient(rgba(10,12,30,var(--eb-a1)), rgba(10,12,30,var(--eb-a1)));
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), inset 0 -10px 16px -12px rgba(255,255,255,.3), inset 0 18px 26px -22px rgba(255,255,255,.26); }
+  :root.eb.look-frost:not(#eb):not(#fv) :is(main > section.glass, #form)::before { padding: 1.2px; opacity: 1;
+    background: linear-gradient(135deg, rgba(255,255,255,.95), rgba(255,255,255,.62) 30%, rgba(255,255,255,.5) 70%, rgba(255,255,255,.85)); }
+  :root.eb.look-frost:not(#eb):not(#fv) main > .msg::after {
+    box-shadow: inset 0 0 0 1px var(--fv-line, rgba(255,255,255,.55)), inset 0 -10px 16px -12px rgba(255,255,255,.3); }
+  :root.look-frost main > .msg.err { --fv-line: rgba(255,120,145,.75); }
+  :root.look-frost main > #note { --fv-line: rgba(90,255,250,.6); }
+  /* ---------- cells ---------- */
+  :root.eb.look-frost:not(#eb):not(#fv) :is(.group, .sp-cell, .b-pick, :is(#b-list, #c-list) li, #progress, #info .msg, #ch-form, .info-panel)::after {
+    background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.09) 34%, rgba(255,255,255,.07) 70%, rgba(255,255,255,.13)),
+                linear-gradient(var(--eb-cf, rgba(255,255,255,.045)), var(--eb-cf, rgba(255,255,255,.045)));
+    box-shadow: var(--eb-cs, 0 0 0 0 transparent), inset 0 0 0 1px rgba(255,255,255,.36), inset 0 -8px 12px -9px rgba(255,255,255,.28), inset 0 10px 16px -13px rgba(255,255,255,.3); }
+  /* ---------- buttons, chips, fields, bubbles ---------- */
+  :root.look-frost:not(#eb):not(#fv) :is(.chip, button, .btn, #ph-sel, #ph-zip, .tag, select, .time, #b-in, #c-in, #sg-form input:not(.sg-trap), #sg-form textarea,
+      .ch-msg, .ch-file, .ch-src a, .pick-list label, .ph-save, .ch-ico, #faq details, #credit):where(:not(.linkish, .ch-toggle *, #pr-tile *, #ed-unlock *)) {
+    --fv-ring: 0 0 0 0 transparent; --fv-l: .5;
+    box-shadow: var(--fv-ring), inset 0 0 0 1px rgba(255,255,255,var(--fv-l)), inset 0 -6px 9px -6px rgba(255,255,255,.34), inset 0 7px 10px -8px rgba(255,255,255,.34), 0 3px 10px -6px rgba(0,0,12,.55) !important; }
+  :root.eb.look-frost:not(#eb):not(#fv) :is(.chip, button, .btn, #ph-sel, #ph-zip, .tag, select, .time, #b-in, #c-in, #sg-form input:not(.sg-trap), #sg-form textarea,
+      .ch-msg, .ch-file, .ch-src a, .pick-list label, .ph-save, .ch-ico, #faq details, #credit):where(:not(.linkish, #go, #dl, #ag-float, .ch-toggle *, #pr-tile *, #ed-unlock *)) {
+    background: linear-gradient(180deg, rgba(255,255,255,.25), rgba(255,255,255,.11) 46%, rgba(255,255,255,.085) 54%, rgba(255,255,255,.17)), linear-gradient(var(--eb-f), var(--eb-f)) !important; }
+  :root.look-frost:not(#eb):not(#fv):not(#fw) .chip.on.chip { --fv-ring: inset 0 0 0 2px #fff; --eb-f: rgba(255,255,255,.17); }
+  :root.look-frost:not(#eb):not(#fv):not(#fw) :is(select, .time, #b-in, #c-in, #sg-form input, #sg-form textarea):focus:focus { --fv-ring: inset 0 0 0 1.8px rgba(10,132,255,.95); }
+  :root.look-frost:not(#eb):not(#fv):not(#fw) :is(.chip, button, .btn, .ch-ico, #ph-actions a.dim):is(:disabled, .dim) { --fv-l: .2; }
+  :root.look-frost:not(#eb):not(#fv):not(#fw) .chip.on:disabled:disabled { --fv-ring: inset 0 0 0 1.5px rgba(255,255,255,.55); --eb-f: rgba(8,10,26,.3); }
+  @media (hover: hover) { :root.look-frost:not(#eb):not(#fv):not(#fw) .chip.on.chip:not(:disabled):hover { --eb-f: rgba(255,255,255,.22); } }
+  :root.look-frost:not(#eb):not(#fv):not(#fw) .chip.on.chip:not(:disabled):active { --eb-f: rgba(255,255,255,.28); }
+  :root.look-frost:not(#eb):not(#fv):not(#fw) :is(.info-btn, .ch-ico, .ph-save, .ch-file button) { box-shadow: inset 0 0 0 1px rgba(255,255,255,.6), 0 3px 10px -6px rgba(0,0,12,.55) !important; }
+  /* the last few: the switch, the progress tracks, the video's picture, the photos of a post */
+  :root.look-frost:not(#eb):not(#fv) .ch-toggle input { box-shadow: inset 0 0 0 1px rgba(255,255,255,.5) !important; }
+  :root.look-frost:not(#eb):not(#fv) .bar { box-shadow: inset 0 0 0 1px rgba(255,255,255,.42) !important; }
+  :root.look-frost:not(#eb):not(#fv) #thumb { box-shadow: 0 0 0 1px rgba(255,255,255,.8), 0 14px 30px -18px rgba(0,0,12,.8); }
+  :root.look-frost .ph-item::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.6); }
+  :root.look-frost .ph-item.on::after { box-shadow: inset 0 0 0 3px var(--cg-c); }
+  /* the main actions: the same frost, tinted */
+  :root.eb.look-frost:not(#eb):not(#fv) :is(#go, #dl) { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.75), 0 0 8px rgba(0,0,0,.45);
+    background: linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,.07) 50%, rgba(255,255,255,.13)),
+                linear-gradient(120deg, rgba(0,120,165,.62), rgba(88,60,200,.62) 55%, rgba(170,10,130,.62)); }
+  @media (hover: hover) { :root.eb.look-frost:not(#eb):not(#fv) :is(#go, #dl):hover {
+    background: linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.12) 50%, rgba(255,255,255,.18)),
+                linear-gradient(120deg, rgba(0,120,165,.62), rgba(88,60,200,.62) 55%, rgba(170,10,130,.62)); } }
+  /* ---------- the entrance slab ---------- */
+  :root.look-frost .edu-slab.edu-frost { box-shadow: inset 0 -14px 22px -16px rgba(255,255,255,.4), 0 30px 70px -36px rgba(0,0,24,.6); }
+  /* ---------- the page's plain panels (a device that asks for less transparency): the same rim and corners, no see-through ---------- */
+  :root.look-frost:not(.eb) :is(main > section.glass, #form) { box-shadow: inset 0 0 0 1px rgba(255,255,255,.4), 0 20px 44px -28px rgba(0,0,14,.8); }
+  :root.look-frost:not(.eb, #eb) :is(.group, .sp-cell, .b-pick, :is(#b-list, #c-list) li, #progress, #ch-form, .info-panel) { box-shadow: inset 0 0 0 1px rgba(255,255,255,.26); }
+  :root.look-frost:not(.eb):not(#eb) #form:focus-within { box-shadow: 0 0 0 3px rgba(10,132,255,.75), inset 0 0 0 1px rgba(255,255,255,.4); }
+  :root.look-frost:not(.eb):not(#eb):not(#fv) #ch-form:focus-within { box-shadow: inset 0 0 0 1.5px rgba(10,132,255,.9); }
+  :root.look-frost:not(.eb):not(#eb):not(#fv) .sp-cell.live { box-shadow: inset 0 0 0 1px rgba(10,132,255,.6), 0 0 20px -8px #0A84FF; }
+  /* a slow chip, until its first blurred copy is there: a deeper fill, so nothing sharp shows through for a moment */
+  :root.eb-im.look-frost:not(.im-on) :is(main > section.glass, main > .msg, #form) { --eb-a1: .74; }
+  @media (prefers-contrast: more) { :root.look-frost:not(#eb):not(#fv):not(#fw) :is(.chip, button, .btn, #ph-sel, #b-in, #c-in, #sg-form input:not(.sg-trap), #sg-form textarea):where(:not(.linkish, .info-btn, .ch-ico, .ch-acts button, .ch-file button, .ch-toggle *, #pr-tile *, #ed-unlock *)) {
+    box-shadow: var(--fv-ring), inset 0 0 0 1.5px #fff !important; } }
 </style>
 <style id="pz-css">
   /* =================== Prism on every glass box (the "real liquid glass" script, 6.) ===================
@@ -5282,7 +5846,7 @@
         if (hit.closest(TEXT) || hit.closest('main') && hit.children.length === 0 && hit.textContent.trim()) words = true;
       }
       let lum = .1;
-      if (!card) {   // over the wallpaper itself
+      if (!card && !window.edLight) {   // over the wallpaper itself (not on a slow graphics chip: a read stalls the page)
         const live = document.querySelectorAll('#scene canvas.live'), src = live[live.length - 1];
         try {
           if (src && src.width) {
@@ -5389,7 +5953,7 @@
     const lx2 = L.getContext('2d', { willReadFrequently: true });
     let fT = 0;
     const formLum = () => {
-      if (document.hidden || !form.offsetWidth) return;
+      if (document.hidden || window.edLight || !form.offsetWidth) return;
       const r = form.getBoundingClientRect();
       if (r.bottom < 0 || r.top > innerHeight) return;
       const live = document.querySelectorAll('#scene canvas.live'), src = live[live.length - 1];
@@ -7129,13 +7693,13 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   window.isPlaylistLink = u => (/[?&]list=/.test(u) && !/[?&]v=|youtu\.be\/|\/shorts\//.test(u)) || /\/playlist(\?|$)|\/sets\/|\/album\//.test(u)
     || classifyLink(u).kind === 'playlist';
 
-  function makeRow(title) {
+  function makeRow(title, list) {
     const li = document.createElement('li');
     const t = document.createElement('div'); t.className = 't'; t.textContent = title;
     const a = document.createElement('div'); a.className = 'a';
     const s = document.createElement('div'); s.className = 's'; s.textContent = 'Waiting…';
     const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = '<div></div>';
-    li.append(t, a, s, bar); $('b-list').append(li);
+    li.append(t, a, s, bar); $(list || 'b-list').append(li);
     return { li, t, a, s, bar };
   }
   function setS(it, cls, text, pct) {
@@ -7299,7 +7863,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     for (let tries = 0; tries < 40 && !start; tries++) {
       if (it.stopped) return stopped(it);
       let res;
-      try { res = await j('/api/start?url=' + enc(it.url) + '&q=' + it.q + '&fmt=' + fmt + (it.item ? '&item=' + it.item : '')); } catch (e) { await sleep(5000); continue; }
+      try { res = await (it.conv ? convertStart(it) : j('/api/start?url=' + enc(it.url) + '&q=' + it.q + '&fmt=' + fmt + (it.item ? '&item=' + it.item : ''))); } catch (e) { await sleep(5000); continue; }
       const { r, d } = res;
       if (r.status === 429 || r.status === 503) {
         if (it.stopped) return stopped(it);
@@ -7330,7 +7894,8 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
         return;
       }
       if (s.state === 'queued') setS(it, 'run', '⏳ Waiting in line…', 0);
-      else if (s.state === 'processing' || s.state === 'converting') setS(it, 'run', 'Processing…', 100);
+      else if (s.state === 'converting' && s.percent > 0) setS(it, 'run', 'Converting ' + s.percent.toFixed(0) + '%', s.percent);
+      else if (s.state === 'processing' || s.state === 'converting') setS(it, 'run', it.conv ? 'Converting…' : 'Processing…', 100);
       else setS(it, 'run', 'Downloading ' + (s.percent || 0).toFixed(0) + '%' + (s.speed ? ' · ' + s.speed : ''), s.percent || 0);
     }
   }
@@ -7376,6 +7941,52 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     $('b-in').value = url; $('url').value = ''; show($('linkbadge'), false);
     $('batch').scrollIntoView({ behavior: 'smooth', block: 'start' });
     add();
+  };
+  // ---- the Convert box: one link, one file type; each press of Convert is its own line, with its own Save ----
+  const FORMATS = [{ v: 'mp3', label: 'MP3', hint: 'Sound only. Plays on everything.' }, { v: 'mp4', label: 'MP4', hint: 'Video. Plays on almost every phone, computer and TV.' },
+                   { v: 'webm', label: 'WEBM', hint: 'Video for web pages. Slow if the site has no WEBM of its own.' }, { v: 'opus', label: 'Opus', hint: 'Sound only. Small files that sound great.' }];
+  const convs = [];
+  let format = 'mp3';
+  async function convertStart(it) {
+    const r = await fetch('/api/convert', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: it.url, format: it.conv }) });
+    let d = {};
+    try { d = await r.json(); } catch (e) {}
+    return { r, d };
+  }
+  function drawF() {
+    $('c-f').textContent = '';
+    FORMATS.forEach(f => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip' + (f.v === format ? ' on' : ''); b.textContent = f.label;
+      b.setAttribute('aria-pressed', f.v === format);
+      b.onclick = () => { format = f.v; drawF(); [...$('c-f').children][FORMATS.indexOf(f)].focus(); };
+      $('c-f').append(b);
+    });
+    $('c-hint').textContent = FORMATS.find(f => f.v === format).hint;
+  }
+  drawF();
+  function convert() {
+    const url = $('c-in').value.trim(), say = t => { $('c-hint').textContent = t; };
+    if (!/^https?:\/\/\S+$/i.test(url)) return say('Paste a video link first (starting with https://).');
+    const c = classifyLink(url);
+    if (isPlaylistLink(url)) return say('That is a playlist. Paste it in the Batch & playlist box above, or paste one video here.');
+    if (c.kind === 'profile' || c.kind === 'page') return say(notOneVideo(c));
+    if (convs.filter(i => i.state === 'run').length >= 3) return say('3 conversions are already running. Wait for one to finish.');
+    const it = { url, conv: format, state: 'wait', ui: makeRow(format.toUpperCase() + ' · ' + url, 'c-list') };
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'ghost b-x'; x.onclick = () => stopItem(it);
+    it.ui.a.append(x); it.ui.x = x;
+    convs.push(it); $('c-in').value = ''; drawF(); show($('c-clear'), true);
+    runItem(it).catch(e => it.stopped ? stopped(it) : fail(it, e.message || 'Could not convert this video.')).finally(() => {
+      if (it.state === 'done') window.tellUser && window.tellUser('Converted to ' + it.conv.toUpperCase(), (it.name || 'Your file') + ' is ready. Save it from the Convert box.', 'ed-convert', true);
+    });
+  }
+  $('c-go').onclick = convert;
+  $('c-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); convert(); } });
+  $('c-clear').onclick = () => {
+    for (let i = convs.length - 1; i >= 0; i--) if (convs[i].state !== 'run') { convs[i].ui.li.remove(); convs.splice(i, 1); }
+    show($('c-clear'), convs.length > 0);
   };
   // "Choose videos" on a post with several videos
   window.chooseVideos = url => {
@@ -7557,7 +8168,7 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
   // 1. the imitation
   const im = (() => {
     const scene = document.getElementById('scene');
-    const K = 8, CK = 4, MX = 4;                 // the shared copy: 1/8 of the screen (+ MX px each side); box canvases: 1/4
+    let K = 8, BN = 0, TW = 0, TH = 0, slow = 0; const CK = 4, MX = 4, costs = [];                 // the shared copy: 1/8 of the screen (+ MX px each side); box canvases: 1/4
     let on = false, tm = 0, pr = 0, src = null, sx = null, blr = null, bx = null, M = 0, W = 0, H = 0, bg = '', bgT = 0, vg = null;
     let boxes = [];
     const canFilter = (() => { try { return 'filter' in document.createElement('canvas').getContext('2d'); } catch (e) { return false; } })();
@@ -7575,10 +8186,13 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
       return out;
     }
     function build() {                           // the shared blurred copy of the city
+      // a slow graphics chip: every canvas at least 260 px a side (Chrome keeps smaller ones off the chip, and copying
+      // the wallpaper off it is the slow part), five copies a second
+      slow = canFilter && (window.edLight || window.edLook === 'frost') ? 1 : 0;   // (Frost Veil: phones too) K = slow ? Math.min(8, innerWidth / 256, innerHeight / 132) : 8;
       const w = Math.max(8, Math.ceil(innerWidth / K)), h = Math.max(8, Math.ceil(innerHeight / K));
       if (!src) { src = document.createElement('canvas'); sx = src.getContext('2d'); blr = document.createElement('canvas'); bx = blr.getContext('2d'); }
       W = w; H = h; M = Math.ceil(h * .5);
-      const tw = w + 2 * MX, th = h + 2 * M;
+      const tw = TW = w + 2 * MX, th = TH = h + 2 * M;
       if (src.width !== tw || src.height !== th) { src.width = tw; src.height = th; blr.width = tw; blr.height = th; vg = null; }
       const now = performance.now();
       if (now - bgT > 1000) { bgT = now; bg = getComputedStyle(scene).backgroundColor; }
@@ -7592,6 +8206,7 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
         sx.globalAlpha = op; sx.drawImage(cv, MX, M, w, h); n++;
       }
       sx.globalAlpha = 1;
+      BN = n;
       if (n) {                                   // the wallpaper's vignette (#scene .vignette), as the page shows it
         if (!vg) { vg = sx.createRadialGradient(0, 0, 0, 0, 0, 1); vg.addColorStop(0, 'rgba(2,3,10,0)'); vg.addColorStop(.42, 'rgba(2,3,10,0)'); vg.addColorStop(1, 'rgba(2,3,10,.72)'); }
         sx.save(); sx.setTransform(w * .5 * Math.SQRT2, 0, 0, h * .58 * Math.SQRT2, MX + w * .5, M + h * .42);
@@ -7601,7 +8216,7 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
       sx.drawImage(src, MX, M, w, 1, 0, 0, tw, M); sx.drawImage(src, MX, M + h - 1, w, 1, 0, M + h, tw, M);
       sx.drawImage(src, MX, 0, 1, th, 0, 0, MX, th); sx.drawImage(src, MX + w - 1, 0, 1, th, MX + w, 0, MX, th);
       bx.clearRect(0, 0, tw, th);
-      bx.filter = canFilter ? 'blur(2.4px) saturate(1.7) brightness(.86)' : 'none';
+      bx.filter = canFilter ? 'blur(' + (19.2 / K).toFixed(1) + 'px) saturate(1.7) brightness(.86)' : 'none';
       bx.drawImage(src, 0, 0);
       bx.filter = 'none';
     }
@@ -7612,10 +8227,10 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
       boxes.forEach((el, i) => {
         const r = rs[i], c = el.ebC;
         if (!c || r.bottom < -ih * .5 || r.top > ih * 1.5 || r.width < 2) return;
-        const cw = Math.max(2, Math.round(r.width / CK)), ch = Math.max(2, Math.round(r.height / CK));
+        const lo = slow ? 260 : 2, cw = Math.max(lo, Math.round(r.width / CK)), ch = Math.max(lo, Math.round(r.height / CK));
         if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
         const x0 = MX + r.left / K, y0 = M + r.top / K, w = r.width / K, h = r.height / K;
-        const a = Math.max(0, x0), b = Math.max(0, y0), e = Math.min(blr.width, x0 + w), f = Math.min(blr.height, y0 + h);
+        const a = Math.max(0, x0), b = Math.max(0, y0), e = Math.min(TW, x0 + w), f = Math.min(TH, y0 + h);
         c.ex.clearRect(0, 0, cw, ch);
         if (e - a <= 0 || f - b <= 0) return;
         c.ex.drawImage(blr, a, b, e - a, f - b, (a - x0) / w * cw, (b - y0) / h * ch, (e - a) / w * cw, (f - b) / h * ch);
@@ -7626,8 +8241,13 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
       if (!on || document.hidden) return;
       requestAnimationFrame(() => {
         if (!on) return;
-        try { boxes = list(); build(); place(); } catch (e) { stop(); root.classList.replace('eb-im', 'eb-tint'); E.level = 'tint'; return; }
-        tm = setTimeout(tick, 80);
+        const t0 = performance.now();
+        try { boxes = list(); build(); place(); if (BN) root.classList.add('im-on'); } catch (e) { stop(); root.classList.replace('eb-im', 'eb-tint'); E.level = 'tint'; return; }
+        if (slow) {                              // still too much for this computer: the tinted panels
+          costs.push(performance.now() - t0);
+          if (costs.length > 20) { E.imMs = +costs.sort((a, b) => a - b)[10].toFixed(1); costs.length = 0; if (E.imMs > 12 && !E.pinned) { try { sessionStorage.setItem('eb-step', 'tint'); } catch (e) {} setLevel('tint'); return; } }
+        }
+        tm = setTimeout(tick, slow ? 200 : 80);
       });
     }
     const onScroll = () => { if (on && !pr) pr = requestAnimationFrame(() => { pr = 0; try { place(); } catch (e) {} }); };
@@ -7646,7 +8266,7 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
     document.addEventListener('visibilitychange', () => { if (on && !document.hidden && !tm) tick(); });
     return { start, stop, get boxes() { return boxes.length; } };
   })();
-  E.im = im;
+  E.im = im; E.set = lv => setLevel(lv);
 
   function setLevel(lv) {
     root.classList.remove('eb-live', 'eb-l1', 'eb-im', 'eb-tint');
@@ -7665,6 +8285,7 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
   function step(p90) {
     const i = ORDER.indexOf(E.level);
     if (i < 0 || i >= ORDER.length - 1) return;
+    if (E.level === 'im' && window.edLook === 'frost' && E.cf) return;   // (its copy is cheap and watches its own cost: the frost stays)
     const next = ORDER[i + 1];
     E.steps.push(E.level + '->' + next + ' (p90 ' + p90 + ' ms)');
     try { sessionStorage.setItem('eb-step', next); } catch (e) {}

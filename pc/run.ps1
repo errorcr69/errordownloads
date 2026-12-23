@@ -1,7 +1,8 @@
 # ErrorDownloads backup server for a Windows PC (the PC version of phone/run.sh).
 # Runs the website and a free Cloudflare tunnel, restarts them if they stop, and publishes the tunnel link to
-# backup.txt on the 'tunnel' branch. The phone stays the main server (tunnel.txt); the Cloudflare Worker sends
-# visitors here only while the phone is offline.
+# backup.txt on the 'tunnel' branch. The phone stays the main server (tunnel.txt) while it answers. When the main
+# link stays dead, this PC writes its own link there too, so the website's permanent address keeps working.
+# A tunnel that Cloudflare deleted (after a long internet drop) or that stopped answering is replaced by a new one.
 # Start:  powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\errordownloads\pc\run.ps1"
 # Stop:   press Ctrl+C in its window, or run pc\stop.ps1
 
@@ -22,8 +23,10 @@ $ServerLog = Join-Path $UserDir '.ed_server.log'
 $ServerErr = Join-Path $UserDir '.ed_server.err.log'
 $TunnelLog = Join-Path $UserDir '.edtunnel.log'
 $TunnelOut = Join-Path $UserDir '.edtunnel.out.log'
+$LinksFile = Join-Path $UserDir '.ed_pc_links'          # the links this PC had, so an old one of ours is recognised
 $WorkerUrl = 'https://errordownloads.uhackederror.workers.dev'
-$Api       = 'https://api.github.com/repos/errorcr69/errordownloads/contents/backup.txt'
+$Api       = 'https://api.github.com/repos/errorcr69/errordownloads/contents'
+$Curl      = Join-Path $env:SystemRoot 'System32\curl.exe'   # part of Windows 10 and 11
 $Me        = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
 function Write-BackupLog($text) {
@@ -249,7 +252,7 @@ function Start-Server {
 
 function Start-Tunnel {
     foreach ($f in @($TunnelLog, $TunnelOut)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
-    return Start-Process -FilePath $Cloudflared -ArgumentList "tunnel --no-autoupdate --url http://127.0.0.1:$Port" `
+    return Start-Process -FilePath $Cloudflared -ArgumentList "tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:$Port" `
         -WindowStyle Hidden -RedirectStandardOutput $TunnelOut -RedirectStandardError $TunnelLog -PassThru
 }
 
@@ -264,32 +267,69 @@ function Wait-TunnelUrl($proc) {
     return $null
 }
 
-# Saves "link + encrypted key" to backup.txt on the tunnel branch, where the Worker reads it.
-# Returns $true when saved with the encrypted key (then the Worker can answer /__topic for us).
-function Publish-Link($url) {
-    Write-BackupLog "PUBLIC LINK (backup): $url"
-    if (-not $GhToken) { Write-BackupLog 'No GitHub sign-in or token on this PC, so the Worker cannot find this backup. Run pc\setup.ps1.'; return $false }
-    $enc = Get-EncryptedKey
-    if (-not $enc) { Write-BackupLog 'Warning: could not encrypt the Worker key with openssl.' }
+# Does the website answer at this address? 'yes', 'no', or 'unknown' (for example while the internet is down).
+# Asks 1.1.1.1 for the name: Windows remembers for a long time that a brand-new tunnel name did not exist yet.
+function Test-Link($url) {
+    if (-not (Test-Path $Curl)) { return 'unknown' }
+    $a = @('-s', '-m', '20', '--doh-url', 'https://1.1.1.1/dns-query', '-o', 'NUL', '-w', '%{http_code}')
+    $code = "$(& $Curl @a "$url/health" 2>$null)".Trim()
+    $exit = $LASTEXITCODE
+    if ($code -eq '200') { return 'yes' }
+    if ($code -eq '530' -or $exit -eq 6) {          # Cloudflare: no such tunnel / the name does not exist
+        # 6 also means "could not ask": only believe it when the internet works
+        $net = "$(& $Curl @a 'https://www.cloudflare.com/cdn-cgi/trace' 2>$null)".Trim()
+        if ($net -eq '200') { return 'no' }
+    }
+    return 'unknown'                                # slow or busy: not a reason to change anything
+}
+
+# Writes one file on the tunnel branch. Returns '' when saved, or the reason (the answer's number).
+# With $onlySha it replaces only exactly that version: if somebody else saved a newer one, nothing happens.
+function Save-TunnelFile($name, $content, $onlySha) {
     $headers = @{ Authorization = "Bearer $GhToken"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'errordownloads-pc'; 'X-GitHub-Api-Version' = '2022-11-28' }
-    $content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$url`n$enc`n"))
-    $why = ''
+    $why = 'no answer'
     for ($try = 1; $try -le 2; $try++) {
         # the current version's id (sha) is needed to replace the file; a missing file has none
-        $sha = $null
-        try { $sha = (Invoke-RestMethod -Uri "${Api}?ref=tunnel" -Headers $headers -TimeoutSec 20 -ErrorAction Stop).sha } catch { }
-        $body = @{ message = 'backup'; branch = 'tunnel'; content = $content }
+        $sha = $onlySha
+        if (-not $sha) { try { $sha = (Invoke-RestMethod -Uri "$Api/${name}?ref=tunnel" -Headers $headers -TimeoutSec 20 -ErrorAction Stop).sha } catch { } }
+        $body = @{ message = ($name -replace '\.txt$', ''); branch = 'tunnel'; content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($content)) }
         if ($sha) { $body.sha = $sha }
         try {
-            Invoke-RestMethod -Method Put -Uri $Api -Headers $headers -Body ($body | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30 -ErrorAction Stop | Out-Null
-            Write-BackupLog "Saved. When the phone is offline, $WorkerUrl uses this PC."
-            return [bool]$enc
+            Invoke-RestMethod -Method Put -Uri "$Api/$name" -Headers $headers -Body ($body | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30 -ErrorAction Stop | Out-Null
+            return ''
         } catch {
-            try { $why = [int]$_.Exception.Response.StatusCode } catch { $why = '' }
+            $why = 'no answer'
+            try { if ($_.Exception.Response) { $why = "$([int]$_.Exception.Response.StatusCode)" } } catch { }
+            if ($onlySha -and ($why -eq '409' -or $why -eq '422')) { return $why }
             Start-Sleep -Seconds 3
         }
     }
-    if (-not $script:GitLoginUsed -and ($why -eq 401 -or $why -eq 403 -or $why -eq 404)) {
+    return $why
+}
+
+function Get-MyLinks {
+    if (Test-Path $LinksFile) { try { return @([IO.File]::ReadAllLines($LinksFile) | Where-Object { $_ }) } catch { } }
+    return @()
+}
+
+# Saves "link + encrypted key" to backup.txt on the tunnel branch, where the Worker reads it.
+# Returns $true when saved with the encrypted key (then the Worker can answer /__topic for us).
+# $script:LinkSaved tells the main loop whether it has to try again.
+function Publish-Link($url) {
+    $script:LinkSaved = $false
+    Write-BackupLog "PUBLIC LINK (backup): $url"
+    $mine = @(Get-MyLinks)
+    if ($mine -notcontains $url) { try { [IO.File]::WriteAllLines($LinksFile, [string[]]@(@($mine + $url) | Select-Object -Last 20)) } catch { } }
+    if (-not $GhToken) { Write-BackupLog 'No GitHub sign-in or token on this PC, so the Worker cannot find this backup. Run pc\setup.ps1.'; $script:LinkSaved = $true; return $false }
+    $enc = Get-EncryptedKey
+    if (-not $enc) { Write-BackupLog 'Warning: could not encrypt the Worker key with openssl.' }
+    $why = Save-TunnelFile 'backup.txt' "$url`n$enc`n"
+    if ($why -eq '') {
+        $script:LinkSaved = $true
+        Write-BackupLog "Saved. When the phone is offline, $WorkerUrl uses this PC."
+        return [bool]$enc
+    }
+    if (-not $script:GitLoginUsed -and ($why -eq '401' -or $why -eq '403' -or $why -eq '404')) {
         # The saved token was refused (expired, or not allowed to write): try this PC's git sign-in once.
         $login = Get-GitLogin
         if ($login) {
@@ -298,8 +338,49 @@ function Publish-Link($url) {
             return (Publish-Link $url)
         }
     }
-    Write-BackupLog "Could not save the link to GitHub (answer: $why). Check the GitHub sign-in or token: run pc\setup.ps1 again."
+    Write-BackupLog "Could not save the link to GitHub (answer: $why); trying again in a minute. If it keeps failing, check the GitHub sign-in or token: run pc\setup.ps1 again."
     return $false
+}
+
+# The main link (tunnel.txt, normally the phone's) is what the Worker tries first. An old link of this PC is
+# replaced at once. The phone's link is replaced only after half an hour without any sign of life: after a short
+# internet drop the phone comes back with the same link and would not publish it again.
+function Update-MainLink($url) {
+    if (-not $GhToken) { return }
+    $headers = @{ Authorization = "Bearer $GhToken"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'errordownloads-pc'; 'X-GitHub-Api-Version' = '2022-11-28' }
+    try {
+        $r = Invoke-RestMethod -Uri "$Api/tunnel.txt?ref=tunnel" -Headers $headers -TimeoutSec 20 -ErrorAction Stop
+        $main = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.content)) -split "`n")[0].Trim()
+    } catch { return }
+    if ($main -eq $url) { return }
+    if ($main -and @(Get-MyLinks) -notcontains $main) {
+        $test = $main.TrimEnd('/')
+        if ($test -notmatch '^https://[A-Za-z0-9.-]+$') { return }      # not an address we can judge
+        if ($script:MainDead -ne $main) { $script:MainDead = $main; $script:MainSince = $null }
+        $answer = Test-Link $test
+        if ($answer -eq 'yes') { $script:MainSince = $null }
+        if ($answer -ne 'no') { return }
+        if (-not $script:MainSince) { $script:MainSince = Get-Date }
+        if (((Get-Date) - $script:MainSince).TotalMinutes -lt 30) { return }
+    }
+    $enc = Get-EncryptedKey
+    if (-not $enc) { return }
+    $why = Save-TunnelFile 'tunnel.txt' "$url`n$enc`n" $r.sha
+    if ($why -eq '') { Write-BackupLog "The main link was dead, so $WorkerUrl now uses this PC." }
+    else { Write-BackupLog "The main link is dead, but it could not be replaced (answer: $why). Trying again later." }
+}
+
+# Has this PC's tunnel died for good? Cloudflare deletes a free tunnel after a long internet drop; cloudflared then
+# keeps asking for it forever and never stops by itself.
+function Test-TunnelDead($url) {
+    if ((Read-Shared $TunnelLog) -match 'Tunnel not found') { return $true }
+    # A new name needs a few minutes before everybody can find it.
+    if (((Get-Date) - $script:TunnelSince).TotalMinutes -lt 8) { $script:LinkFails = 0; return $false }
+    switch (Test-Link $url) {
+        'yes' { $script:LinkFails = 0 }
+        'no'  { $script:LinkFails++ }
+    }
+    return ($script:LinkFails -ge 5)                # five checks, a minute apart
 }
 
 # Asks the Worker for the private alert topic (it answers only once it can read our key). If it changed,
@@ -323,7 +404,10 @@ function Update-Topic {
 }
 
 # ---------- main loop: start both, restart whichever stops ----------
-$Server = $null; $Tunnel = $null
+$Server = $null; $Tunnel = $null; $url = $null
+$LinkSaved = $true; $LinkFails = 0; $TunnelSince = Get-Date
+$MainDead = ''; $MainSince = $null
+$nextCheck = Get-Date; $nextMain = Get-Date
 $topicTries = 0; $nextTopic = Get-Date
 Stop-Leftovers
 try {
@@ -336,6 +420,8 @@ try {
             if ($Tunnel) { Write-BackupLog 'tunnel stopped, restarting in 10s'; Start-Sleep -Seconds 10 }
             $Tunnel = Start-Tunnel
             $url = Wait-TunnelUrl $Tunnel
+            $LinkFails = 0; $TunnelSince = Get-Date
+            $nextCheck = (Get-Date).AddMinutes(1); $nextMain = Get-Date
             if ($url) {
                 if (Publish-Link $url) { $topicTries = 16; $nextTopic = (Get-Date).AddSeconds(15) }
                 Send-Alert (Get-Topic) 'ErrorDownloads backup (PC) is online' $url $url
@@ -352,6 +438,20 @@ try {
                 # say it instead of dropping alerts silently
                 Write-BackupLog 'Warning: phone alerts are off on this PC (the website did not give the alert channel). Run pc\setup.ps1 and type the channel name from your ntfy app.'
             }
+        }
+        if ($url -and (Get-Date) -ge $nextCheck) {
+            $nextCheck = (Get-Date).AddMinutes(1)
+            if (Test-TunnelDead $url) {
+                Write-BackupLog 'The public link died (Cloudflare removed the tunnel or it stopped answering). Making a new one.'
+                Stop-Tree $Tunnel               # the loop starts a new one and publishes its link
+                $url = $null
+            } elseif (-not $LinkSaved) {
+                if (Publish-Link $url) { $topicTries = 16; $nextTopic = (Get-Date).AddSeconds(15) }
+            }
+        }
+        if ($url -and (Get-Date) -ge $nextMain) {
+            $nextMain = (Get-Date).AddMinutes(5)
+            Update-MainLink $url
         }
         Start-Sleep -Seconds 2
     }

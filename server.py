@@ -272,7 +272,9 @@ MAX_WAITING = 20          # how many may wait in line before new ones are turned
 lookup_gate = threading.BoundedSemaphore(WORK_SLOTS)
 work_gate = lookup_gate   # saved downloads share the same line as lookups
 download_gate = threading.BoundedSemaphore(STREAM_SLOTS)   # used by streams
-waiting = {"lookup": 0, "download": 0}
+waiting = {"lookup": 0, "download": 0, "convert": 0}
+# video conversions (ffmpeg re-encoding): they use every processor core, so they take turns too
+convert_gate = threading.BoundedSemaphore(int(os.environ.get("CONVERT_SLOTS", "1")))
 PER_IP_ACTIVE = 3         # lookups or downloads one visitor may have going at once
 RATE_LIMITS = {           # kind -> (most requests, per this many seconds) for each visitor
     "lookup": (40, 600), "download": (20, 600), "chat": (20, 600), "speedlog": (10, 600),
@@ -1230,6 +1232,15 @@ def quality_args(o):
     sort = []
     if re.fullmatch(r"\d{3,4}", o["q"]):
         sort.append("res:" + o["q"])
+    if o["conv"] and o.get("easy"):
+        # The Convert box: a version that already fits the file type first (then nothing is re-encoded, see
+        # convert_status), at most 1080p when there is a choice.
+        if o["fmt"] == "webm":
+            f = "bv*[ext=webm]+ba[ext=webm]/b[ext=webm]/bv*+ba/b"
+        else:   # sites name H.264 / AAC differently (TikTok: h264, aac); some name nothing (then convert_status looks)
+            v, a = "[vcodec~='^(avc1|h264)']", "[acodec~='^(mp4a|aac)']"
+            f = "/".join(["bv*" + v + "+ba" + a, "b" + v, "b[ext=mp4][vcodec~=?'^(avc1|h264)']", "bv*+ba" + a, "bv*+ba", "b"])
+        return ["-f", net_ok(f), "--merge-output-format", "mkv", "-S", "res:1080,hdr:sdr"]
     if o["conv"]:
         sort.append("hdr:sdr")
         if has_aq:
@@ -1278,7 +1289,34 @@ def quality_args(o):
     return a
 
 
-def convert_args(src, dst, codec, fps, ext, progress):
+def probe_media(src):
+    """(length in seconds, video streams, audio streams) of a downloaded file; (0, [], []) if it can't be read."""
+    try:
+        r = subprocess.run([FFPROBE, "-v", "error"] + FF_IN + ["-show_entries",
+                            "format=duration:stream=codec_type,codec_name,pix_fmt", "-of", "json", src],
+                           capture_output=True, text=True, timeout=30)
+        d = json.loads(r.stdout or "{}")
+        streams = d.get("streams") or []
+        try:
+            length = float((d.get("format") or {}).get("duration") or 0)
+        except ValueError:
+            length = 0.0
+        return length, [s for s in streams if s.get("codec_type") == "video"], [s for s in streams if s.get("codec_type") == "audio"]
+    except Exception:
+        return 0.0, [], []
+
+
+def fits(ext, video, audio):
+    """Can the picture / the sound go into this file type as they are? MP4: what nearly everything plays."""
+    if ext == "webm":
+        return bool(video) and video[0].get("codec_name") in ("vp8", "vp9", "av1"), \
+            all(s.get("codec_name") in ("opus", "vorbis") for s in audio)
+    return bool(video) and video[0].get("codec_name") == "h264" and video[0].get("pix_fmt") in ("yuv420p", "yuvj420p"), \
+        all(s.get("codec_name") in ("aac", "mp3") for s in audio)
+
+
+def convert_args(src, dst, codec, fps, ext, progress, easy=None):
+    """easy: None, or (keep the picture, keep the sound) for the Convert box."""
     if not codec or codec == "auto":
         codec = "vp9" if ext == "webm" else "h264"
     if codec == "h265":
@@ -1290,11 +1328,16 @@ def convert_args(src, dst, codec, fps, ext, progress):
     else:
         v = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
     audio = ["-c:a", "libopus", "-b:a", "160k"] if ext == "webm" else ["-c:a", "copy"]
+    if easy:
+        v = ["-c:v", "copy"] if easy[0] else v
+        audio = ["-c:a", "copy"] if easy[1] else ["-c:a", "aac", "-b:a", "192k"] if ext == "mp4" else audio
     subs = {"mp4": ["-c:s", "mov_text"], "webm": ["-c:s", "webvtt"]}.get(ext, ["-c:s", "copy"])
     a = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", progress] + FF_IN + ["-i", src,
          "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?"] + v
     if re.fullmatch(r"\d{1,3}", fps or ""):
         a += ["-vf", "fps=" + fps]
+    elif easy and not easy[0]:   # a re-encode for the Convert box: at most 1080p (the short side)
+        a += ["-vf", "scale='if(gt(iw,ih),-2,trunc(min(1080,iw)/2)*2)':'if(gt(iw,ih),trunc(min(1080,ih)/2)*2,-2)'"]
     a += audio + subs
     if ext == "mp4":
         a += ["-movflags", "+faststart"]
@@ -1416,7 +1459,9 @@ def drop_cache_file(path):
 def active_for(table, ip):
     with lock:
         key = ip_key(ip)
-        return sum(1 for j in table.values() if ip_key(j.get("ip")) == key and j["proc"].poll() is None)
+        # a download that is still being converted (or waits for it) counts too: one visitor must not fill that line
+        return sum(1 for j in table.values() if ip_key(j.get("ip")) == key and (j["proc"].poll() is None or
+                   (j.get("conv") and j["conv"].get("proc") and j["conv"]["proc"].poll() is None)))
 
 
 def active_count():
@@ -1773,8 +1818,6 @@ def start_download(qs, ip=""):
     item = int(item) if item else 0
     if sub_langs(qs.get("subs", "")) is None:
         return 400, {"error": "Please choose at most %d caption languages." % SUBS_MAX}
-    if not rate_ok(ip, "download"):
-        return 429, {"error": "You're downloading very fast. Please wait a few minutes and try again."}
     if active_for(jobs, ip) >= PER_IP_ACTIVE:
         return 429, {"error": "You already have %d downloads running. Please wait for one to finish." % PER_IP_ACTIVE}
     if waiting["download"] >= MAX_WAITING:
@@ -1790,6 +1833,7 @@ def start_download(qs, ip=""):
         "mute": qs.get("mute") == "1",
         "tv": qs.get("tv") == "1",
         "alang": pick(qs, "alang", LANG_RE, ""),   # sound language (dubbed / multi-language videos)
+        "easy": qs.get("easy") is True,            # only /api/convert sets it (a link's own "easy" is text)
     }
     is_video = o["q"] != "audio" and o["fmt"] not in AUDIO_FMTS
     if not is_video:
@@ -1803,10 +1847,15 @@ def start_download(qs, ip=""):
             o["q"] = "1080"
     if o["fmt"] == "webm" and o["vc"] in ("h264", "h265"):
         o["vc"] = "vp9"
+    if o["conv"] and waiting["convert"] >= 5:   # (the page tries again by itself)
+        return 503, {"error": BUSY}
+    # Counted last: the page asks again by itself while the line is full, and that must not use up the visitor's downloads.
+    if not rate_ok(ip, "download"):
+        return 429, {"error": "You're downloading very fast. Please wait a few minutes and try again."}
     # Long videos (2-4 hours are many GB) don't fit on the small free server: send them straight through.
     hit = cached_info(url, item)
     trimming = TIME_RE.fullmatch(qs.get("start", "")) or TIME_RE.fullmatch(qs.get("end", ""))
-    if hit and hit["json"] and hit["attempt"] and not trimming and \
+    if hit and hit["json"] and hit["attempt"] and not trimming and not o["easy"] and \
             (hit.get("duration", 0) > LONG_SECONDS or qs.get("long") == "1"):
         return start_stream(o, hit, ip, url)
     if disk_free() < MIN_FREE_DISK:
@@ -1849,7 +1898,7 @@ def start_download(qs, ip=""):
            "sub_files": is_video and not ai and subs_mode != "embed" and bool(sub_langs(qs.get("subs", ""))),
            "ai": {"state": "new", "percent": 0, "detail": "", "tr": qs.get("subs") == "ai-en", "note": None,
                   "burn": qs.get("aiburn") == "1"} if ai else None,
-           "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None} if o["conv"] else None}
+           "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None, "easy": o["easy"]} if o["conv"] else None}
     with lock:
         jobs[jid] = job
     return 200, {"id": jid}
@@ -2172,6 +2221,8 @@ def sub_list(job):
 
 def convert_status(job):
     c = job["conv"]
+    if job.get("fail"):
+        return {"state": "error", "error": job["fail"], "kind": "limit"}
     if c["proc"] is None:
         src = job["source"]
         base = os.path.splitext(src)[0]
@@ -2179,16 +2230,24 @@ def convert_status(job):
         c["temp"] = base + ".converting." + c["ext"]
         c["progress"] = job["out"] + ".progress"
         c["err"] = job["out"] + ".ffmpeg.err"
-        c["duration"] = 0.0
-        try:
-            r = subprocess.run([FFPROBE, "-v", "error"] + FF_IN + ["-show_entries", "format=duration", "-of", "csv=p=0", src],
-                               capture_output=True, text=True, timeout=30)
-            c["duration"] = float(r.stdout.strip() or 0)
-        except Exception:
-            pass
-        c["proc"] = run_tool(convert_args(src, c["temp"], c["codec"], c["fps"], c["ext"], c["progress"]),
-                             job["out"] + ".ffmpeg.out", c["err"])
-        return {"state": "converting", "percent": 0}
+        c["duration"], video, audio = probe_media(src)
+        easy = fits(c["ext"], video, audio) if c.get("easy") else None
+        if easy and not easy[0] and c["duration"] > LONG_SECONDS:
+            job["fail"] = "This site has no ready %s of this video, and it is too long to convert here (the limit is %d minutes)." \
+                % (c["ext"].upper(), LONG_SECONDS // 60)
+            return {"state": "error", "error": job["fail"], "kind": "limit"}
+        cmd = convert_args(src, c["temp"], c["codec"], c["fps"], c["ext"], c["progress"], easy)
+
+        def start():
+            c["t0"] = time.time()
+            return run_tool(cmd, job["out"] + ".ffmpeg.out", c["err"])
+        if easy and easy[0]:
+            c["proc"] = start()     # only put into the new file type: seconds, no need to wait in line
+        else:
+            c["proc"] = Queued("convert", convert_gate, start, c["err"], 2 * MAX_JOB_SECONDS)   # (longer than the one ahead may take)
+        return {"state": "queued" if getattr(c["proc"], "queued", False) else "converting", "percent": 0}
+    if getattr(c["proc"], "queued", False):
+        return {"state": "queued", "percent": 0}
     if c["proc"].poll() is None:
         p = read_text(c["progress"])
         pct, speed = 0.0, ""
@@ -3153,6 +3212,10 @@ def housekeeping():
             shutil.rmtree(j["dir"], ignore_errors=True)   # free its half-done files now
         for jid, j in items:
             conv_busy = j["conv"] and j["conv"]["proc"] and j["conv"]["proc"].poll() is None
+            if conv_busy and j["conv"].get("t0") and now - j["conv"]["t0"] > MAX_JOB_SECONDS and not j.get("fail"):
+                j["fail"] = SLOW_MSG
+                log("conversion stopped: over the time limit")
+                kill_tree(j["conv"]["proc"])
             if conv_busy or (j.get("ai") and j["ai"]["state"] == "running"):
                 j["finished"] = None
             elif j["proc"].poll() is not None and not j["finished"]:
@@ -4175,7 +4238,7 @@ class Handler(BaseHTTPRequestHandler):
         if fmt not in ("mp3", "mp4", "opus", "webm"):
             return self.send_json(400, {"error": "Format must be one of: mp3, mp4, opus, webm"})
         qs = {"url": url, "fmt": fmt, "q": "audio" if fmt in ("mp3", "opus") else "best",
-              "conv": "1"}   # video: re-encode when the site has no file in that format (start_download ignores it for audio)
+              "conv": "1", "easy": True}   # video: re-encoded only when the site has no file in that format (audio ignores it)
         ip = self.client_ip()
         track(ip, "download", "convert %s fmt=%s" % (url[:200], fmt))
         return self.send_json(*start_download(qs, ip))
