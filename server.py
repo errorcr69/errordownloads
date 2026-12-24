@@ -71,6 +71,7 @@ if __name__ == "__main__" and _port_in_use(PORT):
     sys.exit(3)
 
 shutil.rmtree(WORK, ignore_errors=True)
+old_work = [os.path.join(WORK, f) for f in os.listdir(WORK)] if os.path.isdir(WORK) else []   # still open somewhere
 os.makedirs(WORK, exist_ok=True)
 
 with open(os.path.join(ROOT, "index.html"), "rb") as f:
@@ -95,9 +96,13 @@ SITEMAP = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.si
            '<url><loc>%s/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
            '<url><loc>%s/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url></urlset>\n'
            % (SITE_URL, SITE_URL, SITE_URL)).encode()
+import base64  # noqa: E402
 import gzip  # noqa: E402
 import hmac  # noqa: E402
+import ctypes  # noqa: E402
+import collections  # noqa: E402
 import hashlib  # noqa: E402
+import html  # noqa: E402
 import struct  # noqa: E402
 import zipfile  # noqa: E402
 import zlib  # noqa: E402
@@ -114,10 +119,13 @@ main{max-width:760px;margin:0 auto}h1{color:#fff;text-shadow:2px 0 #ff00c1,-2px 
 h2{color:#00fff9;font-size:19px;margin:28px 0 6px}a{color:#00fff9}p,li{color:#cfcfe0}small{color:#8d8da3}
 .back{display:inline-block;margin-bottom:22px;text-decoration:none;border:1px solid #00fff9;padding:6px 14px}</style></head>
 <body><main><a class="back" href="/">&larr; Back to errordownloads</a><h1>%s</h1>%s
-<p><small>Last updated: 5 December 2026</small></p></main></body></html>"""
+<p><small>Last updated: 24 December 2026</small></p></main></body></html>"""
             % (title, SITE_URL, "/" + title.lower().split()[0], title, body)).encode("utf-8")
 
 
+# what somebody sees who opens a link that has expired or never existed: plain words, no code
+KIND_PAGE = re.sub(rb'<link rel="canonical"[^>]*>|<p><small>.*?</small></p>', b"", _page("Sorry", "<p>[[TEXT]]</p>")
+                   .replace(b"index, follow", b"noindex"), flags=re.S)
 PRIVACY = _page("Privacy Policy", """
 <p>errordownloads is a free tool. There are no accounts and no ads, and we don't sell or share your data.</p>
 <h2>What the server keeps</h2>
@@ -125,9 +133,13 @@ PRIVACY = _page("Privacy Policy", """
 messages, with the time. They help stop abuse and fix problems, and are kept for a short time (a few days at most).</li>
 <li><b>Downloaded files:</b> stored on the server only so you can save them, and deleted automatically after about an hour
 (sooner when space is low). Long videos are sent straight to you and never stored.</li>
+<li><b>Files you upload to Convert:</b> kept only to convert them, and deleted automatically about 20 minutes after they were
+last used. The new file is deleted after about an hour. Nobody else can see them, and their names are not logged.</li>
 <li><b>Recent link details</b> (title, formats) are remembered for about 25 minutes to make repeat lookups faster.</li></ul>
 <h2>What stays on your device</h2>
-<p>Your chat history is kept in your browser tab only (session storage) and is gone when you close the tab. Your download
+<p>Your chat history, and the list of files the Convert box is making for you, are kept in your browser tab only (session
+storage) and are gone when you close the tab. For one day your browser also keeps a mark (not the file's name) of files you
+uploaded, so an interrupted upload can go on. Your download
 history, if you turn it on, is kept only in your browser on this device. We don't use tracking or advertising cookies.</p>
 <h2>Other services the page uses</h2>
 <ul><li><b>Google Gemini</b> answers chat messages (and reads files you attach). Your message is sent to Google to get the
@@ -272,14 +284,18 @@ MAX_WAITING = 20          # how many may wait in line before new ones are turned
 lookup_gate = threading.BoundedSemaphore(WORK_SLOTS)
 work_gate = lookup_gate   # saved downloads share the same line as lookups
 download_gate = threading.BoundedSemaphore(STREAM_SLOTS)   # used by streams
-waiting = {"lookup": 0, "download": 0, "convert": 0}
+waiting = {"lookup": 0, "download": 0, "convert": 0, "light": 0, "auto": 0}
 # video conversions (ffmpeg re-encoding): they use every processor core, so they take turns too
 convert_gate = threading.BoundedSemaphore(int(os.environ.get("CONVERT_SLOTS", "1")))
+LOOKUP_SECONDS, LIST_SECONDS = 180, 300   # longest time for reading one link, or a playlist
+RUN_MEMORY = int(os.environ.get("RUN_MEMORY_MB", "900")) << 20   # most memory one yt-dlp may use
 PER_IP_ACTIVE = 3         # lookups or downloads one visitor may have going at once
 RATE_LIMITS = {           # kind -> (most requests, per this many seconds) for each visitor
     "lookup": (40, 600), "download": (20, 600), "chat": (20, 600), "speedlog": (10, 600),
     "ai": (8, 3600), "visit": (120, 3600),   # AI captions use a small free daily allowance, so fewer per visitor
     "cached": (300, 600),   # lookups answered from the cache: cheap, but not unlimited
+    "upload": (40, 3600),   # new files sent to the Convert box
+    "knock": (300, 600),    # every new link of any kind, also refused ones (they cost a log line and a name lookup)
     "admin": (10, 3600)}    # wrong /admin keys
 MIN_FREE_DISK = 800 * 1024 * 1024   # refuse new saved downloads below this much free disk space
 BUSY = "The server is very busy right now. Please try again in a few minutes."
@@ -536,6 +552,48 @@ def run_tool(cmd, out_path, err_path):
         return subprocess.Popen(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, start_new_session=True, **LOW)
 
 
+class _WinMemory(ctypes.Structure):
+    _fields_ = [("cb", ctypes.c_uint32), ("faults", ctypes.c_uint32)] + \
+               [(n, ctypes.c_size_t) for n in ("peak_ws", "ws", "q1", "q2", "q3", "q4", "pagefile", "peak_pagefile")]
+
+
+def memory_of(p):
+    """How much memory a program we started uses now, in bytes (0 when that can't be read)."""
+    try:
+        if IS_WIN:
+            m = _WinMemory()
+            m.cb = ctypes.sizeof(m)
+            f = ctypes.windll.kernel32.K32GetProcessMemoryInfo
+            f.argtypes, f.restype = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32], ctypes.c_int
+            return max(m.ws, m.pagefile) if f(int(p._handle), ctypes.byref(m), m.cb) else 0
+        with open("/proc/%d/statm" % p.pid) as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError, AttributeError):
+        return 0
+
+
+class _Myself:
+    pid, _handle = os.getpid(), -1      # (-1: how Windows names the program that asks)
+
+
+GUARD_ON = memory_of(_Myself) > 0       # can memory use be read on this computer? (shown in /health)
+
+
+def guard_memory(p, on_big=None):
+    """Stop a yt-dlp that eats too much memory. A small packed web page can unpack to many gigabytes, and yt-dlp
+    itself has no limit for that: without this, one bad link could freeze the whole computer."""
+    def watch():
+        while p.poll() is None:
+            if memory_of(p) > RUN_MEMORY:
+                log("a program used too much memory and was stopped")
+                if on_big:
+                    on_big()
+                kill_tree(p)
+                return
+            time.sleep(0.3)
+    threading.Thread(target=watch, daemon=True).start()
+
+
 YT_RE = re.compile(r"^https?://([a-z0-9-]+\.)*(youtube\.com|youtu\.be|youtube-nocookie\.com)/", re.I)
 # Errors that mean "YouTube blocked this server for this request" - worth retrying another way.
 YT_BLOCK_RE = re.compile(r"Sign in to confirm|not a bot|HTTP Error 403|HTTP Error 429|PO Token|po_token|"
@@ -580,8 +638,9 @@ class RetryRun:
     """Runs a yt-dlp command. For YouTube links, if YouTube blocks the request, it retries automatically
     with other YouTube player clients, so the visitor usually never sees the block."""
 
-    def __init__(self, cmd, out_path, err_path, url, fast=None):
-        self.cmd, self.out, self.err = cmd, out_path, err_path
+    def __init__(self, cmd, out_path, err_path, url, fast=None, most=None):
+        """most: seconds all attempts together may take (housekeeping() watches the downloads' own limit)."""
+        self.cmd, self.out, self.err, self.most, self.over = cmd, out_path, err_path, most, ""
         self.returncode, self.cur, self.killed, self.used = None, None, False, None
         self.is_yt, self.t0, self.url = False, time.time(), url or ""
         # kept outside every download folder so it can never be served to a visitor
@@ -637,22 +696,42 @@ class RetryRun:
         if extra:
             i = cmd.index("--")
             cmd[i:i] = extra
-        return run_tool(cmd, self.out, self.err)
+        p = run_tool(cmd, self.out, self.err)
+
+        def big():
+            self.over = "ERROR: this page is too big to read"
+        guard_memory(p, big)
+        return p
+
+    def _wait(self):
+        while True:
+            try:
+                return self.cur.wait(timeout=0.5 if self.most else None)
+            except subprocess.TimeoutExpired:
+                if time.time() - self.t0 > self.most and not self.over:
+                    self.over = "ERROR: Read timed out"
+                    kill_tree(self.cur)
 
     def _watch(self):
         i = 0
         while True:
-            rc = self.cur.wait()
+            rc = self._wait()
+            if self.over and rc != 0:      # stopped by us: the reason goes where the visitor's message is made from
+                try:
+                    with open(self.err, "a", encoding="utf-8") as f:
+                        f.write("\n" + self.over + "\n")
+                except OSError:
+                    pass
             a = self.attempts[i]
             err = read_text(self.err)
             # a DRM-locked Vimeo video can't be saved any other way either, so keep that clear error
             retry = a[3] or (a[1] == VIMEO_PLAYER and "DRM protected" not in err) or YT_BLOCK_RE.search(err)
-            if rc == 0 or self.killed or i + 1 >= len(self.attempts) or not retry:
+            if rc == 0 or self.killed or self.over or i + 1 >= len(self.attempts) or not retry:
                 try:
                     os.remove(self.cookie_copy)
                 except OSError:
                     pass
-                if rc != 0 and not self.killed:
+                if rc != 0 and not self.killed and not self.over:
                     note_ytdlp_error(err, self.url)
                 if self.is_yt:   # YouTube: how long it took and which way worked (to keep it fast)
                     log("YouTube %s in %.1fs via %s %s%s" % ("ok" if rc == 0 else "failed", time.time() - self.t0,
@@ -676,11 +755,16 @@ class RetryRun:
         kill_tree(self.cur)
 
 
+places = collections.Counter()   # visitor -> places in work_gate they hold or are next for
+
+
 class Queued:
     """Waits in line for a free slot, then starts the real job (a RetryRun). Looks like a process to the
     rest of the code: poll() is None until the job has finished, then returncode is set."""
 
-    def __init__(self, kind, gate, start, err_path, wait):
+    def __init__(self, kind, gate, start, err_path, wait, after=None, ip=None):
+        self.after = after        # called with the result when the work has ended; what it returns counts
+        self.who = ip_key(ip) if ip and gate is work_gate and WORK_SLOTS > 1 else None
         self.kind, self.gate, self.start, self.err_path, self.wait = kind, gate, start, err_path, wait
         self.real, self.killed, self.returncode = None, False, None
         with lock:
@@ -689,9 +773,26 @@ class Queued:
 
     def _run(self):
         # wait for a turn in short steps, so a job stopped while waiting leaves the line within a second
-        end, got = time.time() + self.wait, False
+        end, got, mine = time.time() + self.wait, False, not self.who
         while not got and not self.killed and time.time() < end:
+            if not mine:      # one visitor never holds every place: one always stays free for somebody else
+                with lock:
+                    mine = places[self.who] < WORK_SLOTS - 1
+                    places[self.who] += mine
+                if not mine:
+                    time.sleep(0.5)
+                    continue
             got = self.gate.acquire(timeout=min(1.0, max(0.01, end - time.time())))
+        try:
+            self._turn(got)
+        finally:
+            if self.who and mine:
+                with lock:
+                    places[self.who] -= 1
+                    if places[self.who] <= 0:
+                        del places[self.who]
+
+    def _turn(self, got):
         with lock:
             waiting[self.kind] -= 1
         if not got or self.killed:
@@ -705,18 +806,24 @@ class Queued:
                     pass
             self.returncode = 1
             return
+        rc = 1
         try:
             self.real = self.start()
             while self.real.poll() is None:
                 if self.killed:   # cancelled while it was starting
                     kill_tree(self.real)
                 time.sleep(0.5)
-            self.returncode = self.real.poll()
+            rc = self.real.poll()
         except Exception:
             log("queued job failed:", traceback.format_exc())
-            self.returncode = 1
         finally:
             self.gate.release()
+        if self.after:
+            try:
+                rc = self.after(rc)
+            except Exception:
+                log("clean-up after a job failed:", traceback.format_exc()[-400:])
+        self.returncode = rc
 
     @property
     def queued(self):
@@ -809,36 +916,21 @@ ERROR_RULES = [(re.compile(p, re.I), kind, msg) for p, kind, msg in [
     (r"Video unavailable|This video is unavailable|has been removed|been deleted|HTTP Error 404|does not exist|"
      r"no longer available", "gone",
      "This video isn't available any more. It may have been removed, or the link is wrong."),
+    (r"this page is too big to read", "too_big",
+     "This page is too big for us to read. Please open the video itself and copy its link."),
     (r"Unsupported URL", "not_video_page",
      "This link is a web page, not a video. Open the video itself and copy its link."),
-    (r"HTTP Error (403|429|5\d\d)|Too Many Requests|Forbidden", "refused",
+    (r"No space left|Errno 28|WinError 112|not enough space", "room", DISK_MSG),
+    (r"HTTP Error (400|401|403|416|429|5\d\d)|Too Many Requests|Forbidden", "refused",
      "The site refused our request or is busy right now. Please try again in a few minutes."),
     (r"timed out|Read timed out|Connection (reset|refused|aborted)|Temporary failure in name resolution|"
      r"Name or service not known|getaddrinfo|CERTIFICATE_VERIFY_FAILED|\bSSL|Network is unreachable|"
-     r"Remote end closed|IncompleteRead|Unable to download (webpage|API page|JSON)", "network",
+     r"WinError 100\d\d|forcibly closed|actively refused|Remote end closed|IncompleteRead|Unable to download (webpage|API page|JSON)", "network",
      "The site took too long or couldn't be reached safely. Please try again."),
+    (r"ffmpeg exited|Postprocessing|Conversion failed|Error opening|Unable to rename|WinError|being used by another", "join",
+     "This video couldn't be put together this time. Please try again, or pick another format or quality."),
 ]]
 ERROR_GENERIC = "Couldn't download from this link. Please check the link and try again."
-
-
-def _clean_error(line):
-    """Last resort for a cause we don't know: the site's own words, without command options, links,
-    bug-report advice or Python internals, and short."""
-    line = re.sub(r"^ERROR:\s*", "", line.strip())
-    line = re.sub(r"^\[[^\]]+\]\s*([\w-]+:\s+)?", "", line)            # "[Instagram] C0abc: "
-    line = re.sub(r"\s*\((caused by|<).*$", "", line, flags=re.S)       # "(caused by SSLError(...))"
-    line = re.sub(r"\b\w+(Error|Exception)\(.*$", "", line)            # Python exception reprs
-    keep = []
-    for s in re.split(r"(?<=[.!?;])\s+", line):
-        if re.search(r"cookies|--[a-z]|report this issue|bug report|yt-dlp|github|https?:|issue tracker|"
-                     r"Confirm you are|\bFAQ\b", s, re.I):
-            continue
-        keep.append(s)
-    line = re.sub(r"https?://\S+|www\.\S+", "", " ".join(keep))
-    line = re.sub(r"\s{2,}", " ", line).strip(" :;,-")
-    if len(line) < 8:
-        return ERROR_GENERIC
-    return line[:197].rstrip() + "..." if len(line) > 200 else line
 
 
 def error_info(text):
@@ -854,7 +946,8 @@ def error_info(text):
     for rx, kind, msg in ERROR_RULES:      # the cause is sometimes in an earlier error line
         if any(rx.search(l) for l in errs[:-1]):
             return msg, kind
-    return _clean_error(line), "other"
+    log("a cause without its own message:", line[:300])     # only the log gets the raw words, never the visitor
+    return ERROR_GENERIC, "other"
 
 
 def last_error(text):
@@ -1461,7 +1554,8 @@ def active_for(table, ip):
         key = ip_key(ip)
         # a download that is still being converted (or waits for it) counts too: one visitor must not fill that line
         return sum(1 for j in table.values() if ip_key(j.get("ip")) == key and (j["proc"].poll() is None or
-                   (j.get("conv") and j["conv"].get("proc") and j["conv"]["proc"].poll() is None)))
+                   (j.get("conv") and j["conv"].get("proc") and j["conv"]["proc"].poll() is None) or
+                   (j.get("ai") and j["ai"]["state"] == "running")))
 
 
 def active_count():
@@ -1481,6 +1575,7 @@ def active_count():
             n += sum(1 for j in info_jobs.values() if j["proc"].poll() is None)
             n += sum(1 for j in stream_jobs.values() if j.get("active"))
             n += sum(1 for j in ai_jobs.values() if j["proc"].poll() is None or j.get("state") == "listening")
+            n += sum(1 for u in uploads.values() if u["got"] < u["size"] and time.time() - u["t"] < 120 or u["starting"])
         n += 1 if update_lock.locked() else 0   # yt-dlp updating itself (pip, test run, going back if broken)
         return n
     except Exception:
@@ -1627,7 +1722,7 @@ def not_one_video(c):
 
 def start_info(url, ip="", playlist=False, post=False):
     if not valid_url(url):
-        return 400, {"error": "Please enter a valid public http(s) link."}
+        return 400, {"error": "We can't open that link. Please copy the full address of the video and try again."}
     c = classify_link(url)
     if c["kind"] == "page" or (c["kind"] == "profile" and not (playlist and c["lists"])):
         return not_one_video(c)
@@ -1663,7 +1758,7 @@ def start_info(url, ip="", playlist=False, post=False):
         # (a post with several videos lists at most POST_MAX; a playlist or channel shows its latest LIST_MAX)
         cmd = YTDLP + ["--yes-playlist", "--flat-playlist", "--playlist-end", str(POST_MAX if post else LIST_MAX), "-J",
                        "--no-warnings", "--encoding", "utf-8", "--socket-timeout", "20", "--", url]
-    proc = Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url), err, 240)  # takes the lock itself
+    proc = Queued("lookup", lookup_gate, lambda: RetryRun(cmd, out, err, url, most=LIST_SECONDS if playlist else LOOKUP_SECONDS), err, 240, ip=ip)  # takes the lock itself
     with lock:
         info_jobs[jid] = {"proc": proc, "out": out, "err": err, "finished": None, "url": url, "ip": ip,
                           "playlist": playlist}
@@ -1772,7 +1867,7 @@ def info_result(jid):
     count = meta.get("playlist_count") if isinstance(meta, dict) else None
     payload = {"meta": meta, "formats": parse(1),
                "captions": caption_list(lines[2] if len(lines) > 2 else "", lines[3] if len(lines) > 3 else "", video_lang),
-               "ai_subs": bool(GROQ_KEY)}
+               "ai_subs": AI_ON}
     if isinstance(count, int) and count > 1:
         payload["count"] = count     # a post with several videos: the page offers "Choose videos"
     jpath = None
@@ -1807,7 +1902,7 @@ def pick(qs, key, pattern, default):
 def start_download(qs, ip=""):
     url = qs.get("url", "")
     if not valid_url(url):
-        return 400, {"error": "Please enter a valid public http(s) link."}
+        return 400, {"error": "We can't open that link. Please copy the full address of the video and try again."}
     c = classify_link(url)
     if c["kind"] in ("profile", "page"):   # a whole channel or feed would run for hours as one "video"
         return not_one_video(c)
@@ -1873,13 +1968,15 @@ def start_download(qs, ip=""):
     cmd += LIMIT_ARGS + PP_GUARD
     cmd += quality_args(o)
     # AI captions: made after the download from the video's own sound (subs=ai, or ai-en for English)
-    ai = is_video and not o["mute"] and qs.get("subs") in ("ai", "ai-en") and bool(GROQ_KEY)
+    ai = is_video and not o["mute"] and qs.get("subs") in ("ai", "ai-en") and AI_ON
     if ai and not rate_ok(ip, "ai"):
         shutil.rmtree(d, ignore_errors=True)
         return 429, {"error": "You've made a lot of AI captions. Please wait an hour, or download without AI captions."}
-    subs_mode = qs.get("subsmode") if qs.get("subsmode") in ("embed", "files", "both") else "embed"
+    subs_mode = qs.get("subsmode") if qs.get("subsmode") in ("embed", "files", "both", "burn") else "embed"
+    codes = sub_langs(qs.get("subs", "")) if is_video and not ai else []
+    burn = subs_mode == "burn" and bool(codes)     # drawn onto the picture (one language), see burn_captions
     if is_video and not ai:
-        cmd += sub_args(qs.get("subs", ""), qs.get("subsAuto", ""), subs_mode)
+        cmd += sub_args(codes[0] if burn else qs.get("subs", ""), qs.get("subsAuto", ""), "files" if burn else subs_mode)
     cmd += extra_args(qs, o["fmt"])
     cmd += ["--", url]
     hit = cached_info(url, item)
@@ -1892,12 +1989,13 @@ def start_download(qs, ip=""):
             fast = (fast_path, hit["attempt"])
         except OSError:
             fast = None
-    job = {"proc": Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, fast), err, 900),
+    job = {"proc": Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, fast), err, 900, ip=ip),
            "dir": d, "out": out, "err": err, "finished": None, "ip": ip,
            "source": None, "file": None, "lock": threading.Lock(), "srt": None,
-           "sub_files": is_video and not ai and subs_mode != "embed" and bool(sub_langs(qs.get("subs", ""))),
+           "sub_files": is_video and not ai and subs_mode in ("files", "both") and bool(sub_langs(qs.get("subs", ""))),
            "ai": {"state": "new", "percent": 0, "detail": "", "tr": qs.get("subs") == "ai-en", "note": None,
-                  "burn": qs.get("aiburn") == "1"} if ai else None,
+                  "burn": burn or qs.get("aiburn") == "1", "site": burn,
+                  "style": look_of(qs.get("substyle"))} if ai or burn else None,
            "conv": {"codec": o["vc"], "fps": o["fps"], "ext": o["fmt"], "proc": None, "easy": o["easy"]} if o["conv"] else None}
     with lock:
         jobs[jid] = job
@@ -2089,6 +2187,8 @@ def stream_procs(job, sid):
             else:
                 procs.append(subprocess.Popen(NICE + cmd, stdout=subprocess.PIPE, stderr=ef, stdin=subprocess.DEVNULL,
                                               start_new_session=True, **LOW))
+    for p in procs:
+        guard_memory(p)
     if not job["plan"]["mux"]:
         return procs[0], procs, errs, cookies
     ff_err = os.path.join(WORK, "stream-%s-ff.err" % sid)
@@ -2150,7 +2250,11 @@ def keep_seconds(j):
     normally KEEP_FINISHED_MIN, only 10 minutes when the disk is getting full, 1 minute after the Stop button."""
     if j.get("cancelled"):
         return 60
-    return KEEP_FINISHED_MIN * 60 if disk_free() > 2 * MIN_FREE_DISK else 600
+    if disk_free() <= 2 * MIN_FREE_DISK:
+        return 600
+    if j.get("upload") and file_size(j["conv"]["temp"]) + file_size(j.get("file") or "") > UPLOAD_BIG:
+        return 2 * KEEP_FINISHED_MIN * 60      # (a film takes long to save)
+    return KEEP_FINISHED_MIN * 60
 
 
 def expires_in(j):
@@ -2249,6 +2353,10 @@ def convert_status(job):
     if getattr(c["proc"], "queued", False):
         return {"state": "queued", "percent": 0}
     if c["proc"].poll() is None:
+        if c.get("ai"):
+            return {"state": "subtitles", "percent": c["ai"]["percent"], "detail": c["ai"]["detail"]}
+        if "pct" in c:              # (a ZIP counts by itself)
+            return {"state": "converting", "percent": round(c["pct"], 1), "speed": ""}
         p = read_text(c["progress"])
         pct, speed = 0.0, ""
         times = re.findall(r"out_time_us=(\d+)", p)
@@ -2259,12 +2367,21 @@ def convert_status(job):
             speed = speeds[-1]
         return {"state": "converting", "percent": round(pct, 1), "speed": speed}
     if c["proc"].returncode != 0:
-        return {"state": "error", "error": "Conversion failed: " + last_error(read_text(c["err"]))}
+        if job.get("upload"):   # (ffmpeg's own words would show this server's folders)
+            if not c.get("told"):
+                c["told"] = True
+                log("upload conversion failed:", read_text(c["err"])[-400:])
+            return {"state": "error", "kind": "file", "error": c["msg"] if c.get("msg") else BUSY if BUSY in read_text(c["err"]) else "This file couldn't be converted. It may be damaged, or hold something this type can't."}
+        why = read_text(c["err"])
+        log("conversion failed:", why[-400:])
+        return {"state": "error", "error": DISK_MSG if re.search(r"No space left|Errno 28|not enough space", why, re.I) else
+                "This video couldn't be converted. Please try another format."}
     if not job["file"]:
-        try:
-            os.remove(job["source"])
-        except OSError:
-            pass
+        if not job.get("upload"):   # (an upload stays for a while, for another file type)
+            try:
+                os.remove(job["source"])
+            except OSError:
+                pass
         os.replace(c["temp"], c["final"])
         job["file"] = c["final"]
     return done_payload(job["file"], job)
@@ -2284,7 +2401,7 @@ def get_status(jid):
             ai["state"] = "running"
             threading.Thread(target=ai_for_job, args=(job,), daemon=True).start()
         if ai["state"] == "running":
-            return 200, {"state": "subtitles", "percent": ai["percent"], "detail": ai["detail"]}
+            return 200, {"state": "subtitles", "percent": ai["percent"], "detail": ai["detail"], "site": bool(ai.get("site"))}
     st = done_payload(job["file"], job)   # the file changed: it has the captions inside now
     if ai.get("note"):
         st["note"] = ai["note"]
@@ -2349,7 +2466,7 @@ def _download_status(jid):
                 files = [f for f in files if os.path.isfile(f) and not f.endswith((".part", ".ytdl", ".temp"))
                          and not f.lower().endswith(SUB_EXTS)]
                 if not files:
-                    return 200, {"state": "error", "error": "Download finished but no file was produced."}
+                    return 200, {"state": "error", "error": "The site didn't give us a file for this video. Please try another format."}
                 job["source"] = max(files, key=os.path.getsize)
                 job["fake"] = fake_check(job["source"])
                 if not job["conv"]:
@@ -2364,7 +2481,7 @@ def cancel_job(jid, ip):
     """Stop a download, link lookup or long-video stream, and free its server slot at once. Only the visitor who
     started it may stop it (same address as client_ip() saw then). Asking again is harmless."""
     if not re.fullmatch(r"[0-9a-f]{32}", jid or ""):
-        return 400, {"error": "Bad id."}
+        return 400, {"error": "There is nothing to stop here any more."}
     with lock:
         job, kind = jobs.get(jid), "download"
         if job is None:
@@ -2401,7 +2518,7 @@ def cancel_job(jid, ip):
             kill_tree(job["proc"])
             if job.get("conv") and job["conv"].get("proc"):
                 kill_tree(job["conv"]["proc"])
-        shutil.rmtree(job["dir"], ignore_errors=True)   # housekeeping drops the entry (and tries again) soon
+        drop_dir(job["dir"])   # housekeeping drops the entry (and tries again) soon
     log("stopped by the visitor:", kind)
     return 200, {"ok": True, "state": "stopped"}
 
@@ -2413,6 +2530,15 @@ def cancel_job(jid, ip):
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 GROQ_URL = "https://api.groq.com/openai/v1/audio/"
 AI_MAX_SECONDS = 4 * 3600      # longest video we make AI captions for
+# Without a Groq key: the same kind of AI (Whisper) on this computer itself, when it is installed (pc/README.md).
+# listen.py does it. Slower and a little less exact, but free, private and without an account.
+LISTEN_HOME = os.environ.get("LISTEN_HOME", os.path.join(os.path.expanduser("~"), "errordownloads-models"))
+LISTEN_LIB, LISTEN_MODEL = os.path.join(LISTEN_HOME, "fw"), os.path.join(LISTEN_HOME, "fw-tiny")
+LISTEN_ON = all(os.path.exists(x) for x in (os.path.join(ROOT, "listen.py"), os.path.join(LISTEN_LIB, "faster_whisper"),
+                                            os.path.join(LISTEN_MODEL, "model.bin")))
+LISTEN_MAX = int(os.environ.get("LISTEN_MINUTES", "240")) * 60   # longest video written down on this computer
+AI_ON = bool(GROQ_KEY) or LISTEN_ON
+listen_gate = threading.BoundedSemaphore(1)     # one at a time: it needs a few hundred MB of memory
 AI_CHUNK_SECONDS = 1800        # 30 min of 16 kbps mono sound is ~3.6 MB, far below the 25 MB limit
 LANG3 = {"english": "eng", "en": "eng", "hindi": "hin", "hi": "hin", "bengali": "ben", "bn": "ben", "urdu": "urd",
          "ur": "urd", "tamil": "tam", "ta": "tam", "telugu": "tel", "te": "tel", "marathi": "mar", "mr": "mar",
@@ -2474,7 +2600,7 @@ def groq_audio(kind, fields, audio_path):
                 time.sleep(5)
                 continue
             log("AI captions: Groq error", e.code, detail)
-            raise AiError("The AI captions service couldn't do this one (error %d)." % e.code)
+            raise AiError("The AI captions didn't work for this video.")
         except (urllib.error.URLError, OSError, ValueError) as e:
             if attempt < 3:
                 time.sleep(5)
@@ -2528,12 +2654,93 @@ def _cues(segments, offset):
     return out
 
 
+def word_cues(segments):
+    """Sentences with a time for every word -> short lines that come up as they are said, like on YouTube."""
+    out, cur = [], []
+
+    def flush():
+        if cur:
+            out.append([cur[0][0], cur[-1][1], "".join(w[2] for w in cur).strip()])
+            cur.clear()
+    for s in segments:
+        for w in s.get("words") or [[s["start"], s["end"], s["text"]]]:
+            size = sum(len(x[2]) for x in cur)
+            if cur and (w[0] - cur[-1][1] > 0.6 or size + len(w[2]) > 64 or w[1] - cur[0][0] > 6
+                        or (size > 24 and re.search(r"[.!?\u0964]$", cur[-1][2]))):
+                flush()
+            cur.append(w)
+        flush()
+    for k, c in enumerate(out):   # stays a moment longer, but never into the next line
+        c[1] = max(c[0] + 0.3, min(max(c[1] + 0.35, c[0] + 0.9), out[k + 1][0] if k + 1 < len(out) else 1e9))
+    return [(a, b, _two_lines(t)) for a, b, t in out if t]
+
+
+def listen_srt(media, workdir, translate, st, stopped):
+    """make_srt on this computer itself, see listen.py."""
+    total = media_seconds(media) or 0.0
+    if total > LISTEN_MAX:
+        raise AiError("This video is too long for automatic subtitles here (the limit is %d minutes)." % (LISTEN_MAX // 60))
+    st.update(percent=1, detail="Waiting for a free spot to listen\u2026")
+    while not listen_gate.acquire(timeout=1):
+        if stopped():
+            raise AiError(STOP_MSG)
+    p, segs, lang, err = None, [], "", os.path.join(workdir, "listen.err")
+    try:
+        st.update(percent=2, detail="Listening to the sound\u2026")
+        env = dict(os.environ, LISTEN_DEMUXERS=UP_IN[3], PYTHONIOENCODING="utf-8", LISTEN_MOST=str(LISTEN_MAX + 60))
+        with open(err, "wb") as ef:
+            p = subprocess.Popen(NICE + [sys.executable, os.path.join(ROOT, "listen.py"), LISTEN_LIB, LISTEN_MODEL, FFMPEG, media,
+                                         str(max(1, (os.cpu_count() or 2) - 1)), "translate" if translate else ""],
+                                 stdout=subprocess.PIPE, stderr=ef, stdin=subprocess.DEVNULL, start_new_session=True, env=env, **LOW)
+        end = time.time() + MAX_JOB_SECONDS
+
+        def watch():
+            while p.poll() is None:
+                if stopped() or time.time() > end:
+                    kill_tree(p)
+                time.sleep(0.5)
+        threading.Thread(target=watch, daemon=True).start()
+        for line in p.stdout:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if "language" in d:
+                lang = str(d["language"] or "")
+            else:
+                if "text" in d:
+                    segs.append(d)
+                if total:
+                    st["percent"] = round(max(st["percent"], min(97.0, 5 + 92 * d.get("end", d.get("at", 0)) / total)), 1)
+                st.update(detail="Writing down what is said\u2026")
+        p.wait()
+        if stopped():
+            raise AiError(STOP_MSG)
+        if p.returncode != 0:
+            log("listen.py failed:", read_text(err)[-500:])
+            raise AiError("This video is too long for automatic subtitles here (the limit is %d minutes)." % (LISTEN_MAX // 60) if p.returncode == 4
+                          else "This video has no sound, so there is nothing to write down." if p.returncode == 3
+                          else "Automatic subtitles failed this time. Please try again.")
+    finally:
+        if p and p.poll() is None:
+            kill_tree(p)
+        listen_gate.release()
+    cues = word_cues(segs)
+    if not cues:
+        raise AiError("No speech was heard in this video.")
+    st.update(percent=98, detail="Adding the subtitles\u2026")
+    return "".join("%d\n%s --> %s\n%s\n\n" % (n + 1, _srt_time(a), _srt_time(b), t) for n, (a, b, t) in enumerate(cues)), \
+        "en" if translate else lang.lower()
+
+
 def make_srt(media, workdir, translate, st, stopped=lambda: False):
     """Listen to a video/audio file with AI and return (subtitles as .srt text, spoken language).
     st is a dict that gets "percent" and "detail" updates for the progress bar. stopped() is True once the
     visitor pressed Stop: then nothing more is sent to Groq."""
-    if not GROQ_KEY:
+    if not AI_ON:
         raise AiError("AI captions are not turned on on this site.")
+    if not GROQ_KEY:
+        return listen_srt(media, workdir, translate, st, stopped)
     total = media_seconds(media)
     if total > AI_MAX_SECONDS:
         raise AiError("This video is too long for AI captions (4 hours at most).")
@@ -2640,6 +2847,18 @@ def ai_for_job(job):
         if stopped():
             return
         src = job["file"]
+        if ai.get("site"):   # the video's own captions, saved next to it by yt-dlp: only drawn onto the picture
+            srts = sorted(f for f in os.listdir(job["dir"]) if f.lower().endswith(".srt"))
+            srt = read_text(os.path.join(job["dir"], srts[0])) if srts else ""
+            if "-->" not in srt:
+                ai["note"] = "This video's captions couldn't be fetched, so the video has none."
+                return
+            job["srt"] = os.path.join(job["dir"], srts[0])
+            pic = [x for x in probe_upload(src)[2] if x.get("codec_type") == "video"]
+            if work_seconds(media_seconds(src) or 0, pic[0] if pic else {}) > UPLOAD_LONG:
+                ai["note"] = "This video is too long to draw captions on here. They're in the .srt file instead."
+                return
+            return burn_captions(job, src, srt, os.path.splitext(src)[1].lstrip(".").lower())
         srt, lang = make_srt(src, job["dir"], ai["tr"], ai, stopped)
         if stopped():
             return
@@ -2688,9 +2907,87 @@ def ai_for_job(job):
             ai["state"] = "finished"
 
 
+# How drawn-on subtitles look: "font.size.colour.look.place.flags", picked on the page (sub-look there has the same
+# names). Anything unknown counts as the default, so nothing a visitor sends ever reaches ffmpeg as text.
+SUB_FONTS = {"plain": "Noto Sans" if not IS_WIN else "Arial", "verdana": "Verdana", "georgia": "Georgia", "times": "Times New Roman",
+             "comic": "Comic Sans MS", "impact": "Impact", "typewriter": "Courier New"}
+SUB_SIZES = {"small": 15, "normal": 20, "big": 26, "huge": 33}
+SUB_COLOURS = {"white": "FFFFFF", "yellow": "3BEBFF", "cyan": "FFF500", "green": "7BFF5A", "pink": "C86EFF", "orange": "3CA5FF"}   # (blue, green, red)
+SUB_LOOKS = {"outline": "BorderStyle=1,Outline=2,Shadow=0", "shadow": "BorderStyle=1,Outline=0.6,Shadow=1.6,BackColour=&H40000000",
+             "box": "BorderStyle=4,Outline=0,Shadow=0,BackColour=&H60000000", "none": "BorderStyle=1,Outline=0,Shadow=0"}
+SUB_PLACES = {"bottom": 2, "middle": 10, "top": 6}   # (ffmpeg wants the old SSA numbers here)
+SUB_DEFAULT = "plain.normal.white.outline.bottom."
+
+
+def look_of(spec):
+    """A look the visitor picked; "" for the default one (then colours inside the subtitle file stay)."""
+    spec = str(spec or "")
+    return spec if re.fullmatch(r"[a-z.]{5,60}", spec) and spec != SUB_DEFAULT else ""
+
+
+def sub_style(spec="", tall=False):
+    """ffmpeg's force_style for a look. tall: an upright phone video, where the same size would fill the picture."""
+    f, z, c, k, p, fl = (str(spec or "").split(".") + [""] * 6)[:6]
+    size = SUB_SIZES.get(z, 20) * (0.6 if tall else 1)
+    st = "FontName=%s,FontSize=%.1f,PrimaryColour=&H00%s,OutlineColour=&H00000000,%s,Alignment=%d,MarginV=%d" % (
+        SUB_FONTS.get(f, SUB_FONTS["plain"]), size, SUB_COLOURS.get(c, "FFFFFF"), SUB_LOOKS.get(k, SUB_LOOKS["outline"]),
+        SUB_PLACES.get(p, 2), 0 if p == "middle" else 24)
+    return st + (",Bold=1" if "b" in fl else "") + (",Italic=1" if "i" in fl else "")
+
+
+def is_tall(streams):
+    """Is the picture higher than it is wide (also when the phone only noted "turn it" in the file)?"""
+    for s in streams:
+        if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic"):
+            w, h = int(s.get("width") or 0), int(s.get("height") or 0)
+            turn = any(abs(int(float(d.get("rotation") or 0))) % 180 == 90 for d in s.get("side_data_list") or [])
+            return w > h if turn else h > w
+    return False
+
+
+def no_colour_tags(srt):
+    """Without colours and places written inside the subtitles themselves: the visitor picked their own look."""
+    return re.sub(r"</?font[^<>]{0,300}>|\{\\[^{}]{0,300}\}", "", srt)
+
+
 def filter_path(p):
     """A file path written so ffmpeg's -vf can read it. On Windows C:\\x becomes C\\\\:/x (a bare ':' ends the option)."""
     return p.replace("\\", "/").replace(":", "\\\\:") if IS_WIN else p
+
+
+ASS_STYLE = ("Name Fontname Fontsize PrimaryColour SecondaryColour OutlineColour BackColour Bold Italic Underline StrikeOut ScaleX ScaleY "
+             "Spacing Angle BorderStyle Outline Shadow Alignment MarginL MarginR MarginV Encoding").split()
+
+
+def draw_filter(subs, spec="", tall=False):
+    """The -vf part that draws a subtitle file on the picture. Always the "ass" filter with full letter joining: the
+    "subtitles" filter puts the letters of Hindi, Bengali, Tamil and other scripts in the wrong order. So .srt is first
+    written as .ass, with the picked look as its style."""
+    old = "subtitles=%s" % filter_path(subs) + ("" if subs.endswith(".ass") else ":charenc=UTF-8:force_style='%s'" % sub_style(spec, tall))
+    if subs.endswith(".ass"):
+        return "ass=%s:shaping=complex" % filter_path(subs)
+    out = os.path.splitext(subs)[0] + "-draw.ass"
+    look = dict(x.split("=", 1) for x in sub_style(spec, tall).split(","))
+    look["Fontname"], look["Fontsize"] = look.pop("FontName"), look.pop("FontSize")
+    look["Alignment"] = {"2": "2", "10": "5", "6": "8"}[look["Alignment"]]      # (the old SSA numbers, as .ass counts them)
+    st = dict(dict.fromkeys(ASS_STYLE, "0"), Name="Default", SecondaryColour="&H00FFFFFF", BackColour="&H00000000", ScaleX="100",
+              ScaleY="100", MarginL="10", MarginR="10", Encoding="1")
+    st.update(look)
+    for k in ("Bold", "Italic"):
+        st[k] = "-1" if st[k] == "1" else "0"
+    try:
+        subprocess.run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-format_whitelist", "srt",
+                        "-i", subs, "-c:s", "ass", out], check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **LOW)
+        with open(out, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        text, n = re.subn(r"(?m)^Style: *Default,.*$", lambda m: "Style: " + ",".join(st[k] for k in ASS_STYLE), text)
+        if n != 1 or not re.search(r"(?m)^Format: *" + r", *".join(ASS_STYLE) + r"\s*$", text):
+            return old
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        return "ass=%s:shaping=complex" % filter_path(out)
+    except (OSError, subprocess.SubprocessError):
+        return old
 
 
 def burn_captions(job, src, srt, ext):
@@ -2698,25 +2995,40 @@ def burn_captions(job, src, srt, ext):
     every frame, which is slow on the small free server, so it waits for a free slot like a download."""
     ai = job["ai"]
     simple = os.path.join(job["dir"], "aicap-burn.srt")     # a plain path: the filter can't take odd names
-    with open(simple, "w", encoding="utf-8") as f:
-        f.write(srt)
+    try:       # (a web page's captions are a stranger's text: rebuilt first, like an uploaded subtitle file)
+        os.replace(clean_subs(srt, "captions.srt", job["dir"], plain=bool(ai.get("style"))), simple)
+    except UploadError:
+        ai["note"] = "This video's captions couldn't be read, so they aren't on the picture."
+        return
+    finally:
+        drop_cache_file(os.path.join(job["dir"], "subs-in.txt"))
+    length, seen = media_seconds(src) or 0, probe_upload(src)[2]
+    top, most = 0, 4 * file_size(src) + (64 << 20)
+    if length:      # (new small file types need many times their size when a normal player has to show them)
+        pic = next((s for s in seen if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")), {})
+        top = int(min(80e6, max(3 * file_size(src) * 8 / length, 12e6 * max(0.25, work_seconds(length, pic) / length))))
+        most = file_size(src) + int(length * top * 1.1 / 8) + (32 << 20)
+    if disk_free() - most < UPLOAD_KEEP_FREE:
+        ai["note"] = "The server has no room to draw the captions on this video now. They're in the .srt file instead."
+        return
     base = os.path.splitext(src)[0]
     out_ext = "webm" if ext == "webm" else ext if ext in ("mp4", "mkv") else "mp4"
     tmp = base + ".aiburn." + out_ext
     prog = os.path.join(job["dir"], "aicap-burn.progress")
     if out_ext == "webm":
-        v = ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf", "34"]
+        v = ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf", "24"]
     else:
-        v = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p"]
-    style = "FontName=Noto Sans,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=24"
+        v = ["-c:v", "libx264", "-preset", "superfast", "-crf", "19", "-pix_fmt", "yuv420p"] + (["-maxrate", str(top), "-bufsize", str(2 * top)] if top else [])
+    draw = draw_filter(simple, ai.get("style"), is_tall(seen))
     cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", prog] + FF_IN + ["-i", src,
-           "-map", "0:v:0", "-map", "0:a?", "-vf", "subtitles=%s:charenc=UTF-8:force_style='%s'" % (filter_path(simple), style)] + v + \
-          ["-c:a", "copy"] + (["-movflags", "+faststart"] if out_ext == "mp4" else []) + [tmp]
+           "-map", "0:v:0", "-map", "0:a?", "-vf", draw] + v + \
+          ["-c:a", "copy"] + (["-movflags", "+faststart"] if out_ext == "mp4" else []) + ["-fs", str(most), tmp]
     ai.update(detail="Waiting for a free spot to draw the captions…")
     end = time.time() + 1800
     got = False
+    gate = convert_gate if ai.get("site") else work_gate   # (the line for video work: lookups go on meanwhile)
     while not got and not job.get("cancelled") and time.time() < end:
-        got = work_gate.acquire(timeout=5)     # short waits, so Stop is noticed while queued
+        got = gate.acquire(timeout=5)     # short waits, so Stop is noticed while queued
     if not got:
         if not job.get("cancelled"):
             ai["note"] = "The server was too busy to draw the captions on the picture. They're in the .srt file instead."
@@ -2729,7 +3041,13 @@ def burn_captions(job, src, srt, ext):
             p = subprocess.Popen(NICE + cmd, stdout=subprocess.DEVNULL, stderr=ef, stdin=subprocess.DEVNULL,
                                  start_new_session=True, **LOW)
         ai["proc"] = p
+        begun, why = time.time(), ""
         while p.poll() is None:
+            if time.time() - begun > MAX_JOB_SECONDS or disk_free() < 1.5 * MIN_FREE_DISK:
+                why = "Drawing the captions took too long or too much space, so"
+                kill_tree(p)
+                p.wait()
+                break
             if job.get("cancelled"):     # Stop pressed (also covers a Stop that came just before ai["proc"] was set)
                 kill_tree(p)
                 p.wait()
@@ -2741,13 +3059,16 @@ def burn_captions(job, src, srt, ext):
                       detail="Drawing the captions on the video… %d%%" % min(99, done * 100 / total))
         if job.get("cancelled"):
             return
-        if p.returncode != 0 or not os.path.isfile(tmp):
+        if not why and file_size(tmp) >= most * 0.995:
+            why = "The video would get too big with the captions drawn on it, so"
+        if why or p.returncode != 0 or not os.path.isfile(tmp):
             log("AI captions: burn failed", read_text(job["out"] + ".burn.err")[-300:])
             try:
                 os.remove(tmp)
             except OSError:
                 pass
-            ai["note"] = "The captions couldn't be drawn on the picture, but you can download them as a .srt file."
+            ai["note"] = why + " they're in the .srt file instead." if why else \
+                "The captions couldn't be drawn on the picture, but you can download them as a .srt file."
             return
         final = base + "." + out_ext
         os.replace(tmp, final)
@@ -2758,16 +3079,16 @@ def burn_captions(job, src, srt, ext):
                 pass
             job["file"] = final
     finally:
-        work_gate.release()
+        gate.release()
 
 
 def start_ai_srt(qs, ip=""):
     """Long videos are streamed, not saved, so their AI captions are made separately as a .srt file."""
     url = qs.get("url", "")
-    if not GROQ_KEY:
+    if not AI_ON:
         return 404, {"error": "AI captions are not turned on on this site."}
     if not valid_url(url):
-        return 400, {"error": "Please enter a valid public http(s) link."}
+        return 400, {"error": "We can't open that link. Please copy the full address of the video and try again."}
     if not rate_ok(ip, "ai"):
         return 429, {"error": "You've made a lot of AI captions. Please wait an hour and try again."}
     hit = cached_info(url)
@@ -2790,7 +3111,7 @@ def start_ai_srt(qs, ip=""):
     name = ("%s [%s]" % (title, vid_id) if vid_id else title) + ".srt"
     # the smallest sound track is plenty for speech
     cmd = YTDLP + COMMON + LIMIT_ARGS + ["--newline", "-f", net_ok("ba[abr<=96]/wa/ba/w"), "-P", d, "-o", "sound.%(ext)s", "--", url]
-    proc = Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, (fast_path, hit["attempt"])), err, 900)
+    proc = Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, (fast_path, hit["attempt"]), most=MAX_JOB_SECONDS), err, 900, ip=ip)
     j = {"proc": proc, "dir": d, "ip": ip, "state": "downloading", "percent": 0, "detail": "Getting the sound…",
          "error": None, "srt": None, "name": name, "t": time.time(), "tr": qs.get("tr") == "1"}
     with lock:
@@ -2835,7 +3156,7 @@ def start_sub_files(qs, ip=""):
     url = qs.get("url", "")
     codes = sub_langs(qs.get("subs", ""))
     if not valid_url(url):
-        return 400, {"error": "Please enter a valid public http(s) link."}
+        return 400, {"error": "We can't open that link. Please copy the full address of the video and try again."}
     if not codes:
         return 400, {"error": "Please choose 1 to %d caption languages." % SUBS_MAX}
     if not rate_ok(ip, "download"):
@@ -2858,7 +3179,7 @@ def start_sub_files(qs, ip=""):
     cmd = YTDLP + COMMON + ["--skip-download", "--write-subs"] + (["--write-auto-subs"] if qs.get("subsAuto") == "1" else []) + \
         ["--sub-langs", ",".join(codes), "--convert-subs", "srt", "-P", d, "-o", "%(title).100s [%(id)s].%(ext)s",
          "--ffmpeg-location", os.path.dirname(FFMPEG) if os.path.isabs(FFMPEG) else FFMPEG, "--", url]
-    proc = Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, (fast_path, hit["attempt"])), err, 900)
+    proc = Queued("download", work_gate, lambda: RetryRun(cmd, out, err, url, (fast_path, hit["attempt"]), most=LIST_SECONDS), err, 900, ip=ip)
     j = {"proc": proc, "dir": d, "ip": ip, "state": "queued", "percent": 0, "detail": "", "error": None,
          "srt": None, "name": "", "t": time.time(), "files": [], "subs": []}
     with lock:
@@ -2945,6 +3266,7 @@ CHAT_MIME_RE = re.compile(r"^(image/(png|jpeg|webp|heic|heif)|application/pdf|"
                           r"audio/(wav|x-wav|mp3|mpeg|aiff|aac|ogg|flac|mp4|x-m4a|webm)|"
                           r"video/(mp4|mpeg|quicktime|webm|3gpp|x-flv|x-ms-wmv|mov|avi))$")
 CHAT_B64_RE = re.compile(r"^[A-Za-z0-9+/]*={0,2}$")
+chat_now = collections.Counter()     # visitor -> questions being answered
 chat_gate = threading.BoundedSemaphore(3)   # at most 3 questions at once, so big files can't fill the memory
 
 
@@ -3222,8 +3544,12 @@ def housekeeping():
                 j["finished"] = now
             # finished files normally stay an hour; only 10 minutes when the disk is getting full, 1 after Stop
             # (the same rule the page is told in "expires_in", so the two never disagree)
-            if j["finished"] and now - j["finished"] > keep_seconds(j):
-                shutil.rmtree(j["dir"], ignore_errors=True)
+            # ... but never under a visitor who is still saving it: a big file can take longer than an hour
+            since = now - (j["finished"] or now)
+            saving = not j.get("cancelled") and ((j.get("sending") and since < 12 * 3600) or
+                                                 (now < j.get("hold", 0) and since < 4 * 3600 and disk_free() > 2 * MIN_FREE_DISK))
+            if j["finished"] and now - j["finished"] > keep_seconds(j) and not saving:
+                drop_dir(j["dir"])
                 for f in os.listdir(WORK):
                     if f.startswith(jid):
                         try:
@@ -3232,6 +3558,10 @@ def housekeeping():
                             pass
                 with lock:
                     jobs.pop(jid, None)
+        try:
+            upload_sweep(now)
+        except Exception:
+            log("upload clean-up failed:", traceback.format_exc()[-600:])
         with lock:
             stale = [u for u, h in info_cache.items() if now - h["t"] > INFO_TTL]
             gone = [info_cache.pop(u) for u in stale]
@@ -3510,7 +3840,8 @@ def photo_json(opener, u, hosts):
             raise PhotoError("This post isn't available any more. It may have been deleted.")
         if e.code == 429:
             raise PhotoError("The site is limiting how often we may ask. Please try again in a few minutes.")
-        raise PhotoError("The site refused our request (error %d). Please try again later." % e.code)
+        log("photos: the site answered", e.code)
+        raise PhotoError("The site didn't let us get this post right now. Please try again later.")
     except (OSError, ValueError):
         raise PhotoError("The site took too long or couldn't be reached safely. Please try again.")
     if len(body) > PHOTO_JSON_MAX:
@@ -3707,7 +4038,7 @@ def start_photos(url, ip=""):
         except PhotoError as e:
             job["perror"] = str(e)
             raise
-    job["proc"] = Queued("lookup", lookup_gate, lambda: ThreadJob(work), err, 240)
+    job["proc"] = Queued("lookup", lookup_gate, lambda: ThreadJob(work), err, 240, ip=ip)
     with lock:
         jobs[jid] = job
     return 200, {"id": jid}
@@ -3730,10 +4061,716 @@ def photos_status(jid):
     return 200, {"photos": photos, "site": job["site"], "title": job["title"], "count": len(photos)}
 
 
+# ---------- upload a file (the Convert box) ----------
+# A visitor's own file, of any type, up to UPLOAD_MAX. Cloudflare refuses requests over 100 MB, so the page sends
+# the file in pieces, several at once: the upload runs as fast as the visitor's (and this server's) internet
+# allows, and a dropped connection only repeats the piece it was on. Nothing here slows an upload down.
+#   POST /api/upload/new     {name, size, format, resume?}  -> {id, block, have?}
+#   POST /api/upload/put?id=&o=<where the piece starts>      <- the piece itself
+#   POST /api/upload/done    {id, format, sub? or auto?, burn?, look?} -> {id} of a normal job (/api/status, /api/file, /api/cancel)
+#   POST /api/upload/cancel  {id}
+# The id is a secret only that visitor's page knows. The upload stays a while after it was converted, so another
+# file type doesn't need a new upload. Space is set aside before the first byte is accepted.
+UPLOAD_MAX = size_bytes(os.environ.get("UPLOAD_MAX", "10G"))
+UPLOAD_KEEP_FREE = size_bytes(os.environ.get("UPLOAD_KEEP_FREE", "5G"))   # never fill the disk further than this
+UPLOAD_BLOCK = 1 << 20           # pieces start and end on these borders (the last one ends with the file)
+UPLOAD_PIECE_MAX = 64 << 20      # biggest single piece
+UPLOAD_IDLE = 20 * 60            # an unfinished upload is deleted when nothing arrived for this long
+UPLOAD_KEPT = 20 * 60            # a finished one stays this long after it was last used (half that when it is big)
+UPLOAD_BIG = 2 << 30
+UPLOADS_PER_IP = 3               # unfinished uploads one visitor may have
+UPLOADS_MOST = 12                # ... and everybody together
+SUB_LINE = 10000                 # longest line in one
+SUB_MAX = 5 << 20                # biggest subtitle file
+VIDEO_OUT, AUDIO_OUT, PICTURE_OUT = ("mp4", "mkv", "webm"), ("mp3", "m4a", "wav", "flac", "opus"), ("jpg", "png", "webp")
+UPLOAD_OUT = VIDEO_OUT + AUDIO_OUT + PICTURE_OUT + ("zip",)
+# opened only as plain media types that never read other files (see MEDIA_DEMUXERS), and only from the disk
+UP_IN = ["-protocol_whitelist", "file", "-format_whitelist", MEDIA_DEMUXERS +
+         ",tiff_pipe,apng,ico,psd_pipe,jpegxl_pipe,j2k_pipe,dds_pipe,au,voc"]
+TEXT_SUBS = ("subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text")
+MKV_SOUND = ("aac", "mp3", "mp2", "ac3", "eac3", "dts", "truehd", "mlp", "flac", "opus", "vorbis", "alac", "wavpack", "tta", "wmav1", "wmav2",
+             "pcm_u8", "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "pcm_f64le", "pcm_s16be", "pcm_s24be", "pcm_s32be")
+MAX_PIXELS = 64 * 1000 * 1000    # bigger pictures would need more memory than a small server has
+VIDEO_PIXELS = 36 * 1000 * 1000  # (a video keeps many pictures in memory at once: 8K is the most)
+CLEAR_PIXELS = 24 * 1000 * 1000  # a see-through picture that becomes a JPG: takes the most memory of all
+UPLOAD_LONG = int(os.environ.get("UPLOAD_LONG_MINUTES", "30")) * 60    # longest video that is re-made picture by picture
+UPLOAD_AGE, UPLOAD_AGE_DONE = 24 * 3600, 3 * 3600   # nothing stays longer than this, whatever the visitor's page asks
+NO_SOUND = ("", "unknown", "none", "apple_apac")    # sound tracks ffmpeg can't read (iPhone's extra spatial sound)
+done_now = set()                            # visitors who are sending one of these now
+done_gate = threading.BoundedSemaphore(2)   # requests with a subtitle file inside, read into memory
+PACKED = ("zip", "7z", "rar", "gz", "bz2", "xz", "zst", "apk", "jar", "docx", "xlsx", "pptx", "epub", "mp4", "m4v", "mov",
+          "mkv", "webm", "avi", "mp3", "m4a", "aac", "ogg", "opus", "flac", "jpg", "jpeg", "png", "webp", "gif", "heic", "pdf")
+uploads = {}                     # id -> the upload
+upload_lock = threading.Lock()   # one new upload at a time looks at the free space
+look_gate = threading.BoundedSemaphore(3)    # finished uploads that are looked into at the same time
+auto_gate = threading.BoundedSemaphore(2)    # automatic subtitles: listening has its own line (see listen_gate), other videos go on meanwhile
+light_gate = threading.BoundedSemaphore(2)   # quick work (new container, sound, pictures, zip): never behind a long video
+_trash = set(x for x in old_work if os.path.isdir(x))    # folders that could not be deleted yet (Windows: a file in them was still open)
+
+
+class UploadError(Exception):
+    """Its text is shown to the visitor."""
+
+
+def drop_dir(d):
+    shutil.rmtree(d, ignore_errors=True)
+    with lock:
+        if os.path.isdir(d):
+            _trash.add(d)
+        else:
+            _trash.discard(d)
+
+
+def safe_name(name):
+    """The visitor's file name without its type, safe on Windows and Linux."""
+    base = os.path.splitext(re.split(r"[\\/]", str(name or ""))[-1])[0]
+    base = re.sub(r'[<>:"|?*%\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]', "_", base).strip(" .")
+    base = base[:100].encode("utf-8", "ignore")[:200].decode("utf-8", "ignore").strip(" .")   # (Linux counts bytes)
+    if not base or re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", base):
+        base = "file"
+    return base
+
+
+def file_type(name):
+    m = re.search(r"\.([A-Za-z0-9]{1,8})$", str(name or ""))
+    return m.group(1).lower() if m else ""
+
+
+def out_guess(size, fmt):
+    """About how big the converted file can get (the space that is set aside for it)."""
+    if fmt in ("mp4", "mkv", "webm", "zip"):
+        return int(size * 1.02) + (32 << 20)
+    if fmt in ("wav", "flac"):
+        return min(size * 12, 4 << 30) + (8 << 20)
+    if fmt in AUDIO_OUT:
+        return min(size * 2, 1 << 30) + (8 << 20)
+    return min(size * 12, 500 << 20) + (8 << 20)
+
+
+def file_size(path):
+    try:
+        return os.path.getsize(path)
+    except (OSError, TypeError):
+        return 0
+
+
+def upload_room():
+    """Free space that is not promised to anybody yet."""
+    free = disk_free()
+    keep = max(MIN_FREE_DISK, UPLOAD_KEEP_FREE)
+    with lock:
+        ups = [(u["size"] - u["got"], u["out"]) for u in uploads.values()]
+        busy = [(j["plan_out"], j["conv"]["temp"]) for j in jobs.values()
+                if j.get("plan_out") and j["conv"]["proc"].poll() is None]
+    return free - keep - sum(a + b for a, b in ups) - sum(max(0, p - file_size(t)) for p, t in busy)
+
+
+def no_room(room):
+    gb = max(0, room) / 2 / (1 << 30)
+    return 503, {"error": "The server has no room for a file this big right now." +
+                 (" It can take about %.1f GB at the moment." % gb if gb >= 0.1 else "") + " Please try again later.",
+                 "kind": "room"}
+
+
+def upload_jobs(uid, running=False):
+    with lock:
+        return [j for j in jobs.values() if j.get("upload") == uid and (not running or j["conv"]["proc"].poll() is None)]
+
+
+def drop_upload(uid, why=""):
+    """Delete an upload; conversions that still read it are stopped first."""
+    with lock:
+        u = uploads.pop(uid, None)
+    if not u:
+        return
+    u["gone"] = True
+    for j in upload_jobs(uid, running=True):
+        j["fail"] = j.get("fail") or why or STOP_MSG
+        kill_tree(j["conv"]["proc"])
+    drop_dir(u["dir"])
+
+
+def have_bits(u):
+    bits = bytearray((len(u["have"]) + 7) // 8)
+    for i, x in enumerate(u["have"]):
+        if x:
+            bits[i >> 3] |= 1 << (i & 7)
+    return base64.b64encode(bytes(bits)).decode()
+
+
+def upload_new(req, ip):
+    name, fmt = str(req.get("name") or "file")[:300], str(req.get("format") or "").lower()
+    size = req.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        return 400, {"error": "That request didn't work. Please try again."}
+    if size == 0:
+        return 400, {"error": "This file is empty."}
+    if size > UPLOAD_MAX:
+        return 413, {"error": "This file is too big. The limit is %d GB." % (UPLOAD_MAX >> 30) if UPLOAD_MAX >= 1 << 30
+                     else "This file is too big."}
+    if fmt not in UPLOAD_OUT:
+        return 400, {"error": "Please choose a file type first."}
+    old = str(req.get("resume") or "")
+    with lock:
+        u = uploads.get(old)
+    if u and not u["gone"] and u["size"] == size and u["name"] == name:
+        return 200, {"id": old, "block": UPLOAD_BLOCK, "have": have_bits(u)}
+    with upload_lock:
+        with lock:
+            open_now = [u for u in uploads.values() if u["got"] < u["size"]]
+            mine = sum(1 for u in open_now if ip_key(u["ip"]) == ip_key(ip))
+        if mine >= UPLOADS_PER_IP:
+            return 429, {"error": "You already have %d uploads running. Please wait for one to finish." % UPLOADS_PER_IP}
+        if len(open_now) >= UPLOADS_MOST:
+            return 503, {"error": BUSY}
+        out = out_guess(size, fmt)
+        room = upload_room()
+        if size + out > room:
+            return no_room(room)
+        held = sum(u["size"] - u["got"] + u["out"] for u in open_now if ip_key(u["ip"]) == ip_key(ip))
+        if held and held + size + out > (room + held) / 2:      # (one file may take what is free, a second one not the rest too)
+            return 429, {"error": "Your other upload needs most of the free space. Please wait for it to finish."}
+        if not rate_ok(ip, "upload"):
+            return 429, {"error": "You've uploaded a lot of files. Please wait an hour and try again.", "kind": "limit"}
+        uid = uuid.uuid4().hex
+        d = os.path.join(WORK, "up-" + uid)
+        os.makedirs(d)
+        ext = file_type(name)
+        path = os.path.join(d, "in" + ("." + ext if ext else ""))
+        open(path, "wb").close()
+        u = {"dir": d, "path": path, "name": name, "ext": ext, "size": size, "got": 0, "out": out, "ip": ip,
+             "have": bytearray((size + UPLOAD_BLOCK - 1) // UPLOAD_BLOCK), "t": time.time(), "made": time.time(), "whole": 0, "gone": False,
+             "lock": threading.Lock(), "starting": False}
+        with lock:
+            uploads[uid] = u
+    track(ip, "upload", "%s, %.1f MB, to %s" % (ext or "no type", size / 1048576.0, fmt))   # (never the file's name)
+    return 200, {"id": uid, "block": UPLOAD_BLOCK}
+
+
+def upload_mark(u, start, end):
+    """Bytes start..end are on the disk now."""
+    with u["lock"]:
+        for b in range(start // UPLOAD_BLOCK, (end + UPLOAD_BLOCK - 1) // UPLOAD_BLOCK):
+            if not u["have"][b]:
+                u["have"][b] = 1
+                u["got"] += min(UPLOAD_BLOCK, u["size"] - b * UPLOAD_BLOCK)
+                u["t"] = time.time()
+        if u["got"] >= u["size"] and not u["whole"]:
+            u["whole"] = time.time()
+
+
+def probe_upload(src):
+    """(format name, length in seconds, streams) of an uploaded file; ("", 0, []) when it is no media file."""
+    try:
+        # (-max_pixels: a tiny file can hold a gigantic picture, which must not be unpacked just to look at it)
+        r = subprocess.run([FFPROBE, "-v", "error", "-max_pixels", str(MAX_PIXELS)] + UP_IN + ["-show_entries",
+                            "format=duration,format_name:stream=index,codec_type,codec_name,pix_fmt,width,height,channels,sample_rate,avg_frame_rate"
+                            ":stream_disposition=attached_pic:stream_side_data=rotation", "-of", "json", src],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **LOW)
+        d = json.loads(r.stdout or "{}")
+        f = d.get("format") or {}
+        try:
+            length = max(0.0, float(f.get("duration") or 0))
+        except ValueError:
+            length = 0.0
+        return str(f.get("format_name") or ""), length, [s for s in d.get("streams") or [] if isinstance(s, dict)]
+    except Exception:
+        return "", 0.0, []
+
+
+def real_length(src):
+    """The length of a video that doesn't say it (browser recordings): read through once. 0 when that takes too long."""
+    try:
+        r = subprocess.run([FFMPEG, "-v", "error", "-nostats", "-progress", "-"] + UP_IN + ["-i", src, "-map", "0:v:0?", "-map", "0:a:0?",
+                            "-c", "copy", "-f", "null", "-"], capture_output=True, text=True, timeout=50, stdin=subprocess.DEVNULL, **LOW)
+        return int((re.findall(r"out_time_us=(\d+)", r.stdout) or ["0"])[-1]) / 1e6
+    except Exception:
+        return 0.0
+
+
+def work_seconds(length, v):
+    """How much work re-making a video is, counted in seconds of a normal 1080p, 30 pictures a second video."""
+    try:
+        up, down = (str(v.get("avg_frame_rate") or "30/1").split("/") + ["1"])[:2]
+        rate = min(240.0, float(up) / float(down)) or 30.0
+    except (ValueError, ZeroDivisionError):
+        rate = 30.0
+    return length * max(1.0, int(v.get("width") or 0) * int(v.get("height") or 0) * rate / (1920 * 1080 * 30.0))
+
+
+ASS_FIELDS = "Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+
+
+def usual_ass(text):
+    """An .ass file whose lines have their fields in an unusual order or number, put in the usual one: ffmpeg only
+    knows that one and would lose the words."""
+    out, order, events = [], None, False
+    for line in text.split("\n"):
+        kind, _, rest = line.partition(":")
+        if line.lstrip().startswith("["):
+            events = line.strip().lower() == "[events]"
+        elif events and kind.strip() == "Format":
+            order = [x.strip().lower() for x in rest.split(",")[:40]]
+            line = "Format: " + ASS_FIELDS
+        elif events and order and order[-1] == "text" and kind.strip() == "Dialogue":
+            have = dict(zip(order, rest.split(",", len(order) - 1)))
+            line = "Dialogue: " + ",".join(have.get(f.lower(), "0" if f == "Layer" or f.startswith("Margin") else "").strip()
+                                           for f in ASS_FIELDS.split(", "))
+        out.append(line)
+    return "\n".join(out)
+
+
+def clean_subs(text, name, d, plain=False):
+    """The visitor's subtitle file, rewritten by ffmpeg as plain .srt (or .ass, which keeps its colours and places).
+    Later steps only ever open this rewritten copy. plain: .srt without its own colours, for a look the visitor picked."""
+    kind = {"srt": "srt", "vtt": "webvtt", "ass": "ass", "ssa": "ass"}.get(file_type(name))
+    if not kind:
+        raise UploadError("Subtitles must be a .srt, .vtt, .ass or .ssa file.")
+    ext = "ass" if kind == "ass" and not plain else "srt"
+    raw, out = os.path.join(d, "subs-in.txt"), os.path.join(d, "subs." + ext)
+    text = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+    # no real subtitle is that long, and it would take ages to look through (ffmpeg reads a whole .srt entry again for every "<")
+    # (an .ass drawing is one long line, which is quick to read)
+    if any(len(x) > (SUB_LINE if kind != "ass" else 20 * SUB_LINE) for x in text.split("\n")) or (kind != "ass" and any(len(x) > SUB_LINE for x in re.split(r"\n[ \t]*\n", text))):
+        raise UploadError("No subtitles could be read from that subtitle file.")
+    with open(raw, "w", encoding="utf-8", newline="\n") as f:
+        f.write(usual_ass(text) if kind == "ass" else text)
+    try:
+        r = subprocess.run([FFMPEG, "-y", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", kind, "-f", kind,
+                            "-i", raw, "-map", "0:s:0", "-f", ext, out], capture_output=True, timeout=25,
+                           stdin=subprocess.DEVNULL, **LOW)
+        ok = r.returncode == 0 and re.search(r"-->" if ext == "srt" else r"(?m)^Dialogue:", read_text(out))
+    except Exception:
+        ok = False
+    if not ok:
+        raise UploadError("No subtitles could be read from that subtitle file.")
+    # ffmpeg's subtitle filter guesses a file's type from its text, so a hidden playlist could make it open other
+    # files: only text that starts and is built like real subtitles goes on
+    text = read_text(out)
+    if any(len(x) > (2 if kind != "ass" else 40) * SUB_LINE for x in text.split("\n")):
+        raise UploadError("No subtitles could be read from that subtitle file.")
+    if ext == "ass":
+        keep, on = [], False
+        for line in text[text.find("[Script Info]"):].splitlines() if "[Script Info]" in text else []:
+            if re.match(r"\s*\[[^\]]*\]\s*$", line):
+                on = line.strip().lower() in ("[script info]", "[v4+ styles]", "[v4 styles]", "[events]")
+            if on:
+                keep.append(line)
+        text = "\n".join(keep) + "\n"
+    elif plain:
+        text = no_colour_tags(text)
+    words = text if ext == "ass" else re.sub(r"(?m)^\d+$|^.*-->.*$|<[^<>]{0,300}>|\{[^{}]{0,300}\}", "", text)
+    if not words.strip() or "<mpd" in text.lower() or not re.match(r"\[Script Info\]\n" if ext == "ass" else r"\d+\n\d\d+:\d\d:\d\d", text):
+        raise UploadError("No subtitles could be read from that subtitle file.")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    return out
+
+
+EVEN = "scale=trunc(iw/2)*2:trunc(ih/2)*2"   # the full size (these video types need even numbers)
+EXACT = "Exactly the same quality as your file."
+
+
+def upload_plan(u, fmt, subs, burn, look, dst, progress):
+    """(ffmpeg command, length in seconds, slow?, note for the visitor, most bytes it may write). Picture and sound are kept as they are
+    whenever the new file type can hold them, so most files are ready in seconds and lose nothing."""
+    src, mins, most = u["path"], UPLOAD_LONG // 60, out_guess(u["size"], fmt)
+    with open(src, "rb") as f:
+        head = f.read(16)
+    if head[4:8] == b"ftyp" and head[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"heim", b"heis"):
+        raise UploadError("iPhone HEIC photos can't be converted here yet. Pick ZIP, or send the photo as JPG from your phone.")
+    kind, length, streams = probe_upload(src)
+    pics = [s for s in streams if s.get("codec_type") == "video" and (s.get("disposition") or {}).get("attached_pic")]
+    video = [s for s in streams if s.get("codec_type") == "video" and s not in pics]
+    audio = [s for s in streams if s.get("codec_type") == "audio" and str(s.get("codec_name") or "") not in NO_SOUND
+             and int(s.get("channels") or 0) > 0]
+    psubs = [s for s in streams if s.get("codec_type") == "subtitle" and s.get("codec_name") in ("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle")]
+    fonts = [s for s in streams if s.get("codec_type") == "attachment" and s.get("codec_name") in ("ttf", "otf")] if "matroska" in kind else []
+    tsubs = [s for s in streams if s.get("codec_type") == "subtitle" and s.get("codec_name") in TEXT_SUBS]
+    if not (video or audio or pics):
+        raise UploadError("This isn't a video, sound or picture file we can read (it may be damaged). You can still pick ZIP.")
+    size_of = lambda s: int(s.get("width") or 0) * int(s.get("height") or 0)
+    still = bool(video) and not audio and ("_pipe" in kind or kind in ("image2", "ico"))
+    pics = [s for s in pics if size_of(s)]
+    if fmt not in AUDIO_OUT and video and not any(size_of(s) for s in video):
+        raise UploadError("We can't read the picture in this file. It may be damaged, or far too large. You can still pick ZIP.")
+    video = sorted((s for s in video if size_of(s)), key=size_of, reverse=True) if still else [s for s in video if size_of(s)]   # (.ico: the biggest one)
+    if any(size_of(s) > MAX_PIXELS for s in video + pics) or (not still and any(size_of(s) > VIDEO_PIXELS for s in video)):
+        raise UploadError("This picture is too large to convert here.")
+    u["pixels"] = max([size_of(s) for s in video + pics] or [0])
+    # sound without a header only guesses its length, joined recordings (.ts, .mpg) tell the length of one part
+    if (not length or kind in ("aac", "mp3", "mpegts", "mpeg")) and not still and (video or audio):
+        length = max(real_length(src), length if kind not in ("aac", "mp3") else 0) or length
+    a = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-stats_period", "2", "-progress", progress,
+         "-max_pixels", str(MAX_PIXELS), "-fflags", "+genpts"] + UP_IN + ["-i", src]
+    note = None
+
+    if fmt in PICTURE_OUT:
+        v = (video or pics)
+        if not v:
+            raise UploadError("There is no picture in this file.")
+        a[1:1] = ["-filter_threads", "1", "-filter_complex_threads", "1"]
+        a[a.index("-i"):a.index("-i")] = ["-threads", "1"]
+        a += ["-map", "0:%d" % v[0]["index"], "-an", "-sn"]
+        clear = re.match(r"rgba|bgra|argb|abgr|ya\d|yuva|gbrap|pal8", str(v[0].get("pix_fmt") or ""))
+        if fmt == "jpg" and not clear:
+            a += ["-pix_fmt", "yuvj420p", "-frames:v", "1", "-q:v", "1", "-qmin", "1", "-update", "1", "-f", "image2"]
+        elif fmt == "jpg":   # see-through parts become white (JPG has none)
+            if size_of(v[0]) > CLEAR_PIXELS:
+                raise UploadError("This see-through picture is too large to make a JPG here. Pick PNG or WEBP.")
+            a = a[:-4] + ["-filter_complex", "[0:%d]format=rgba,split[a][b];[a]drawbox=c=white:t=fill:replace=1[w];"
+                          "[w][b]overlay,format=yuvj420p[o]" % v[0]["index"], "-map", "[o]", "-frames:v", "1", "-q:v", "1", "-qmin", "1",
+                          "-update", "1", "-f", "image2"]
+        elif fmt == "png":
+            a += ["-frames:v", "1", "-update", "1", "-c:v", "png", "-f", "image2"]
+        else:
+            moving = kind in ("gif", "apng")
+            a += ["-c:v", "libwebp", "-quality", "95"] + (["-loop", "0"] if moving else ["-frames:v", "1"]) + ["-f", "webp"]
+        return a + ["-fs", str(most), dst], length, False, None, most
+
+    if fmt in AUDIO_OUT:
+        if not audio:
+            raise UploadError("There is no sound in this file.")
+        s = audio[0]
+        name, stereo = s.get("codec_name"), ["-ac", "2"] if int(s.get("channels") or 2) > 2 else []
+        a += ["-map", "0:%d" % s["index"]]
+        cover = [p for p in pics if p.get("codec_name") in ("mjpeg", "png")] if fmt in ("mp3", "m4a", "flac") else []
+        if cover:
+            a += ["-map", "0:%d" % cover[0]["index"], "-c:v", "copy", "-disposition:v:0", "attached_pic"]
+        if fmt == "mp3":
+            a += (["-c:a", "copy"] if name == "mp3" else ["-c:a", "libmp3lame", "-b:a", "320k"] + stereo) + ["-id3v2_version", "3"]
+        elif fmt == "m4a":
+            a += ["-c:a", "copy"] if name == "aac" else ["-c:a", "aac", "-b:a", "256k"] + stereo
+        elif fmt == "opus":
+            a += ["-c:a", "copy"] if name == "opus" else ["-c:a", "libopus", "-b:a", "192k"] + stereo
+        elif fmt == "flac":
+            a += ["-c:a", "flac"]
+        else:
+            deep = name in ("flac", "alac", "wavpack", "tta", "truehd") or str(name).startswith(("pcm_s24", "pcm_s32", "pcm_f"))
+            a += ["-c:a", "pcm_s24le" if deep else "pcm_s16le", "-rf64", "auto"]
+            if length:      # sound that isn't packed: its size is known exactly
+                most = 8 << 20
+                most += int(length * int(s.get("sample_rate") or 48000) * int(s.get("channels") or 2) * (3 if deep else 2) * 1.05)
+        if fmt != "wav" and length:
+            most = max(most, int(length * (int(s.get("sample_rate") or 48000) * int(s.get("channels") or 2) * 3 if fmt == "flac" else 41000)) + (8 << 20))
+        same = fmt in ("flac", "wav") or {"mp3": "mp3", "m4a": "aac", "opus": "opus"}[fmt] == name
+        return a + ["-fs", str(most), dst], length, False, "Exactly the same sound quality as your file." if same else None, most
+
+    if not video:
+        raise UploadError("There is no video in this file, only %s. Pick a different type." % ("sound" if audio else "a picture"))
+    if still:
+        raise UploadError("This is a picture, not a video. Pick JPG, PNG or WEBP.")
+    v, codec = video[0], video[0].get("codec_name")
+    keep_v, keep_a = fits(fmt, [v], audio) if fmt != "mkv" else (codec not in ("apng", "svq1", "svq3"), True)
+    if burn:
+        keep_v = False
+    if not keep_v and not length:
+        raise UploadError("The length of this video can't be read, so it can't be re-made here. Pick MKV instead"
+                          + (", with \u201cOn/off in the player\u201d." if burn else "."))
+    heavy = work_seconds(length, v)
+    if not keep_v and heavy > UPLOAD_LONG:
+        if burn:
+            raise UploadError("This video is too long to draw subtitles on here (the limit is %d minutes, less for 4K). "
+                              "Pick \u201cOn/off in the player\u201d instead: that works for any length." % mins)
+        if fmt == "webm":
+            raise UploadError("This video is too long to turn into WEBM here (the limit is %d minutes, less for 4K). Pick MP4 or MKV instead." % mins)
+        if codec not in ("hevc", "av1", "vp9", "h264", "mpeg4", "mpeg2video"):
+            raise UploadError("This video is too long to turn into MP4 here (the limit is %d minutes, less for 4K). Pick MKV instead." % mins)
+        keep_v = True      # MP4 can hold it as it is; only some older players can't show it
+        note = "Exactly the same picture quality as your file. It is still %s video, which a very old player may not show." % codec.upper()
+    if subs:
+        a += (["-protocol_whitelist", "file", "-format_whitelist", "srt,ass", "-i", subs] if not burn else [])
+    a += ["-map", "0:%d" % v["index"]] + [x for t in audio for x in ("-map", "0:%d" % t["index"])]
+    if subs and not burn:
+        a += ["-map", "1:0"]
+    tsubs, psubs, fonts = tsubs[:20], (psubs[:40] if fmt == "mkv" else []), (fonts[:60] if fmt == "mkv" else [])
+    lost = fmt != "mkv" and any(s.get("codec_type") == "subtitle" and s.get("codec_name") not in TEXT_SUBS for s in streams)
+    for s in tsubs + psubs + fonts:
+        a += ["-map", "0:%d" % s["index"]]
+    if keep_v:
+        a += ["-c:v", "copy"] + (["-tag:v", "hvc1"] if fmt == "mp4" and codec == "hevc" else [])
+    else:       # near-perfect quality; the most it may take is far above what a video like this needs
+        top = int(min(80e6, max(3 * u["size"] * 8 / length, 12e6 * max(0.25, heavy / length))))
+        most = int(length * (top * 1.1 + 300e3) / 8) + (32 << 20)
+        if fmt == "webm":
+            a += ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf", "20"]
+        else:
+            a += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-maxrate", str(top), "-bufsize", str(2 * top)]
+        vf = EVEN
+        if burn:
+            vf += "," + draw_filter(subs, look, is_tall([v]))
+        a += ["-pix_fmt", "yuv420p", "-vf", vf]
+    many = ["-ac", "2"] if any(int(s.get("channels") or 2) > 2 for s in audio) else []
+    odd = [k for k, t in enumerate(audio) if fmt == "mkv" and t.get("codec_name") not in MKV_SOUND]     # (disc and camera sound MKV has no name for)
+    a += ["-c:a", "copy"] if keep_a else (["-c:a", "libopus", "-b:a", "192k"] if fmt == "webm" else ["-c:a", "aac", "-b:a", "256k"]) + many
+    for k in odd:
+        pcm = str(audio[k].get("codec_name")).startswith("pcm_")
+        a += ["-c:a:%d" % k] + (["flac"] if pcm else ["aac", "-b:a:%d" % k, "256k"])
+        keep_a, most = keep_a and pcm, most + int(length * (int(audio[k].get("sample_rate") or 48000) * int(audio[k].get("channels") or 2) * 3 if pcm else 34000))
+    if (subs and not burn) or tsubs or psubs:
+        if fmt == "mkv":   # .ass keeps its looks; MP4's own text type has to become .srt
+            a += ["-c:s", "copy"]
+            for k, s in enumerate(tsubs, 1 if subs and not burn else 0):
+                if s.get("codec_name") not in ("subrip", "ass", "ssa", "webvtt"):
+                    a += ["-c:s:%d" % k, "srt"]
+        else:
+            a += ["-c:s", "mov_text" if fmt == "mp4" else "webvtt"]
+        if subs and not burn:   # the new subtitles are the ones that show
+            a += ["-disposition:s", "0", "-disposition:s:0", "default", "-metadata:s:s:0", "title=Subtitles"]
+    if fonts:
+        a += ["-c:t", "copy"]
+    if not keep_a and not odd:
+        most += int(length * 34000 * len(audio))
+    if not keep_v and kind not in ("mpegts", "mpeg"):              # (a file that lies about its length still ends)
+        a += ["-t", "%.1f" % (length + 60)]
+    if fmt == "mp4" and u["size"] < UPLOAD_BIG:   # (would write a very big file twice)
+        a += ["-movflags", "+faststart"]
+    a += ["-max_muxing_queue_size", "4096"]
+    if keep_v and not note:
+        note = EXACT if keep_a else "Exactly the same picture quality as your file."
+    if lost:
+        note = ((note or "") + " This file's own subtitles are pictures, which only MKV can hold: pick MKV to keep them.").strip()
+    return a + ["-fs", str(most), dst], length, not keep_v, note, most
+
+
+def zip_upload(u, c, name):
+    """Any other file: packed into a ZIP. Types that are packed already are only stored (nothing would be won)."""
+    def work(tj):
+        how = zipfile.ZIP_STORED if u["ext"] in PACKED else zipfile.ZIP_DEFLATED
+        zi = zipfile.ZipInfo(name, time.localtime()[:6])
+        zi.compress_type = how
+        zi.external_attr = 0o644 << 16
+        with open(u["path"], "rb") as src, zipfile.ZipFile(c["temp"], "w", how, allowZip64=True, compresslevel=4) as zf, \
+                zf.open(zi, "w", force_zip64=u["size"] > 2 << 30) as dst:
+            n = 0
+            while True:
+                if tj.killed:
+                    raise PhotoError("stopped")
+                d = src.read(1 << 20)
+                if not d:
+                    break
+                dst.write(d)
+                n += len(d)
+                c["pct"] = min(99.9, n * 100.0 / u["size"])
+    return ThreadJob(work)
+
+
+def auto_job(u, c, d, fmt, burn, look, slow):
+    """Automatic subtitles: first listen, then make the video (slow: that part waits in the line for slow work)."""
+    def work(tj):
+        st = c["ai"] = {"percent": 0, "detail": "Listening to the sound\u2026"}
+        try:
+            srt, _ = make_srt(u["path"], d, False, st, lambda: tj.killed or u["gone"])
+            subs = clean_subs(srt, "auto.srt", d, plain=bool(look))
+            cmd, c["duration"], _, _, c["most"] = upload_plan(u, fmt, subs, burn, look, c["temp"], c["progress"])
+        except (AiError, UploadError) as e:
+            c["msg"] = str(e)
+            raise PhotoError("subtitles")
+        turn, end = not slow or bool(GROQ_KEY), time.time() + 2 * MAX_JOB_SECONDS
+        held = not turn
+        try:
+            while not turn:
+                st["detail"] = "Waiting for a free spot to make the video\u2026"
+                turn = convert_gate.acquire(timeout=1)
+                if not turn and (tj.killed or u["gone"] or time.time() > end):
+                    held = False
+                    raise PhotoError("stopped")
+            c["t0"] = time.time()
+            p = run_tool(cmd, os.path.join(d, "ffmpeg.out"), c["err"])
+            c["ai"] = None
+            while p.poll() is None:
+                if tj.killed:
+                    kill_tree(p)
+                time.sleep(0.3)
+            if p.returncode != 0:
+                raise PhotoError("ffmpeg")
+        finally:
+            if held and turn:
+                convert_gate.release()
+    return ThreadJob(work)
+
+
+def upload_done(req, ip):
+    """Everything has arrived: start the conversion as a normal job."""
+    uid, fmt = str(req.get("id") or ""), str(req.get("format") or "").lower()
+    burn, sub = req.get("burn") is True, req.get("sub")
+    with lock:
+        u = uploads.get(uid)
+    if not u or u["gone"]:
+        return 404, {"error": "This upload has expired. Please upload the file again.", "kind": "expired"}
+    if fmt not in UPLOAD_OUT:
+        return 400, {"error": "Please choose a file type first."}
+    if u["got"] < u["size"]:
+        return 409, {"error": "Some of the file is still missing.", "kind": "missing", "have": have_bits(u)}
+    if sub is not None and not (isinstance(sub, dict) and isinstance(sub.get("text"), str) and len(sub["text"]) <= SUB_MAX):
+        return 413, {"error": "That subtitle file is too big (the limit is %d MB)." % (SUB_MAX >> 20)}
+    if fmt not in VIDEO_OUT:
+        sub = None
+    auto = req.get("auto") is True and fmt in VIDEO_OUT
+    if auto and not AI_ON:
+        return 422, {"error": "Automatic subtitles are not turned on here.", "kind": "file"}
+    burn = burn and (auto or sub is not None)
+    with lock:
+        begun = sum(1 for x in uploads.values() if x["starting"] and ip_key(x["ip"]) == ip_key(ip))
+    if begun >= 2:         # (one visitor never holds all the places for that)
+        return 429, {"error": "Please wait a moment."}
+    if active_for(jobs, ip) + begun >= PER_IP_ACTIVE:
+        return 429, {"error": "You already have %d files being made. Please wait for one to finish." % PER_IP_ACTIVE}
+    with u["lock"]:
+        if u["starting"]:
+            return 429, {"error": "Please wait a moment."}
+        u["starting"] = True
+    d, looking = None, False
+    try:
+        looking = look_gate.acquire(timeout=40)
+        if not looking:
+            return 503, {"error": BUSY}
+        out = out_guess(u["size"], fmt)
+        with upload_lock:
+            u["out"] = 0              # (its own promise is taken back first, then made again for the job)
+            room = upload_room()
+            if out > room:
+                return no_room(room * 2)
+            u["out"] = out
+        jid = uuid.uuid4().hex
+        d = os.path.join(WORK, jid)
+        os.makedirs(d)
+        base = safe_name(u["name"])
+        c = {"ext": fmt, "final": os.path.join(d, base + "." + fmt), "temp": os.path.join(d, "making." + fmt),
+             "progress": os.path.join(d, "progress.txt"), "err": os.path.join(d, "ffmpeg.err"), "duration": 0, "proc": None}
+        note, slow, folder = None, False, d     # (d itself is cleared below, before the job starts)
+        if fmt == "zip":
+            c["pct"] = 0.0
+            inner = base + ("." + u["ext"] if u["ext"] else "")
+
+            def begin():
+                return zip_upload(u, c, inner)
+        else:
+            look = look_of(req.get("look")) if burn else ""
+            subs = clean_subs(sub["text"], sub.get("name"), d, plain=bool(look)) if sub and not auto else None
+            if auto:
+                _, long, streams = probe_upload(u["path"])
+                long = long or real_length(u["path"])
+                if not any(s.get("codec_type") == "audio" for s in streams):
+                    raise UploadError("This video has no sound, so there is nothing to write down.")
+                if not GROQ_KEY and long > LISTEN_MAX:
+                    raise UploadError("This video is too long for automatic subtitles here (the limit is %d minutes)." % (LISTEN_MAX // 60))
+                if not rate_ok(ip, "ai"):
+                    return 429, {"error": "You've made a lot of automatic subtitles. Please wait an hour.", "kind": "limit"}
+                subs = os.path.join(d, "subs.srt")   # (made later: this first plan only looks for problems)
+            cmd, c["duration"], slow, note, most = upload_plan(u, fmt, subs, burn, look, c["temp"], c["progress"])
+            with upload_lock:         # now it is known how big the result can get
+                room = upload_room() + out
+                if most > room:
+                    return no_room(room * 2)
+                u["out"] = out = c["most"] = most
+
+            def begin():
+                return auto_job(u, c, folder, fmt, burn, look, slow) if auto else run_tool(cmd, os.path.join(folder, "ffmpeg.out"), c["err"])
+
+        def start():
+            c["t0"] = time.time()
+            return begin()
+        if u["gone"]:
+            raise UploadError(STOP_MSG)
+
+        def after(rc):
+            if rc == 0 and c.get("most") and file_size(c["temp"]) >= c["most"] * 0.995:   # ffmpeg stopped at its limit
+                c["msg"], rc = "The converted file would get too big for this server. Pick a different type.", 1
+            for _ in range(20 if rc else 0):       # nobody can use a half-made file: its space is free again at once
+                try:
+                    os.remove(c["temp"])
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            return rc
+        big_picture = fmt in PICTURE_OUT and u.get("pixels", 0) > CLEAR_PIXELS     # one at a time: they need much memory
+        line, gate = ("auto", auto_gate) if auto and not GROQ_KEY else ("convert", convert_gate) if slow or big_picture else ("light", light_gate)
+        if waiting[line] >= (MAX_WAITING if line == "light" else 5):
+            return 503, {"error": BUSY}
+        c["proc"] = Queued(line, gate, start, c["err"], (1 if line == "light" else 2) * MAX_JOB_SECONDS, after)
+        job = {"proc": Finished(), "dir": d, "out": os.path.join(WORK, jid + ".out"), "err": os.path.join(WORK, jid + ".err"),
+               "finished": None, "ip": ip, "source": u["path"], "file": None, "lock": threading.Lock(), "srt": None,
+               "sub_files": False, "ai": None, "fake": note, "conv": c, "upload": uid, "plan_out": out}
+        with lock:
+            jobs[jid] = job
+            u["out"], u["t"] = 0, time.time()     # the job carries the promise now
+        d = None
+        return 200, {"id": jid}
+    except UploadError as e:
+        return 422, {"error": str(e), "kind": "file"}
+    finally:
+        if looking:
+            look_gate.release()
+        u["starting"], u["out"] = False, 0
+        if d:
+            drop_dir(d)
+
+
+def upload_sweep(now):
+    """Part of housekeeping(): old uploads, a nearly full disk, folders that could not be deleted before."""
+    with lock:
+        ups, trash = list(uploads.items()), list(_trash)
+    for d in trash:
+        drop_dir(d)
+    for uid, u in ups:
+        if u["starting"] or upload_jobs(uid, running=True):
+            u["t"] = now
+        elif now - u["made"] > UPLOAD_AGE or (u["whole"] and now - u["whole"] > UPLOAD_AGE_DONE):
+            drop_upload(uid)
+        elif u["got"] < u["size"]:
+            # nothing came for a while; not even a first piece; or so slowly that it only keeps the space from others
+            if now - u["t"] > (UPLOAD_IDLE if u["got"] else 240) or \
+                    (u["size"] > UPLOAD_BIG and now - u["made"] > UPLOAD_IDLE and u["got"] < 30000 * (now - u["made"] - UPLOAD_IDLE)):
+                drop_upload(uid)
+        elif now - u["t"] > (UPLOAD_KEPT / 2 if u["size"] > UPLOAD_BIG else UPLOAD_KEPT):
+            drop_upload(uid)
+    if disk_free() > max(1.5 * MIN_FREE_DISK, UPLOAD_KEEP_FREE / 2):
+        return
+    # The disk is filling up (every result has a limit, so it is mostly something else): first the conversion that
+    # has written the most is stopped, one per round. Only when none is left, an upload: one nobody is sending, if any.
+    with lock:
+        busy = [(file_size(j["conv"]["temp"]), k) for k, j in jobs.items()
+                if j.get("upload") and not j.get("fail") and j["conv"]["proc"].poll() is None]
+        left = sorted((u["got"] < u["size"], u["t"], uid) for uid, u in uploads.items())
+    if busy:
+        j = jobs.get(max(busy)[1])
+        if j:
+            log("conversion stopped: disk nearly full")
+            j["fail"] = DISK_MSG
+            kill_tree(j["conv"]["proc"])
+    elif left and disk_free() < 1.5 * MIN_FREE_DISK:
+        log("upload deleted: disk nearly full")
+        drop_upload(left[0][2], DISK_MSG)
+
+
 # ---------- web server ----------
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "errordownloads"
+    server_version, sys_version = "errordownloads", ""
+
+    def opened_as_page(self):
+        """Did somebody open this address itself (an old link, a typed address), not the page's own script?"""
+        try:
+            mode, to = self.headers.get("Sec-Fetch-Mode"), self.headers.get("Accept", "")
+            return self.command in ("GET", "HEAD") and (mode == "navigate" if mode else "text/html" in to)
+        except AttributeError:       # (a request that broke off before its headers were read)
+            return True
+
+    def send_kind_page(self, status, text, extra=None):
+        self.send_body(KIND_PAGE.replace(b"[[TEXT]]", html.escape(text).encode("utf-8")), "text/html; charset=utf-8", status, extra=extra)
+
+    def send_error(self, code, message=None, explain=None):
+        """Python's own answer to a broken request shows a code: say it in plain words instead."""
+        self.close_connection = True
+        if not hasattr(self, "command") or self.command is None:
+            self.command = "GET"
+        try:
+            self.send_kind_page(code, "That request didn't work. Please go back to errordownloads and try again.", {"Connection": "close"})
+        except (OSError, ValueError):
+            pass
     # Slow or stuck visitors: any read or write that makes no progress for this long drops the connection
     # (big files are sent in small pieces, so a slow but working phone is fine).
     timeout = 60
@@ -3789,6 +4826,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def send_json(self, status, obj):
+        if status >= 400 and self.opened_as_page():
+            return self.send_kind_page(status, str(obj.get("error") or "Something went wrong. Please try again."))
         self.send_body(json.dumps(obj, separators=(",", ":")).encode("utf-8"), "application/json; charset=utf-8", status)
 
     def send_file(self, jid, srt=False, ai_id=None, sub=None, n=None):
@@ -3811,7 +4850,7 @@ class Handler(BaseHTTPRequestHandler):
         elif job:
             path = job.get("srt") if srt else job.get("file")
         if not path or not os.path.isfile(path):
-            return self.send_json(404, {"error": "File not ready or expired."})
+            return self.send_json(404, {"error": "This file isn't here any more (files are kept for about an hour). Please download it again."})
         name = job["name"] if (ai_id and n is None) else os.path.basename(path)
         ascii_name = re.sub(r"[^\x20-\x7E]", "_", name).replace('"', "")
         size = os.path.getsize(path)
@@ -3844,15 +4883,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command == "HEAD":
             return
-        with SENDING, open(path, "rb") as f:
-            f.seek(start)
+        with lock:
+            job["sending"] = job.get("sending", 0) + 1   # housekeeping leaves it alone meanwhile
+        try:
             left = end - start + 1
-            while left > 0:
-                chunk = f.read(min(1024 * 1024, left))
-                if not chunk:
-                    break
-                self.write_slowly(chunk)
-                left -= len(chunk)
+            with SENDING, open(path, "rb") as f:
+                f.seek(start)
+                while left > 0:
+                    chunk = f.read(min(1024 * 1024, left))
+                    if not chunk:
+                        break
+                    self.write_slowly(chunk)
+                    left -= len(chunk)
+        finally:
+            with lock:
+                job["sending"] -= 1
+            if end - start + 1 - left >= min(1 << 20, size):     # (asking for a few bytes only doesn't count)
+                job["hold"] = time.time() + 600   # time to go on after a dropped connection (Range)
 
     def send_zip(self, ids, picks=None):
         """All finished files of a batch in one ZIP, built on the fly (nothing extra is stored on the server).
@@ -3917,15 +4964,16 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             dup = job["active"] > 0
             mine = sum(1 for j in stream_jobs.values() if j["active"] and j.get("get_ip") == ip)
-            if not dup and mine < PER_IP_ACTIVE:
+            most = min(PER_IP_ACTIVE, max(1, STREAM_SLOTS - 1))     # (one place always stays free for somebody else)
+            if not dup and mine < most:
                 job["active"] += 1
                 job["get_ip"] = ip
         if dup:
             self.close_connection = True
             return self.send_json(409, {"error": "This download is already running."})
-        if mine >= PER_IP_ACTIVE:
+        if mine >= most:
             self.close_connection = True
-            return self.send_json(429, {"error": "You already have %d downloads running. Please wait for one to finish." % PER_IP_ACTIVE})
+            return self.send_json(429, {"error": "You already have %d long downloads running. Please wait for one to finish." % most})
         gate = False
         try:
             # Streams share the download slots, so long videos can't overload the server either.
@@ -4056,14 +5104,14 @@ class Handler(BaseHTTPRequestHandler):
         topic = self.headers.get("X-ED-Topic", "")
         if not self.from_our_worker() or not re.fullmatch(r"ev-[0-9a-f]{24}", topic) or not rate_ok("worker", "visit"):
             self.close_connection = True
-            return self.send_json(403, {"error": "no"})
+            return self.send_json(403, {"error": "That isn't allowed here."})
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
         if n <= 0 or n > 4000:
             self.close_connection = True
-            return self.send_json(413, {"error": "too big"})
+            return self.send_json(413, {"error": "That's too big."})
         body = self.rfile.read(n)
         title = re.sub(r"[^\x20-\x7E]", "", self.headers.get("X-ED-Title", "New ErrorOS visitor"))[:120]
         def send():
@@ -4093,9 +5141,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.visit_relay()
             if path == "/api/convert":
                 return self.handle_convert()
+            if path.startswith("/api/upload/"):
+                return self.upload(path[12:])
             if path != "/api/chat":
                 self.close_connection = True
-                return self.send_json(404, {"error": "Not found"})
+                return self.send_json(404, {"error": "There is nothing at this address."})
             # Spam protection: only the site's own page may use the chat (blocks other websites and most bots).
             origin = self.headers.get("Origin", "")
             if origin not in ALLOWED_ORIGINS and not re.fullmatch(r"https?://(localhost|127\.0\.0\.1)(:\d+)?", origin):
@@ -4112,17 +5162,30 @@ class Handler(BaseHTTPRequestHandler):
             if not chat_allowed(ip):
                 self.close_connection = True
                 return self.send_json(429, {"error": "You're sending messages very fast. Please wait a few minutes."})
+            who = ip_key(ip)
+            with lock:
+                twice = chat_now[who] >= 2       # (2, not 1: phones of one network can share an address)
+                chat_now[who] += not twice
+            if twice:
+                self.close_connection = True
+                return self.send_json(429, {"error": "Your last message is still being answered. Please wait for it first."})
             if not chat_gate.acquire(timeout=60):
                 self.close_connection = True
+                self.chat_ended(who)
                 return self.send_json(503, {"error": "The AI is busy right now. Please try again in a moment."})
             try:
+                body, end = bytearray(), time.time() + 40 + n / 50000      # (a slow phone still manages 50 KB a second)
+                for d in self.body_pieces(n):
+                    body += d
+                    if time.time() > end:       # somebody sends it letter by letter: don't keep the place for that
+                        raise ConnectionResetError("the message came too slowly")
                 try:
-                    req = json.loads(self.rfile.read(n).decode("utf-8"))
+                    req = json.loads(bytes(body).decode("utf-8"))
                 except ValueError:
-                    return self.send_json(400, {"error": "Bad request."})
+                    return self.send_json(400, {"error": "That request didn't work. Please try again."})
                 msgs = req.get("messages") if isinstance(req, dict) else None
                 if not isinstance(msgs, list):
-                    return self.send_json(400, {"error": "Bad request."})
+                    return self.send_json(400, {"error": "That request didn't work. Please try again."})
                 lastm = next((m for m in reversed(msgs) if isinstance(m, dict)), {})
                 names = [str(f.get("name", ""))[:40] for f in (lastm.get("files") or []) if isinstance(f, dict)]
                 track(ip, "chat", (str(lastm.get("text", ""))[:120] + (" [files: %s]" % ", ".join(names) if names else "")))
@@ -4131,6 +5194,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(code, reply)
             finally:
                 chat_gate.release()
+                self.chat_ended(who)
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             self.close_connection = True
         except Exception:
@@ -4140,6 +5204,144 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(500, {"error": "Something went wrong. Please try again."})
             except Exception:
                 pass
+
+    @staticmethod
+    def chat_ended(who):
+        with lock:
+            chat_now[who] -= 1
+            if chat_now[who] <= 0:
+                del chat_now[who]
+
+    def body_pieces(self, n):
+        """The request's body bit by bit as it arrives: n bytes, or (n None) a chunked body, which proxies may
+        make of one. Each bit resets the 60 s time limit, so only a stuck connection is dropped."""
+        def upto(left):
+            while left > 0:
+                d = self.rfile.read1(min(left, 1 << 18))
+                if not d:
+                    raise ConnectionResetError("the visitor's connection ended")
+                left -= len(d)
+                yield d
+        if n is not None:
+            yield from upto(n)
+            return
+        while True:
+            m = re.match(rb"\s*([0-9A-Fa-f]{1,8})\s*(;|\r?\n)", self.rfile.readline(1024))
+            if not m:
+                raise ConnectionResetError("bad chunk")
+            size = int(m.group(1), 16)
+            if not size:
+                return   # (the connection is closed after the answer, so what may follow is never read)
+            yield from upto(size)
+            if self.rfile.readline(8) not in (b"\r\n", b"\n"):
+                raise ConnectionResetError("bad chunk")
+
+    def upload(self, what):
+        """The Convert box's uploads: see "upload a file" above."""
+        chunked = bool(self.headers.get("Transfer-Encoding"))
+        length = (self.headers.get("Content-Length") or "").strip()
+        n = None if chunked else int(length) if re.fullmatch(r"\d{1,12}", length) else 0
+        origin = self.headers.get("Origin", "")
+        same = origin and urllib.parse.urlsplit(origin).netloc == self.headers.get("Host", "")
+        if not same and origin not in ALLOWED_ORIGINS and not re.fullmatch(r"https?://(localhost|127\.0\.0\.1)(:\d+)?", origin):
+            self.close_connection = True
+            return self.send_json(403, {"error": "Please upload files on the errordownloads page."})
+        if what == "put":
+            return self.upload_put(n)
+        most = 2 * SUB_MAX + 10000 if what == "done" else 10000
+        if what not in ("new", "done", "cancel") or n == 0 or (n or 0) > most:
+            self.close_connection = True
+            return self.send_json(413 if what in ("new", "done", "cancel") else 404, {"error": "That request didn't work. Please try again."})
+        gate = done_gate if n is None or n > 100000 else None      # (a subtitle file is inside)
+        who, end = ip_key(self.client_ip()), time.time() + 40 + (n or 0) / 50000
+        if gate:
+            with lock:
+                twice = who in done_now
+                done_now.add(who)
+            if twice:
+                self.close_connection = True
+                return self.send_json(429, {"error": "Please wait a moment."})
+            uid = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id", [""])[0]
+            known = uid in uploads
+            if not known or not gate.acquire(timeout=15):
+                self.close_connection = True
+                with lock:
+                    done_now.discard(who)
+                return self.send_json(503 if known else 404, {"error": BUSY} if known else
+                                      {"error": "This upload has expired. Please upload the file again.", "kind": "expired"})
+        try:
+            body = bytearray()
+            for d in self.body_pieces(n):
+                body += d
+                if time.time() > end:       # letter by letter: don't keep the place for that
+                    raise ConnectionResetError("the request came too slowly")
+                if len(body) > most:
+                    self.close_connection = True
+                    return self.send_json(413, {"error": "That request didn't work. Please try again."})
+            try:
+                req = json.loads(body.decode("utf-8"))
+            except ValueError:
+                req = None
+            del body
+        finally:
+            if gate:
+                gate.release()
+                with lock:
+                    done_now.discard(who)
+        if not isinstance(req, dict):
+            return self.send_json(400, {"error": "That request didn't work. Please try again."})
+        ip = self.client_ip()
+        if what == "new":
+            return self.send_json(*upload_new(req, ip))
+        if what == "done":
+            return self.send_json(*upload_done(req, ip))
+        drop_upload(str(req.get("id") or ""))
+        return self.send_json(200, {"ok": True})
+
+    def upload_put(self, n):
+        """One piece of an upload. An answer sent before the piece was read would often be lost on the way, so a
+        refused piece is read to its end first (at most UPLOAD_PIECE_MAX)."""
+        qs = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
+        with lock:
+            u = uploads.get(qs.get("id", ""))
+        off = int(qs["o"]) if re.fullmatch(r"\d{1,14}", qs.get("o", "")) else -1
+
+        def refuse(code, msg, kind):
+            got = 0
+            for d in self.body_pieces(n) if n is None or n <= UPLOAD_PIECE_MAX else ():
+                got += len(d)
+                if got > UPLOAD_PIECE_MAX:
+                    break
+            self.close_connection = True
+            return self.send_json(code, {"error": msg, "kind": kind})
+        if not u or u["gone"]:
+            return refuse(404, "This upload has expired. Please upload the file again.", "expired")
+        room = min(UPLOAD_PIECE_MAX, u["size"] - off)
+        if off < 0 or off % UPLOAD_BLOCK or room <= 0 or n == 0 or (n or 0) > room or \
+                (n is not None and n % UPLOAD_BLOCK and off + n != u["size"]):
+            return refuse(400, "A part of the file didn't arrive well. It is sent again.", "piece")
+        pos = off
+        with open(u["path"], "r+b", buffering=0) as f:
+            f.seek(off)
+            for d in self.body_pieces(n):
+                if u["gone"]:
+                    self.close_connection = True
+                    return self.send_json(404, {"error": "This upload was stopped.", "kind": "expired"})
+                if pos + len(d) > off + room:
+                    self.close_connection = True
+                    return self.send_json(400, {"error": "A part of the file didn't arrive well. It is sent again.", "kind": "piece"})
+                try:
+                    f.write(d)
+                except OSError as e:
+                    log("upload: could not write:", e)
+                    self.close_connection = True
+                    drop_upload(qs["id"], DISK_MSG)
+                    return self.send_json(507, {"error": "The server ran out of storage space. Please try again later.", "kind": "room"})
+                pos += len(d)
+        # (whole blocks only: a chunked piece could have ended early)
+        end = pos if pos == u["size"] else pos - pos % UPLOAD_BLOCK
+        upload_mark(u, off, end)
+        return self.send_json(200, {"ok": True, "got": u["got"]})
 
     def suggest(self):
         """Suggestion box: the server mails it to the owner through FormSubmit (free), so the
@@ -4169,7 +5371,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             req = json.loads(self.rfile.read(n).decode("utf-8"))
         except ValueError:
-            return self.send_json(400, {"error": "Bad request."})
+            return self.send_json(400, {"error": "That request didn't work. Please try again."})
         if not isinstance(req, dict) or req.get("website"):   # "website" is a hidden trap field only bots fill in
             return self.send_json(200, {"ok": True})
         text = str(req.get("message", "")).strip()[:2000]
@@ -4212,6 +5414,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(b"", "text/plain; charset=utf-8", status=302,
                        extra={"Location": "/?url=" + urllib.parse.quote(target, safe="")})
 
+    def new_link_refused(self, ip):
+        """First step for every request that starts work: (status, answer) to refuse it, or None."""
+        if self.headers.get("Sec-Fetch-Site", "") in ("cross-site", "same-site") and self.headers.get("Origin", "") not in ALLOWED_ORIGINS:
+            return 403, {"error": "Please use the errordownloads page for this."}     # another website's page asked, not the visitor
+        if not rate_ok(ip, "knock"):
+            return 429, {"error": "That's a lot of links at once. Please wait a few minutes and try again."}
+        return None
+
     def handle_convert(self):
         """POST {"url": ..., "format": "mp3"|"opus"|"mp4"|"webm"}.
         A thin wrapper over the normal download job (start_download), so it gets the same
@@ -4219,27 +5429,30 @@ class Handler(BaseHTTPRequestHandler):
         /api/start: {"id": ...}; follow it with /api/status?id=... and /api/file?id=..."""
         if self.headers.get("Transfer-Encoding"):
             self.close_connection = True
-            return self.send_json(400, {"error": "Chunked body not allowed"})
+            return self.send_json(400, {"error": "That request didn't work. Please try again."})
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
         if n <= 0 or n > 10000:
             self.close_connection = True
-            return self.send_json(413, {"error": "Request too large"})
+            return self.send_json(413, {"error": "That's too big. Please send less at once."})
         try:
             req = json.loads(self.rfile.read(n).decode("utf-8"))
         except ValueError:
-            return self.send_json(400, {"error": "Bad JSON"})
+            return self.send_json(400, {"error": "That request didn't work. Please check it and try again."})
         if not isinstance(req, dict):
-            return self.send_json(400, {"error": "Bad request"})
+            return self.send_json(400, {"error": "That request didn't work. Please check it and try again."})
         url = str(req.get("url") or "").strip()
         fmt = str(req.get("format") or "").lower().strip()
         if fmt not in ("mp3", "mp4", "opus", "webm"):
-            return self.send_json(400, {"error": "Format must be one of: mp3, mp4, opus, webm"})
+            return self.send_json(400, {"error": "Please pick one of these types: MP3, MP4, OPUS or WEBM."})
         qs = {"url": url, "fmt": fmt, "q": "audio" if fmt in ("mp3", "opus") else "best",
               "conv": "1", "easy": True}   # video: re-encoded only when the site has no file in that format (audio ignores it)
         ip = self.client_ip()
+        no = self.new_link_refused(ip)
+        if no:
+            return self.send_json(*no)
         track(ip, "download", "convert %s fmt=%s" % (url[:200], fmt))
         return self.send_json(*start_download(qs, ip))
 
@@ -4282,6 +5495,11 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/favicon.ico":
                     size = 192   # a PNG works as a favicon in every current browser
                 return self.send_body(icon(size), "image/png", cache="public, max-age=604800")
+            if path in ("/api/playlist", "/api/photos", "/api/info", "/api/start", "/api/aisubs", "/api/subfiles") and \
+                    (path == "/api/start" or not qs.get("id")):
+                no = self.new_link_refused(ip)
+                if no:
+                    return self.send_json(*no)
             if path == "/api/playlist":
                 if qs.get("id"):
                     return self.send_json(*info_result(qs["id"]))
@@ -4311,7 +5529,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(*start_download(qs, ip))
             if path == "/api/speedlog":
                 if not rate_ok(ip, "speedlog"):
-                    return self.send_json(429, {"error": "Too many requests."})
+                    return self.send_json(429, {"error": "That's a lot of requests. Please wait a minute and try again."})
                 def num(k):
                     try:
                         return "%.1f" % max(0.0, min(100000.0, float(qs.get(k, ""))))
@@ -4321,7 +5539,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"ok": True})
             if path == "/admin":
                 if not ADMIN_KEY:
-                    return self.send_json(404, {"error": "Not found"})
+                    return self.send_json(404, {"error": "There is nothing at this address."})
                 key = qs.get("key", "")
                 # at most RATE_LIMITS["admin"] wrong keys per visitor; after that even the right key waits
                 fails = [t for t in rate_hits.get((ip_key(ip), "admin"), []) if time.time() - t < RATE_LIMITS["admin"][1]]
@@ -4329,7 +5547,7 @@ class Handler(BaseHTTPRequestHandler):
                         not hmac.compare_digest(key.encode("utf-8"), ADMIN_KEY.encode("utf-8")):
                     if key:
                         rate_ok(ip, "admin")   # counts the wrong guess
-                    return self.send_json(404, {"error": "Not found"})
+                    return self.send_json(404, {"error": "There is nothing at this address."})
                 return self.send_body(admin_page(), "text/html; charset=utf-8", extra={"X-Robots-Tag": "noindex"})
             if path == "/api/status":
                 return self.send_json(*get_status(qs.get("id", "")))
@@ -4356,16 +5574,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sstatus":
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if GROQ_KEY else b"off") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode() + b" ytdlp=" + (ytdlp_info["version"] or "unknown").encode() + b" active=%d" % active_count(), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if AI_ON else b"off") + (b" listen_minutes=%d" % (LISTEN_MAX // 60) if AI_ON and not GROQ_KEY else b"") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode() + b" ytdlp=" + (ytdlp_info["version"] or "unknown").encode() + b" active=%d" % active_count() + b" guard=" + (b"on" if GUARD_ON else b"off"), "text/plain")
             if path.startswith(("/http:/", "/https:/")):
                 return self.shortcut(path, u.query, ip)
-            return self.send_json(404, {"error": "Not found"})
+            return self.send_json(404, {"error": "There is nothing at this address."})
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             self.close_connection = True   # visitor went away or stopped reading
         except Exception:
             traceback.print_exc()
             try:
-                self.send_json(500, {"error": "Internal server error"})
+                self.send_json(500, {"error": "Something went wrong on our side. Please try again."})
             except Exception:
                 pass
 

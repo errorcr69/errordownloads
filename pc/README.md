@@ -76,3 +76,15 @@ then starts hidden every time you sign in to Windows), starts the backup and tel
   New branch ruleset: name it `protect main`, Enforcement "Active", no bypass list, Target "Include default
   branch", tick "Require a pull request before merging" (0 approvals) and "Block force pushes", then Create.
   The backup only writes to the `tunnel` branch, so it keeps working. Code changes then go in through pull requests.
+
+## Automatic subtitles (optional)
+
+The Convert box can write subtitles by listening to the video, on this PC, without an account. It needs the free
+faster-whisper program (about 300 MB on the disk) and its `tiny` speech model (75 MB), both in `errordownloads-models`
+in your user folder:
+
+    python -m pip install --only-binary :all: --target %USERPROFILE%\errordownloads-models\fw faster-whisper
+
+Put `config.json`, `tokenizer.json`, `vocabulary.txt` and `model.bin` from
+https://huggingface.co/Systran/faster-whisper-tiny in `errordownloads-models\fw-tiny`, then start the server again.
+Without them the choice is simply not shown. With a `GROQ_API_KEY` set, Groq is used instead (faster, more exact).

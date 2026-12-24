@@ -1380,7 +1380,7 @@
   #b-list li .s, #c-list li .s { font-size: 12px; color: var(--cg-muted); grid-column: 1 / -1; }
   #b-list li .bar, #c-list li .bar { grid-column: 1 / -1; margin: 2px 0 0; height: 5px; }
   #b-list li.done, #c-list li.done { border-left-color: var(--ok); } #b-list li.err, #c-list li.err { border-left-color: var(--err); }
-  #b-list li.err .s, #c-list li.err .s { color: var(--err); } #b-list li.run, #c-list li.run { border-left-color: var(--cg-c); }
+  #b-list li.err .s, #c-list li.err .s { color: inherit; font-size: 13px; } #b-list li.run, #c-list li.run { border-left-color: var(--cg-c); }
   #b-list li a, #c-list li a { color: var(--cg-c); font-size: 13px; text-decoration: none; white-space: nowrap; }
   .b-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
   .btn { display: inline-block; text-decoration: none; background: var(--cg-c); color: var(--cg-bg); font: 700 14px var(--cg-ui);
@@ -1491,7 +1491,23 @@
   #b-list li.stop, #c-list li.stop { border-left-color: rgba(255,255,255,.35); } #b-list li.stop .s, #c-list li.stop .s { color: var(--cg-muted); }
   .foot-ver { margin-top: 4px; font-size: 11px; opacity: .75; }
   /* the Full effects button (hidden on devices that show the full look anyway) */
-  #convert #c-in { min-height: 50px; }
+  #convert #c-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; min-height: 92px;
+    margin-top: 12px; padding: 14px; text-align: center; text-transform: none; letter-spacing: 0; outline: 2px dashed rgba(255,255,255,.38); outline-offset: -9px; }
+  #convert #c-drop b { max-width: 100%; font-size: 17px; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+  #convert #c-drop small { white-space: normal; font-size: 13px; font-weight: 400; opacity: .88; }
+  #convert #c-drop.over, #convert #c-drop:focus-visible { outline-color: var(--cg-c); }
+  #convert .c-lab { margin: 14px 0 7px; font-size: 13px; font-weight: 600; color: var(--cg-muted); }
+  #convert #c-how { margin-top: 8px; }
+  .sub-look { margin-top: 10px; }
+  .sub-look .sl-pre { container-type: size; display: flex; justify-content: center; height: 150px; max-width: 420px; margin: 10px 0 2px; padding: 12px; overflow: hidden; border-radius: 14px;
+    background: radial-gradient(circle at 74% 30%, #ffd9a0 0 7%, transparent 8%), linear-gradient(180deg, #4a6fa8 0, #d98a5b 58%, #3a3340 59%, #1d1a24 100%); }
+  .sub-look .sl-pre span { max-width: 100%; padding: 1px 7px; line-height: 1.25; text-align: center; }
+  .sub-look .sl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 9px; }
+  .sub-look .sl-lab { flex: 0 0 52px; font-size: 13px; color: var(--cg-muted); }
+  .sub-look .sl-row .chips { flex: 1 1 240px; }
+  .sub-look .sl-dot { display: inline-block; width: 11px; height: 11px; margin-right: 7px; border-radius: 50%; vertical-align: -1px; }
+  #convert .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  #convert .b-row .hint { flex: 1 1 220px; margin: 0; }
   #fx-row { text-align: center; margin: -14px 0 18px; }
   #fx-btn { font-size: 14px; min-height: 40px; padding: 8px 18px; }
 </style>
@@ -2126,6 +2142,7 @@
           <select id="o-lang" class="hidden"></select>
           <div class="chips hidden" id="o-subwhere" style="margin-top:8px"></div>
           <div class="chips hidden" id="o-aiburn" style="margin-top:8px"></div>
+          <div class="hidden" id="o-look"></div>
           <div class="hint" id="subs-hint"></div>
         </div>
       </div>
@@ -2178,15 +2195,26 @@
 
   <section id="convert" class="glass">
     <div class="sp-head">
-      <div class="sp-title">🔁 Convert<small>Turn a video link into the file type you want</small></div>
+      <div class="sp-title">🔁 Convert<small>Upload any file, up to 10 GB, and turn it into the type you want</small></div>
       <button type="button" class="ghost hidden" id="c-clear">Clear</button>
     </div>
-    <input id="c-in" type="url" placeholder="https://..." autocomplete="off" aria-label="Link of the video to convert">
-    <div class="b-row">
+    <input type="file" id="c-file" hidden aria-label="File to convert">
+    <input type="file" id="c-subfile" hidden accept=".srt,.vtt,.ass,.ssa" aria-label="Subtitle file">
+    <button type="button" class="ghost" id="c-drop"><b>📁 Choose a file</b><small>or drop it here · any kind of file · up to 10 GB</small></button>
+    <div id="c-opts" class="hidden">
+      <div class="c-lab">Turn it into</div>
       <div class="chips" id="c-f" role="group" aria-label="File type"></div>
-      <button type="button" id="c-go">Convert</button>
+      <div id="c-subs" class="hidden">
+        <div class="c-lab">Subtitles in the video</div>
+        <div class="chips" id="c-sub" role="group" aria-label="Subtitles"></div>
+        <div class="chips hidden" id="c-how" role="group" aria-label="How the subtitles show"></div>
+        <div class="hidden" id="c-look"></div>
+      </div>
     </div>
-    <div class="hint" id="c-hint" role="status"></div>
+    <div class="b-row">
+      <div class="hint" id="c-hint" role="status"></div>
+      <button type="button" id="c-go" disabled>Upload &amp; convert</button>
+    </div>
     <ol id="c-list"></ol>
   </section>
 
@@ -2237,6 +2265,7 @@
     <details><summary>Which sites work?</summary><p>YouTube and YouTube Music (videos, Shorts, playlists and channels), TikTok, Instagram, X/Twitter, Facebook, Reddit, Vimeo, Twitch clips, Streamable, Tumblr, LinkedIn, Rumble, Bilibili, Snapchat Spotlight, Pinterest, Bluesky, Flickr, Dailymotion, SoundCloud and over 1000 other sites. Paste the link of one video or post: a profile or channel page isn't one video (for a YouTube channel, press <b>Get the latest videos</b>). Videos that need a login, like private, members-only or age-restricted ones, can't be downloaded: errordownloads never asks for your password or cookies.</p></details>
     <details><summary>Can I save the photos from a post?</summary><p>Yes, from Bluesky, X/Twitter, Flickr and Reddit posts. When a post has no video, its photos open by themselves, in full size. Tap ⬇ on a photo to save just that one, or tick several and save them as a ZIP.</p></details>
     <details><summary>A post has several videos. Can I pick which ones?</summary><p>Yes. When a post or playlist has more than one video, press <b>Choose videos</b>, tick the ones you want, and they download one after another in the Batch &amp; playlist box.</p></details>
+    <details><summary>Can I convert my own files?</summary><p>Yes. In the <b>Convert</b> box you upload any file up to 10 GB. The upload runs as fast as your internet allows, and it goes on by itself after a short break in the connection. For a video you can also add subtitles: from a subtitle file (.srt, .vtt or .ass), or written automatically from the sound.</p></details>
     <details><summary>Can I get subtitles as separate files?</summary><p>Yes. Under <b>Captions</b> pick up to 5 languages and choose <b>Separate files</b>. Each language is saved as its own .srt file next to the video, which almost every player and TV can show (give it the same name as the video).</p></details>
     <details><summary>The video won't play on my phone, TV or iPhone. Why?</summary><p>Usually it's the codec, not the file. <b>Best</b> often means AV1 or VP9 on YouTube: small files, but older phones, many TVs and iPhones can't play them. HDR videos look grey on screens without HDR. Choose <b>H.264</b> as the video codec (it plays everywhere), <b>SDR</b> as the colour, or <b>📺 TV / USB</b> for a TV. The line under the Download button warns you when your choice may not play everywhere, and the <b>ⓘ</b> buttons explain each choice.</p></details>
     <details><summary>What do AV1, H.265, H.264, Opus and MP3 mean?</summary><p>They are ways of packing video or sound into a smaller file. <b>H.264</b> plays everywhere. <b>H.265 (HEVC)</b> is about a quarter to a third smaller and plays on most new devices. <b>AV1</b> is the smallest but needs a recent device. For sound, <b>MP3</b> plays on everything, <b>M4A</b> is Apple's usual one, and <b>Opus</b> sounds great in small files. Lossless formats like FLAC can't add back quality the site's sound never had.</p></details>
@@ -4545,12 +4574,13 @@
 
       // the loop: while a box is on screen and the page is shown (not during the entrance)
       let raf = 0, nxT = 0, acc = 0, accT = 0, upT = 0, upWait = 4000, lvT2 = 0, gx = 3, lastF = 0, nF = 0, slowF = 0, part = { lay: 0, snap: 0, own: 0, draw: 0 };
-      // (the page being scrolled: "busy". The boxes redraw 2.5 times less often (at least once a second), read no styles
-      // and build nothing new for a box already drawn, until it settles (0.3 s); when most frames come late as well,
-      // at most ~1.7 times a second, in less time a frame. The link box keeps its own pace)
+      // (the page being scrolled: "busy". Read no styles and build nothing new for a box already drawn, until it settles
+      // (0.3 s). Every box is redrawn as often as a few ms a frame allow, so its edge doesn't trail behind the page;
+      // longer in a frame that took long anyway. The start of a scroll wakes the loop, its end redraws them all. A calm device:
+      // 5 times a second, from the last copy of the wallpaper (new ones only while it changes). The link box keeps its own pace)
       let scrT = -1e9, late = 0;
       // (while it scrolls a scroll event comes every frame: gaps over 25 ms mean late frames, like a late timer below)
-      addEventListener('scroll', () => { const now = performance.now(), g = now - scrT; if (g < 120) late += ((g > 25 ? 1 : 0) - late) * .2; scrT = now; if (calm) { clearTimeout(kT); kT = setTimeout(kick, 330); } }, { capture: true, passive: true });
+      addEventListener('scroll', () => { const now = performance.now(), g = now - scrT; if (g < 120) late += ((g > 25 ? 1 : 0) - late) * .2; scrT = now; clearTimeout(kT); kT = setTimeout(kick, calm ? 330 : 310); if (g > 300 && live) { clearTimeout(nxT); run(); } }, { capture: true, passive: true });
       let kT = 0;
       const kick = () => { if (!live) return; for (const s of vis) s.t = 0; clearTimeout(nxT); run(); };
       if (calm) {
@@ -4579,7 +4609,7 @@
       // (the work runs just after the frame is painted, when the page's style and layout are already up to date, so
       // reading them costs nothing; what is drawn shows in the next frame)
       const mc = new MessageChannel();
-      let ft = 0;
+      let ft = 0, wT = 0;
       mc.port1.onmessage = () => work(ft);
       function frame(t) {
         raf = 0;
@@ -4593,22 +4623,21 @@
         const e = effLv(), L = PL[e];
         st.level = e;
         const t0 = performance.now(); now0 = t0;
-        const busy = t - scrT < 300, short = busy && late > .5;
+        const busy = t - scrT < 300, short = calm && busy && late > .5, quick = busy && !calm, fd = Math.min(80, Math.max(16, t - wT));
+        wT = t;
         st.busy = (st.busy || 0) + (busy ? 1 : 0); st.short = (st.short || 0) + (short ? 1 : 0); st.late = +late.toFixed(2);
-        const bud = (coreT === t ? L.bud * .4 : L.bud) * (short ? .5 : 1);   // (less in a frame the link box was drawn in)
+        const bud = quick ? (coreT === t ? Math.max(2, .08 * fd) : Math.min(10, Math.max(4.5, .15 * fd))) : (coreT === t ? L.bud * .4 : L.bud) * (short ? .5 : 1);   // (less in a frame the link box was drawn in)
         const gk = L.gapK * gx, due = [];
-        // (its pace: busy, 2.5 times slower, and short of frames as well at most ~1.7 a second; but never past a redraw
-        // a second on that account)
-        const gpOf = s => { if (calm) return !s.key || !s.t || s.ownT <= iaT ? 60 : busy ? 1e6 : 1000; const g = (s.soft ? 100 : 66) * gk; return busy ? Math.max(g, short ? 600 : 0, Math.min(g * 2.5, 1000)) : g; };
+        const gpOf = s => { if (calm) return !s.key || !s.t || s.ownT <= iaT ? 60 : busy ? 200 : 1000; const g = (s.soft ? 100 : 66) * gk; return quick ? (late > .5 ? 60 : 24) : g; };
         // (the ones due, and those nearly due with them: fewer, fuller drawings)
         for (const s of vis) { const od = (t - s.t) / gpOf(s); if (od >= .7) due.push([od, s]); }
         if (!due.length || due.every(d => d[0] < 1)) { sleep(t, gpOf); tally(t0, 0); return; }
         due.sort((a, b) => b[0] - a[0]);
-        if (coreT === t && due[0][0] < 2) { tally(t0, 0); return; }        // (the link box drew this frame: wait a frame)
+        if (coreT === t && due[0][0] < 2 && !quick) { tally(t0, 0); return; }        // (the link box drew this frame: wait a frame)
         let needT = false;
         const go = [];
         for (const [od, s] of due) {
-          if (go.length && performance.now() - t0 > bud * .5 && (od < 3 || go.length > 2)) break;   // (3 at most past it)
+          if (go.length && performance.now() - t0 > bud * .5 && (go.length > 2 || (quick ? performance.now() - t0 > bud : od < 3))) break;   // (3 at most past it)
           // (short of frames while it scrolls: a box just scrolled in, never drawn yet, is built once it has stayed on
           // screen a second, or the scrolling stops; most only pass by)
           if (short && !s.key && t0 - s.visT < 1000) continue;
@@ -4635,18 +4664,19 @@
         let px = 0;
         try {
           const ts = performance.now();
-          if (!S || t - S.t > (calm ? (busy ? 1e6 : 900) : short ? Math.max(500, 150 * gk) : busy ? Math.max(300, 150 * gk) : Math.max(150, 60 * gk)) || S.iw !== innerWidth || S.ih !== innerHeight) { S = sharp(0, innerHeight); S.t = t; S.iw = innerWidth; S.ih = innerHeight; if (window.edLight) pzTint(); T = null; }
+          if (!S || t - S.t > (calm ? (busy ? (scene.children.length > 1 || S.n > 1 ? 700 : 1e6) : 900) : short ? Math.max(500, 150 * gk) : busy ? Math.max(300, 150 * gk) : Math.max(150, 60 * gk)) || S.iw !== innerWidth || (S.ih !== innerHeight && (!quick || t - S.t > 100))) { S = sharp(0, innerHeight); S.t = t; S.n = scene.children.length; S.iw = innerWidth; S.ih = innerHeight; if (window.edLight) pzTint(); T = null; }
           if (needT && !T) T = soft();
           part.snap += performance.now() - ts;
+          let drawn = 0;
           for (const s of go) {
-            if (go.length > 1 && performance.now() - t0 > bud && (t - s.t) / gpOf(s) < 3) continue;
+            if (go.length > 1 && performance.now() - t0 > bud && (quick ? drawn > 1 : (t - s.t) / gpOf(s) < 3)) continue;
             const to = performance.now();
             own(s, t0, busy);
             part.own += performance.now() - to;
             const td = performance.now();
             px += draw(s, L, s.soft ? T : S, s.soft ? L.nbS : L.nbT);
             part.draw += performance.now() - td;
-            s.t = t; st.draws++;
+            s.t = t; st.draws++; drawn++;
             st.rate[s.soft ? 'soft' : 'sharp'] = (st.rate[s.soft ? 'soft' : 'sharp'] || 0) + 1;
           }
         } catch (err) { st.err = String(err); }
@@ -4660,6 +4690,7 @@
       // steps down: 4 s, then 20 s, twice as long each time a step up proved too much within 30 s, at most 5 min)
       function tally(t0, px) {
         const now = performance.now(), c = now - t0;
+        if (now - scrT < 300 && !calm) { acc = nF = slowF = 0; accT = now; return; }   // (scrolling: that extra work says nothing about the pace at rest)
         acc += c; st.frameMs = +c.toFixed(2);
         if (!accT) accT = now;
         if (now - accT < 1000) return;
@@ -5775,7 +5806,7 @@
   /* a button that can't be pressed right now: clear too, only its words are quieter */
   :root.eb.look-prism:not(#eb):not(#pv):not(#pw) :is(.chip, button, .btn, .ch-ico, #ph-actions a.dim):is(:disabled, .dim):where(:not(#go, #dl)) { --eb-f: rgba(255,255,255,.03); color: rgba(255,255,255,.78); }
   /* the quiet words on a card: brighter, now that the glass behind them is clear */
-  :root.eb.look-prism:not(#eb):not(#pv) main > section.glass :is(.label, .hint:not(#conv-hint, #compat-hint), .group-title, .sp-lbl, .sp-title small, .row > .label) { color: rgba(255,255,255,.95); text-shadow: 0 0 1px rgba(0,0,0,.9), 0 1px 1.5px rgba(0,0,0,.7); }
+  :root.eb.look-prism:not(#eb):not(#pv) main > section.glass :is(.label, .hint:not(#conv-hint, #compat-hint), .group-title, .sp-lbl, .sp-title small, .row > .label, .c-lab, .sl-lab) { color: rgba(255,255,255,.95); text-shadow: 0 0 1px rgba(0,0,0,.9), 0 1px 1.5px rgba(0,0,0,.7); }
   /* the shade hugs the letters, no dark cloud around a word */
   :root.eb.look-prism:not(#eb):not(#pv) :is(#paste, .chip, button, .btn, summary, .tag, #go, #dl):where(:not(.linkish, #ag-float)) { text-shadow: 0 0 1px rgba(0,0,0,.9), 0 1px 1.5px rgba(0,0,0,.7); }
   :root.eb.look-prism:not(#eb):not(#pv) #paste { background: linear-gradient(rgba(255,255,255,.08), rgba(255,255,255,.08)) !important; }
@@ -6139,7 +6170,17 @@ function errButton(text, onClick) {
   return b;
 }
 // The message, a hint line and, when there is something to do, a button. Everything is plain text (textContent).
+// Every error a visitor sees goes through here: plain words only, never a code or a computer's own error text
+window.kindWords = (text, other) => {
+  const t = String(text == null ? '' : text).trim();
+  if (!t) return other || 'Something went wrong. Please try again.';
+  if (/failed to fetch|load failed|networkerror|network ?error|err_[a-z]|connection (was )?(reset|refused)|internet connection appears/i.test(t)) return 'No connection right now. Check your internet and try again.';
+  if (/could not be found at the time|could not be read|NotReadable|NotFound|permission problems|operation (was|is) (aborted|insecure)/i.test(t)) return 'This file can\'t be read any more. Please choose it again.';
+  if (/\b(https?|status|error|code)[ :#]*[45]\d\d\b|\b[45]\d\d (error|bad|not|too|internal|service|gateway)|\b(1033|errno|traceback|exception|undefined|nan|null|json|ffmpeg|ffprobe|yt-dlp|python|winerror)\b|\b[A-Z]\w*(Error|Exception)\b|^error:|\[\w+\] |unexpected (token|end)|is not (a function|defined)|cannot read|0x[0-9a-f]{4}|[a-z]:\\|\/(home|tmp|usr|var)\/|<\/?[a-z][^>]*>/i.test(t.replace(/https?:\/\/\S+/g, ''))) return other || 'Something went wrong. Please try again.';
+  return t;
+};
 function showError(text, kind, opts = {}) {
+  if (text) text = kindWords(text, 'This link couldn\'t be loaded right now. Please try again.');
   const box = $('error');
   box.textContent = '';
   if (text) {
@@ -6639,10 +6680,12 @@ function renderOptions() {
   if (!isVideo) show($('o-aiburn'), false);
   show($('o-sublangs'), false); show($('o-subwhere'), false);
   const lang = $('o-lang');
+  if (!isVideo) show($('o-look'), false);
   if (isVideo) {
     // AI captions: the AI listens to the video and writes captions (needs sound, so not for "no sound").
     const aiOk = aiSubs && sel.type !== 'mute';
     if (!aiOk) sel.ai = false;
+    show($('o-look'), sel.ai ? sel.aiBurn : sel.subs && sel.subsMode === 'burn' && captionList.length > 0);
     const opts = [{ v: 'no', label: 'No captions' }];
     if (captionList.length) opts.push({ v: 'yes', label: 'Add captions' });
     if (aiOk) opts.push({ v: 'ai', label: '🤖 AI captions', note: captionList.length ? 'written by AI' : 'none ready-made? AI writes them' });
@@ -6664,7 +6707,7 @@ function renderOptions() {
       $('subs-hint').textContent = sel.aiBurn
         ? '⚠ The captions are drawn onto the video itself, so they show everywhere (TVs too) but can\'t be turned off. ' +
           'Re-making the video is slow on our free server: often several times the video\'s length. You also get a .srt file.'
-        : 'AI writes the captions in a few seconds after downloading. They\'re inside the video and turned on, ' +
+        : 'AI listens to the video after downloading and writes the captions (allow about half the video\'s length). They\'re inside the video and turned on, ' +
           'and you also get a .srt file. Long videos (over 30 min) get the .srt file only.';
     } else if (!captionList.length) {
       $('subs-hint').textContent = 'This video has no captions.';
@@ -6677,8 +6720,10 @@ function renderOptions() {
         .filter(i => i >= 0 && captionList[i]);
       show($('o-sublangs'), sel.subs); show($('o-subwhere'), sel.subs); show(lang, sel.subs && captionList.length > quick.length);
       if (sel.subs) {
+        if (sel.subsMode === 'burn') sel.subPick = sel.subPick.slice(0, 1);   // only one can be on the picture
         chips('o-sublangs', quick.map(i => ({ v: i, label: (sel.subPick.includes(i) ? '✓ ' : '+ ') + captionList[i].name, on: sel.subPick.includes(i) })), null, i => {
-          if (sel.subPick.includes(i)) { if (sel.subPick.length > 1) sel.subPick = sel.subPick.filter(x => x !== i); }
+          if (sel.subsMode === 'burn') sel.subPick = [i];
+          else if (sel.subPick.includes(i)) { if (sel.subPick.length > 1) sel.subPick = sel.subPick.filter(x => x !== i); }
           else if (sel.subPick.length < SUBS_MAX) sel.subPick.push(i);
         });
         lang.innerHTML = '';
@@ -6691,12 +6736,15 @@ function renderOptions() {
             o.value = String(i); o.textContent = name;
             lang.append(o);
           });
-        lang.disabled = sel.subPick.length >= SUBS_MAX;
-        lang.onchange = () => { const i = Number(lang.value); if (lang.value !== '' && sel.subPick.length < SUBS_MAX && !sel.subPick.includes(i)) sel.subPick.push(i); renderOptions(); };
+        lang.disabled = sel.subsMode !== 'burn' && sel.subPick.length >= SUBS_MAX;
+        lang.onchange = () => { const i = Number(lang.value); if (lang.value !== '' && sel.subsMode === 'burn') sel.subPick = [i]; else if (lang.value !== '' && sel.subPick.length < SUBS_MAX && !sel.subPick.includes(i)) sel.subPick.push(i); renderOptions(); };
         chips('o-subwhere', [{ v: 'embed', label: 'Inside the video' }, { v: 'files', label: 'Separate files', note: 'plays everywhere' },
-                             { v: 'both', label: 'Both' }], sel.subsMode, v => { sel.subsMode = v; });
+                             { v: 'both', label: 'Both' }, { v: 'burn', label: '📌 Always on the picture', note: 'every player & TV · slow' }], sel.subsMode, v => { sel.subsMode = v; if (v === 'burn') sel.subPick = sel.subPick.slice(0, 1); });
       }
+      const burnt = sel.subs && sel.subsMode === 'burn' && captionList[sel.subPick[0]];
       $('subs-hint').textContent = !sel.subs ? ''
+        : burnt ? 'Captions in ' + burnt.name + ' are drawn on the video itself, so every player shows them, but they can\'t be turned off. ' +
+          'This is slow: often longer than the video. Videos over 30 min get a separate .srt file instead.'
         : sel.subsMode === 'embed' ? 'Captions are added inside the video: turn them on or off in your video player.'
         : 'Each language is saved as its own .srt file next to the video. Most players and TVs show it when it has the same name as the video.';
     }
@@ -6908,7 +6956,7 @@ async function startDownload() {
   try {
     const isVideo = sel.type !== 'audio';
     const useAi = isVideo && sel.ai && aiSubs && sel.type !== 'mute';
-    const caps = isVideo && sel.subs && !useAi ? sel.subPick.map(i => captionList[i]).filter(Boolean).slice(0, SUBS_MAX) : [];
+    const caps = isVideo && sel.subs && !useAi ? sel.subPick.map(i => captionList[i]).filter(Boolean).slice(0, sel.subsMode === 'burn' ? 1 : SUBS_MAX) : [];
     const codes = [...new Set(caps.map(c => c.code))];
     const cap = caps.length ? { code: codes.join(','), auto: caps.some(c => c.auto) } : null;
     savePrefs();
@@ -6917,7 +6965,7 @@ async function startDownload() {
       vc: isVideo ? sel.vc : 'auto', hdr: isVideo ? sel.hdr : 'best', conv: needsConv() ? '1' : '0',
       subs: useAi ? (sel.aiLang === 'en' ? 'ai-en' : 'ai') : cap ? cap.code : '', subsAuto: cap && cap.auto ? '1' : '0',
       subsmode: cap ? sel.subsMode : 'embed', alang: sel.type !== 'mute' && LANG_RE.test(sel.alang) ? sel.alang : '',
-      aiburn: useAi && sel.aiBurn ? '1' : '0',
+      aiburn: useAi && sel.aiBurn ? '1' : '0', substyle: (useAi ? sel.aiBurn : cap && sel.subsMode === 'burn') ? subLook.value() : '',
       mute: sel.type === 'mute' ? '1' : '0',
       start: sel.trim ? sel.start.trim() : '', end: sel.trim ? sel.end.trim() : '',
       meta: sel.meta ? '1' : '0', sponsor: isYoutube && sel.sponsor ? '1' : '0'
@@ -6953,8 +7001,8 @@ function downloadFailed(err) {
     show($('bar'), false);
   } else {
     show($('progress'), false);
-    showError(err.message || 'Download failed.', err.kind);
-    tellUser('Download failed', err.message || 'Download failed.', 'ed-' + (curJob || 'x'));
+    showError(kindWords(err.message, 'The download didn\'t work this time. Please try again.'), err.kind);
+    tellUser('Download failed', kindWords(err.message, 'Please try again.'), 'ed-' + (curJob || 'x'));
   }
 }
 
@@ -7037,7 +7085,7 @@ async function subFilesOnly(cap) {
       if (s.state === 'done') { setProgress(100, 'Done!', ''); addSubLinks(s.subs, n => '/api/subfiles?id=' + data.id + '&n=' + n); return; }
     }
   } catch (e) {
-    addDoneNote('Caption files: ' + (e.message || 'failed.'));
+    addDoneNote('Caption files: ' + kindWords(e.message, 'they couldn\'t be fetched this time.'));
   }
 }
 // AI captions as a .srt file: a link under "Saved", plus a note when something went wrong.
@@ -7079,7 +7127,7 @@ async function aiSrtOnly(english) {
       setProgress(s.percent || 0, label, s.detail || '', !s.percent);
     }
   } catch (e) {
-    addDoneNote('AI captions: ' + (e.message || 'failed.'));
+    addDoneNote('AI captions: ' + kindWords(e.message, 'they couldn\'t be made this time.'));
   }
 }
 
@@ -7175,7 +7223,7 @@ async function poll(id) {
       return;
     }
     if (s.state === 'subtitles') {
-      setProgress(s.percent || 0, `🤖 AI captions… ${(s.percent || 0).toFixed(0)}%`, s.detail || '', !s.percent);
+      setProgress(s.percent || 0, `${s.site ? '📌 Captions' : '🤖 AI captions'}… ${(s.percent || 0).toFixed(0)}%`, s.detail || '', !s.percent);
       continue;
     }
     if (s.state === 'queued') { setProgress(0, 'Waiting for a free spot on the server…', '', true); continue; }
@@ -7420,7 +7468,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
           item.data = url.slice(url.indexOf(',') + 1); item.bytes = item.size = blob.size;
           if (item.mime.startsWith('image/')) item.thumb = URL.createObjectURL(blob);
         } else throw new Error("can't read this type of file");
-      } catch (e) { item.bad = (e && e.message) || "couldn't be read"; }
+      } catch (e) { item.bad = e && e.constructor === Error ? kindWords(e.message) : "couldn't be read. Please choose it again"; }
       pending.push(item);
     }
     drawTray();
@@ -7565,7 +7613,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       const d = document.createElement('div'); d.className = 'ch-msg ai err';
       d.textContent = e.name === 'AbortError' ? 'Stopped.'
         : e instanceof TypeError ? "Couldn't reach the AI. Check your internet connection and press Try again."
-        : (e.message || 'Something went wrong. Please try again.');
+        : kindWords(e.message);
       const row = document.createElement('div'); row.className = 'ch-acts';
       const b = document.createElement('button'); b.type = 'button'; b.textContent = '↻ Try again';
       b.addEventListener('click', () => ask(null, true)); row.append(b);
@@ -7764,6 +7812,65 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
   window.cgSound = { tear, blip, tick };
 })();
 
+// ======================= The look of subtitles drawn on the picture =======================
+// Shared by the main download box and the Convert box, and remembered on this device. subLook.value() is what the
+// server gets ("" = the default look); the names are the same as in server.py (SUB_FONTS and so on).
+window.subLook = (() => {
+  const ROWS = [
+    ['Font', [['plain', 'Plain', 'Arial, sans-serif'], ['verdana', 'Wide', 'Verdana, sans-serif'], ['georgia', 'Book', 'Georgia, serif'], ['times', 'Classic', '"Times New Roman", serif'],
+              ['comic', 'Comic', '"Comic Sans MS", "Comic Neue", cursive'], ['impact', 'Meme', 'Impact, "Arial Narrow", sans-serif'], ['typewriter', 'Typewriter', '"Courier New", monospace']]],
+    ['Size', [['small', 'Small', 15], ['normal', 'Normal', 20], ['big', 'Big', 26], ['huge', 'Huge', 33]]],
+    ['Colour', [['white', 'White', '#fff'], ['yellow', 'Yellow', '#ffeb3b'], ['cyan', 'Cyan', '#00f5ff'], ['green', 'Green', '#5aff7b'], ['pink', 'Pink', '#ff6ec8'], ['orange', 'Orange', '#ffa53c']]],
+    ['Style', [['outline', 'Black edge'], ['shadow', 'Shadow'], ['box', 'Dark box'], ['none', 'Plain']]],
+    ['Place', [['bottom', 'Bottom'], ['middle', 'Middle'], ['top', 'Top']]] ];
+  const DEF = 'plain.normal.white.outline.bottom.', BOX = 'plain.normal.white.box.bottom.', boxes = [];
+  let own = false, v = DEF.split('.');
+  try {
+    const o = JSON.parse(localStorage.getItem('ed-sublook') || 'null');
+    if (o && typeof o.v === 'string') { const p = o.v.split('.'); if (p.length === 6 && ROWS.every((r, i) => r[1].some(x => x[0] === p[i])) && /^b?i?$/.test(p[5])) { v = p; own = o.own === true; } }
+  } catch (e) {}
+  const keep = () => { try { localStorage.setItem('ed-sublook', JSON.stringify({ own, v: v.join('.') })); } catch (e) {} };
+  const find = i => ROWS[i][1].find(x => x[0] === v[i]);
+  function chip(label, isOn, act) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = label;
+    (b.sync = () => { b.classList.toggle('on', isOn()); b.setAttribute('aria-pressed', isOn()); })();
+    b.onclick = e => {
+      const home = boxes.find(x => x.contains(b)) || document, at = [...home.querySelectorAll('.chip')].indexOf(b);
+      act(); keep(); boxes.forEach(draw);
+      const n = home.querySelectorAll('.chip')[at]; if (n && n !== b) n.focus({ preventScroll: true });
+    };
+    return b;
+  }
+  function draw(box) {
+    if (box.shown === own) { box.querySelectorAll('.chip').forEach(b => b.sync()); if (box.look) box.look(); return; }
+    box.textContent = ''; box.shown = own; box.look = null;
+    const pickRow = document.createElement('div'); pickRow.className = 'chips';
+    const bx = () => own && v.join('.') === BOX;
+    pickRow.append(chip('Only the words', () => !own, () => { own = false; }), chip('Words in a dark box', bx, () => { own = true; v = BOX.split('.'); }), chip('🎨 My own look', () => own && !bx(), () => { if (bx()) v = DEF.split('.'); own = true; }));
+    box.append(pickRow);
+    if (!own) return;
+    const pre = document.createElement('div'); pre.className = 'sl-pre'; pre.setAttribute('aria-hidden', 'true');
+    const t = document.createElement('span'); t.textContent = 'Your subtitles look like this';
+    box.look = () => {
+    pre.style.alignItems = { bottom: 'flex-end', middle: 'center', top: 'flex-start' }[v[4]];
+    t.style.cssText = 'font-family:' + find(0)[2] + ';font-size:' + (find(1)[2] * .62).toFixed(1) + 'cqh;color:' + find(2)[2] + ';font-weight:' + (v[5].includes('b') ? 700 : 400) + ';font-style:' + (v[5].includes('i') ? 'italic' : 'normal') + ';' +
+      { outline: 'text-shadow:-1.5px 0 #000,1.5px 0 #000,0 -1.5px #000,0 1.5px #000,-1px -1px #000,1px 1px #000,-1px 1px #000,1px -1px #000', shadow: 'text-shadow:2px 2px 2px rgba(0,0,0,.85)', box: 'text-shadow:none;background:rgba(0,0,0,.62)', none: 'text-shadow:none' }[v[3]];
+    };
+    box.look();
+    pre.append(t); box.append(pre);
+    ROWS.forEach(([name, list], i) => {
+      const r = document.createElement('div'); r.className = 'sl-row';
+      const l = document.createElement('span'); l.className = 'sl-lab'; l.textContent = name;
+      const c = document.createElement('div'); c.className = 'chips'; c.setAttribute('role', 'group'); c.setAttribute('aria-label', 'Subtitle ' + name.toLowerCase());
+      list.forEach(x => { const b = chip(x[1], () => v[i] === x[0], () => { v[i] = x[0]; }); if (i === 0) b.style.fontFamily = x[2], b.style.fontWeight = 400; if (i === 2) { const d = document.createElement('i'); d.className = 'sl-dot'; d.style.background = x[2]; b.prepend(d); } c.append(b); });
+      if (i === 3) [['b', 'Bold'], ['i', 'Italic']].forEach(([k, n]) => c.append(chip(n, () => v[5].includes(k), () => { const has = v[5].includes(k); v[5] = ['b', 'i'].filter(z => z === k ? !has : v[5].includes(z)).join(''); })));
+      r.append(l, c); box.append(r);
+    });
+  }
+  return { mount(box) { box.classList.add('sub-look'); boxes.push(box); draw(box); }, value: () => own && v.join('.') !== DEF ? v.join('.') : '' };
+})();
+
 // ======================= Batch & playlist downloads =======================
 (() => {
   const $ = id => document.getElementById(id);
@@ -7817,7 +7924,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       it.ui.x.title = it.ui.x.getAttribute('aria-label');
     }
   }
-  function fail(it, msg) { it.state = 'err'; setS(it, 'err', '✕ ' + msg); }
+  function fail(it, msg) { it.state = 'err'; setS(it, 'err', '✕ ' + kindWords(msg)); }
   function stopped(it) { it.state = 'stopped'; setS(it, 'stop', '■ Stopped'); }
   // waiting: taken out of the line (nothing was sent to the server yet); running: stopped on the server too
   async function stopItem(it) {
@@ -7828,8 +7935,9 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       return summary();
     }
     if (it.state !== 'run' || it.stopped) return;
-    it.stopped = true;
+    it.stopped = true; if (it.wake) it.wake();
     setS(it, 'run', 'Stopping…', 0);
+    if (it.abort) it.abort();   // (an upload)
     if (it.id) { try { await j('/api/cancel?id=' + enc(it.id)); } catch (e) {} }
   }
   function addItem(url, title, err, item) {
@@ -7862,21 +7970,21 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     const row = makeRow(post ? 'Reading the videos in this post…' : 'Reading playlist…');
     row.li.className = 'run';
     try {
-      const { r, d } = await j('/api/playlist?url=' + enc(url) + (post ? '&post=1' : ''));
+      const { r, data: d } = await getJSON('/api/playlist?url=' + enc(url) + (post ? '&post=1' : ''), 2);
       if (!r.ok || d.error) throw new Error(d.error || 'Could not read that playlist.');
       let data = null;
       for (let i = 0; i < 400; i++) {
         await sleep(1200);
-        const { r: pr, d: pd } = await j('/api/playlist?id=' + d.id);
+        const { r: pr, data: pd } = await getJSON('/api/playlist?id=' + d.id, 20);   // (a short break in the connection doesn't end it)
         if (!pd.pending) { if (!pr.ok || pd.error) throw new Error(pd.error || 'Could not read that playlist.'); data = pd; break; }
         row.s.textContent = pd.queued ? '⏳ Server busy, waiting in line…' : 'Reading the list of videos…';
       }
-      if (!data) throw new Error('Timed out reading that playlist.');
+      if (!data) throw new Error('That list took too long to read. Please try again.');
       row.li.remove();
       if (!Array.isArray(data.entries) || !data.entries.length) throw new Error('No videos were found at this link.');
       pickFrom(data, !post);
     } catch (err) {
-      row.li.className = 'err'; row.s.textContent = '✕ ' + err.message; row.t.textContent = url;
+      row.li.className = 'err'; row.s.textContent = '✕ ' + kindWords(err.message, 'This link couldn\'t be loaded right now.'); row.t.textContent = url;
     }
   }
   const fmtDur = s => { s = Math.round(Number(s) || 0); if (!s) return ''; const h = s / 3600 | 0, m = (s % 3600) / 60 | 0, x = s % 60;
@@ -7960,17 +8068,19 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   async function runItem(it) {
-    it.state = 'run'; setS(it, 'run', 'Starting…', 0);
+    it.state = 'run'; setS(it, 'run', 'Starting…', it.conv ? 100 : 0);
     const fmt = it.q === 'audio' ? 'mp3' : 'mp4';
     let start = null;
     for (let tries = 0; tries < 40 && !start; tries++) {
       if (it.stopped) return stopped(it);
       let res;
-      try { res = await (it.conv ? convertStart(it) : j('/api/start?url=' + enc(it.url) + '&q=' + it.q + '&fmt=' + fmt + (it.item ? '&item=' + it.item : ''))); } catch (e) { await sleep(5000); continue; }
+      try { res = await (it.conv ? convertStart(it) : j('/api/start?url=' + enc(it.url) + '&q=' + it.q + '&fmt=' + fmt + (it.item ? '&item=' + it.item : ''))); } catch (e) { if (e.final) throw e; await sleep(5000); continue; }
       const { r, d } = res;
-      if (r.status === 429 || r.status === 503) {
+      if (it.stopped && (!r.ok || d.error)) return stopped(it);
+      if (it.conv && d.kind === 'limit') return fail(it, d.error);
+      if (r.status === 429 || r.status === 503 || (it.conv && r.status >= 500 && !d.error)) {
         if (it.stopped) return stopped(it);
-        setS(it, 'run', '⏳ ' + (d.error || 'Waiting…') + ' Retrying soon…', 0);
+        setS(it, 'run', '⏳ ' + kindWords(d.error, 'Waiting…') + ' Retrying soon…', 0);
         for (let w = 0; w < 30 && !it.stopped; w++) await sleep(500);
         continue;
       }
@@ -7979,27 +8089,46 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       start = d;
     }
     if (it.stopped) { if (start) j('/api/cancel?id=' + enc(start.id)).catch(() => {}); return stopped(it); }
-    if (!start) return fail(it, 'The server stayed busy. Please try again later.');
+    if (!start) return fail(it, it.conv ? 'The server stayed busy. Your file is still there: press the button again within 10 minutes and it won\'t be uploaded twice.' : 'The server stayed busy. Please try again later.');
     it.id = start.id;
-    for (let misses = 0; ;) {
-      await sleep(1500);
+    if (it.conv) keepConvs();
+    return follow(it);
+  }
+  // The files being made in the Convert box are remembered in this tab, so a reload goes on where it was
+  function keepConvs() {
+    try { sessionStorage.setItem('ed-convs', JSON.stringify(convs.filter(i => i.id && (i.state === 'run' || i.state === 'done')).map(i => [i.id, i.conv, i.ui.t.textContent]))); } catch (e) {}
+  }
+  async function follow(it) {
+    for (let misses = 0, lost = 0; ;) {
+      await sleep(it.back === 1 ? 50 : 1500);
       let s;
-      try { s = (await j('/api/status?id=' + it.id)).d; misses = 0; } catch (e) { if (++misses > 40) return fail(it, 'Lost connection to the server.'); continue; }
+      try { s = (await j('/api/status?id=' + it.id)).d; if (!s.state && !s.error) throw 0; misses = lost = 0; }
+      catch (e) {
+        if (it.stopped) return stopped(it);
+        lost = lost || Date.now();
+        if (it.conv ? Date.now() - lost > 30 * 60000 : misses > 39) return fail(it, 'Lost connection to the server.');
+        if (++misses === 4 && it.conv) setS(it, 'run', 'No connection right now. Your file is still being made, trying again…');
+        continue;
+      }
       if (it.stopped || s.kind === 'stopped') return stopped(it);
+      if (it.back === 1 && s.error) { it.ui.li.remove(); convs.splice(convs.indexOf(it), 1); return; }   // (it ended while the page was away)
+      it.back = 0;
       if (s.state === 'error' || s.error) return fail(it, s.error || 'Download failed.');
       if (s.state === 'done') {
         it.state = 'done'; it.name = s.name;
         setS(it, 'done', '✓ Ready' + (s.size ? ' · ' + fmtSize(s.size) : ''), 100);
-        if (s.expires_in > 0) it.ui.s.textContent += ' · about ' + Math.max(1, Math.round(s.expires_in / 60)) + ' min left';
+        if (s.expires_in > 0) it.ui.s.textContent += (it.conv ? ' · save it as often as you like for about ' : ' · about ') + Math.max(1, Math.round(s.expires_in / 60)) + (it.conv ? ' min' : ' min left');
+        if (s.note && it.conv) it.ui.s.textContent += ' · ' + s.note;
         if (s.name) it.ui.t.textContent = s.name;
         const a = document.createElement('a'); a.href = '/api/file?id=' + it.id; a.textContent = '⬇ Save'; a.setAttribute('download', s.name || '');
         it.ui.a.append(a);
         return;
       }
       if (s.state === 'queued') setS(it, 'run', '⏳ Waiting in line…', 0);
+      else if (s.state === 'subtitles' && it.conv) setS(it, 'run', '🎧 ' + (s.detail || 'Writing the subtitles…') + ' ' + (s.percent || 0).toFixed(0) + '%', s.percent || 0);
       else if (s.state === 'converting' && s.percent > 0) setS(it, 'run', 'Converting ' + s.percent.toFixed(0) + '%', s.percent);
       else if (s.state === 'processing' || s.state === 'converting') setS(it, 'run', it.conv ? 'Converting…' : 'Processing…', 100);
-      else setS(it, 'run', 'Downloading ' + (s.percent || 0).toFixed(0) + '%' + (s.speed ? ' · ' + s.speed : ''), s.percent || 0);
+      else setS(it, 'run', 'Downloading ' + (s.percent || 0).toFixed(0) + '%' + (s.speed && s.speed !== 'NA' && !/Unknown/i.test(s.speed) ? ' · ' + s.speed : ''), s.percent || 0);
     }
   }
   function pump() {
@@ -8045,51 +8174,313 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     $('batch').scrollIntoView({ behavior: 'smooth', block: 'start' });
     add();
   };
-  // ---- the Convert box: one link, one file type; each press of Convert is its own line, with its own Save ----
-  const FORMATS = [{ v: 'mp3', label: 'MP3', hint: 'Sound only. Plays on everything.' }, { v: 'mp4', label: 'MP4', hint: 'Video. Plays on almost every phone, computer and TV.' },
-                   { v: 'webm', label: 'WEBM', hint: 'Video for web pages. Slow if the site has no WEBM of its own.' }, { v: 'opus', label: 'Opus', hint: 'Sound only. Small files that sound great.' }];
-  const convs = [];
-  let format = 'mp3';
-  async function convertStart(it) {
-    const r = await fetch('/api/convert', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: it.url, format: it.conv }) });
+  // ---- the Convert box: the visitor's own file (any type, up to 10 GB), sent in pieces and turned into another type ----
+  // Pieces go up several at once, so the upload is as fast as the Wi-Fi allows; a lost connection only repeats a piece.
+  const GB = 1024 ** 3, UP_LIMIT = 10 * GB, MB = 1 << 20, LONG = 30 * 60;
+  const TYPES = {
+    mp4: ['MP4', 'Video, same size and quality. Plays on almost every phone, computer and TV.'], mkv: ['MKV', 'Video. Always exactly the same quality, and ready fastest. Great in VLC.'],
+    webm: ['WEBM', 'Video for web pages. Slow to make, up to 30 minutes of video.'],
+    mp3: ['MP3', 'Sound only. Plays on everything.'], m4a: ['M4A', 'Sound only. Good for iPhone and Mac.'],
+    wav: ['WAV', 'Sound only, for editing. Big files.'], flac: ['FLAC', 'Sound only, nothing is lost. Big files.'],
+    opus: ['Opus', 'Sound only. Small files that sound great.'],
+    jpg: ['JPG', 'Picture. Opens everywhere, small.'], png: ['PNG', 'Picture. Keeps see-through parts, bigger.'], webp: ['WEBP', 'Picture for web pages, very small.'],
+    zip: ['ZIP', 'Packs the file as it is into one ZIP. Works with every kind of file.'] };
+  const KINDS = {
+    video: ['mp4', 'mkv', 'webm', 'mp3', 'm4a', 'wav', 'flac', 'opus', 'zip'], audio: ['mp3', 'm4a', 'wav', 'flac', 'opus', 'zip'],
+    picture: ['jpg', 'png', 'webp', 'zip'], moving: ['mp4', 'webm', 'webp', 'jpg', 'png', 'zip'], other: ['zip'] };
+  const VIDEO_OUT = ['mp4', 'mkv', 'webm'];
+  const extOf = n => (/\.([A-Za-z0-9]{1,8})$/.exec(n) || ['', ''])[1].toLowerCase();
+  function kindOf(f) {
+    const e = extOf(f.name), m = f.type || '';
+    if (e === 'gif') return 'moving';
+    if (/^(heic|heif|svg)$/.test(e)) return 'other';
+    if (e === 'ts' && f.size < 2 * MB) return 'other';   // program code, not a TV recording
+    if (/^(mp4|m4v|mov|mkv|webm|avi|wmv|flv|f4v|mpg|mpeg|ts|mts|m2ts|3gp|3g2|ogv|vob|mxf|rm|rmvb|asf|divx)$/.test(e)) return 'video';
+    if (/^(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus|wma|aif|aiff|amr|ac3|dts|caf|ape|wv|au|mka)$/.test(e)) return 'audio';
+    if (/^(jpg|jpeg|jfif|png|webp|bmp|tif|tiff|ico|avif|jxl|jp2|psd|dds)$/.test(e)) return 'picture';
+    return m.startsWith('video/') ? 'video' : m.startsWith('audio/') ? 'audio' : /^image\/(jpeg|png|webp|bmp|avif)/.test(m) ? 'picture' : 'other';
+  }
+  const convs = [], sending = new Set(), ups = {};
+  let pick = null, format = 'mp4', wanted = 'mp4', subFile = null, auto = false, autoOn = false, autoMax = 0, burn = null, line = Promise.resolve();
+  const say = t => { $('c-hint').textContent = t; };
+  // drawn on the picture or not: what was picked, else whatever fits (drawn on shows on every TV and phone, but a long film takes too long)
+  const drawn = () => burn === null ? !(pick.length > LONG || (!pick.length && pick.file.size > 2 * GB)) : burn;
+  const keyOf = f => f.name + '|' + f.size + '|' + f.lastModified;
+  const mark = k => { let a = 5381, b = 52711; for (let i = 0; i < k.length; i++) { const c = k.charCodeAt(i); a = Math.imul(a, 33) ^ c; b = Math.imul(b, 31) + c | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
+  function known(key, id) {   // uploads the server may still have: a reload or another type goes on from there (only a mark of the file, never its name)
+    let m = {};
+    try { m = JSON.parse(localStorage.getItem('ed-ups') || '{}') || {}; } catch (e) { m = { ...ups }; }   // (storage may be blocked)
+    for (const x in m) if (!Array.isArray(m[x]) || Date.now() - m[x][1] > 864e5) delete m[x];
+    key = mark(key);
+    if (id === undefined) return m[key] ? String(m[key][0]) : '';
+    delete m[key]; delete ups[key]; if (id) m[key] = ups[key] = [id, Date.now()];
+    try { localStorage.setItem('ed-ups', JSON.stringify(Object.fromEntries(Object.entries(m).slice(-5)))); } catch (e) {}
+  }
+  async function post(what, data) {
+    const r = await fetch('/api/upload/' + what, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
     let d = {};
     try { d = await r.json(); } catch (e) {}
     return { r, d };
   }
-  function drawF() {
-    $('c-f').textContent = '';
-    FORMATS.forEach(f => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'chip' + (f.v === format ? ' on' : ''); b.textContent = f.label;
-      b.setAttribute('aria-pressed', f.v === format);
-      b.onclick = () => { format = f.v; drawF(); [...$('c-f').children][FORMATS.indexOf(f)].focus(); };
-      $('c-f').append(b);
-    });
-    $('c-hint').textContent = FORMATS.find(f => f.v === format).hint;
+  function leftText(s) {
+    if (!isFinite(s) || s <= 0) return '';
+    if (s < 60) return 'less than a minute left';
+    const m = Math.round(s / 60);
+    return m < 60 ? 'about ' + m + ' min left' : 'about ' + Math.floor(m / 60) + ' h ' + (m % 60) + ' min left';
   }
-  drawF();
-  function convert() {
-    const url = $('c-in').value.trim(), say = t => { $('c-hint').textContent = t; };
-    if (!/^https?:\/\/\S+$/i.test(url)) return say('Paste a video link first (starting with https://).');
-    const c = classifyLink(url);
-    if (isPlaylistLink(url)) return say('That is a playlist. Paste it in the Batch & playlist box above, or paste one video here.');
-    if (c.kind === 'profile' || c.kind === 'page') return say(notOneVideo(c));
-    if (convs.filter(i => i.state === 'run').length >= 3) return say('3 conversions are already running. Wait for one to finish.');
-    const it = { url, conv: format, state: 'wait', ui: makeRow(format.toUpperCase() + ' · ' + url, 'c-list') };
+  // the screen going off would pause an upload on a phone
+  let awake = null;
+  async function stayAwake() {
+    try { if (sending.size && !awake && navigator.wakeLock && !document.hidden) { awake = await navigator.wakeLock.request('screen'); awake.addEventListener('release', () => { awake = null; }); } } catch (e) {}
+    if (!sending.size && awake) { awake.release().catch(() => {}); awake = null; }
+  }
+  document.addEventListener('visibilitychange', stayAwake);
+  addEventListener('beforeunload', e => { if (sending.size) { e.preventDefault(); e.returnValue = ''; } });
+
+  function putPiece(it, blob, at, moved) {
+    return new Promise((ok, no) => {
+      const x = new XMLHttpRequest();
+      let quiet = 0;
+      const calm = ms => { clearTimeout(quiet); quiet = setTimeout(() => x.abort(), ms); };   // nothing moves: try again
+      const end = f => v => { clearTimeout(quiet); it.xhrs.delete(x); f(v); };
+      x.open('POST', '/api/upload/put?id=' + it.up + '&o=' + at);
+      x.setRequestHeader('Content-Type', 'application/octet-stream');
+      x.upload.onprogress = e => { moved(e.loaded); calm(45000); };
+      x.upload.onload = () => calm(110000);
+      x.onload = end(() => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {} if (x.status === 200 && d.ok) ok(); else no(Object.assign(new Error(d.error || ''), { kind: d.kind, status: x.status })); });
+      x.onerror = x.onabort = end(() => no(new Error('')));
+      it.xhrs.add(x); calm(45000);
+      x.send(blob);
+    });
+  }
+  // Sends every part of the file the server doesn't have yet.
+  async function sendParts(it, have) {
+    const f = it.file, blocks = Math.ceil(f.size / MB), got = new Uint8Array(blocks), busy = new Map();
+    if (have) { const b = atob(have); for (let i = 0; i < blocks; i++) if (b.charCodeAt(i >> 3) >> (i & 7) & 1) got[i] = 1; }
+    let from = 0, piece = 4, lanes = 0, sure = 0, last = Date.now(), failing = 0, ticked = Date.now(), dead = null, shown = 0;
+    const len = i => Math.min(MB, f.size - i * MB);
+    for (let i = 0; i < blocks; i++) if (got[i]) sure += len(i);   // 0 free, 1 on the server, 2 on its way
+    const take = () => {
+      while (from < blocks && got[from] === 1) from++;
+      let a = from;
+      while (a < blocks && got[a]) a++;
+      if (a >= blocks) return null;
+      let b = a;
+      while (b < blocks && b - a < piece && !got[b]) got[b++] = 2;
+      return [a, b];
+    };
+    const marks = [];
+    const draw = () => {
+      if (it.stopped || dead) return;
+      const now = Date.now();
+      if (now - ticked > 5 * 60000) failing = 0;   // the phone was asleep: that is no failed connection
+      ticked = now;
+      let n = sure;
+      for (const v of busy.values()) n += v;
+      n = shown = Math.max(shown, Math.min(n, f.size));   // a repeated piece never makes the bar jump back
+      marks.push([now, n]);
+      while (marks.length > 2 && now - marks[0][0] > 8000) marks.shift();
+      const dt = (now - marks[0][0]) / 1000, v = dt > 1 ? (n - marks[0][1]) / dt : 0, pct = Math.min(99.9, n * 100 / f.size);
+      const text = failing && now - failing > 2500 ? 'Connection lost, trying again… ' + Math.floor(sure * 100 / f.size) + '% is safe'
+        : now - last > 6000 ? 'Uploading ' + pct.toFixed(0) + '% · waiting for the server…'
+        : 'Uploading ' + pct.toFixed(f.size > GB ? 1 : 0) + '% of ' + fmtSize(f.size) + (v > 0 ? ' · ' + fmtSize(v) + '/s (' + (v * 8 / 1e6).toFixed(v > 1.25e6 ? 0 : 1) + ' Mbps) · ' + leftText((f.size - n) / v) : '');
+      setS(it, 'run', text, pct);
+    };
+    const lane = async () => {
+      lanes++;
+      let bad = 0, no = 0;
+      try {
+        while (!it.stopped && !dead) {
+          const p = take();
+          if (!p) { if (!busy.size) return; await sleep(150); continue; }
+          const me = {}, t0 = Date.now(), at = p[0] * MB, blob = f.slice(at, Math.min(f.size, p[1] * MB));
+          busy.set(me, 0);
+          try {
+            await putPiece(it, blob, at, n => { busy.set(me, Math.min(n, blob.size)); last = Date.now(); });
+            busy.delete(me); bad = no = failing = 0; last = Date.now();
+            for (let i = p[0]; i < p[1]; i++) { got[i] = 1; sure += len(i); }
+            const took = Date.now() - t0;
+            if (p[1] - p[0] >= piece) {   // bigger pieces on a fast connection, smaller ones on a shaky one
+              if (took < 3000) { if (piece < 16) piece *= 2; else if (took < 1500 && lanes < 6) lane(); }
+              else if (took > 25000) piece = Math.max(1, piece >> 1);
+            }
+          } catch (e) {
+            busy.delete(me);
+            for (let i = p[0]; i < p[1]; i++) got[i] = 0;
+            from = Math.min(from, p[0]);
+            if (it.stopped) return;
+            if (e.kind === 'expired' || e.kind === 'room') { dead = e; return; }
+            try { await f.slice(at, at + 1).arrayBuffer(); } catch (x) { dead = new Error('Your browser can\'t read this file any more. Please choose it again.'); return; }
+            if ((e.status === 400 || e.status === 403) && ++no > 3) { dead = Object.assign(new Error('The server did not accept this upload. Please choose the file again.'), { kind: 'piece' }); return; }
+            if (Date.now() - ticked > 5 * 60000) failing = 0;
+            if (!failing) failing = Date.now();
+            if (Date.now() - failing > 15 * 60000) { dead = new Error('The connection was lost for too long. Choose the same file again soon: for a few minutes it can still go on where it stopped.'); return; }
+            piece = Math.max(1, piece >> 1);
+            await sleep(Math.min(8000, 500 * 2 ** bad++) + Math.random() * 400);
+          }
+        }
+      } finally { lanes--; }
+    };
+    const tick = setInterval(draw, 500);
+    it.abort = () => { for (const x of [...it.xhrs]) x.abort(); };
+    try {
+      draw();
+      for (let k = 0; k < 4; k++) lane().catch(e => { dead = dead || e; });
+      while (lanes) await sleep(80);
+    } finally { clearInterval(tick); it.abort = null; }
+    if (it.stopped) return;
+    if (dead) { for (const x of [...it.xhrs]) x.abort(); throw dead; }
+  }
+  async function uploadFile(it) {
+    const f = it.file, key = keyOf(f);
+    let d = null;
+    for (let tries = 0; !d; tries++) {
+      if (it.stopped) return;
+      let res;
+      try { res = await post('new', { name: f.name, size: f.size, format: it.conv, resume: known(key) }); } catch (e) { res = null; }
+      if (res && res.r.ok && res.d.id) { d = res.d; break; }
+      if (res && res.d.error && (res.d.kind || ![429, 502, 503, 504].includes(res.r.status))) throw new Error(res.d.error);
+      if (tries > 30) throw new Error((res && res.d.error) || 'Lost connection to the server.');
+      setS(it, 'run', '⏳ ' + kindWords(res && res.d.error, 'No connection right now.') + ' Retrying soon…', 0);
+      for (let w = 0; w < 20 && !it.stopped; w++) await sleep(500);
+    }
+    it.up = d.id; it.xhrs = new Set(); known(key, d.id);
+    sending.add(key); stayAwake();
+    try { await sendParts(it, d.have); }
+    catch (e) {
+      if (e.kind) known(key, '');
+      if (e.kind === 'expired' && !it.stopped && (it.again = (it.again || 0) + 1) <= 2) { setS(it, 'run', 'The server was restarted. Uploading again…', 0); return uploadFile(it); }
+      throw e;
+    }
+    finally { sending.delete(key); stayAwake(); }
+    if (it.stopped) {   // (another row may still be using the same upload)
+      if (!convs.some(o => o !== it && o.state === 'run' && o.up === d.id)) { known(key, ''); post('cancel', { id: d.id }).catch(() => {}); }
+    }
+    else { it.arrived = true; setS(it, 'run', 'Uploaded. Starting…', 100); }
+  }
+  // Everything is on the server: start the conversion (runItem follows it from here, like any other download)
+  async function convertStart(it) {
+    for (let k = 0; ; k++) {
+      const res = await post('done?id=' + it.up, { id: it.up, format: it.conv, sub: it.sub || undefined, auto: !!it.auto, burn: !!it.burn, look: it.look });
+      if (k > 2 || it.stopped || !(res.r.status === 409 || res.d.kind === 'expired')) return res;
+      if (res.d.kind === 'expired') known(keyOf(it.file), '');
+      try { await uploadFile(it); } catch (e) { e.final = true; throw e; }   // parts are missing, or the server was restarted: send what it needs
+      if (it.stopped) return res;
+    }
+  }
+  async function readSubs(f) {
+    const b = await f.arrayBuffer(), u = new Uint8Array(b);
+    if (u[0] === 0xFF && u[1] === 0xFE) return new TextDecoder('utf-16le').decode(b);
+    if (u[0] === 0xFE && u[1] === 0xFF) return new TextDecoder('utf-16be').decode(b);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); }
+  }
+  function chipRow(id, list, on, set) {
+    const box = $(id), was = box.contains(document.activeElement) ? document.activeElement.textContent : null;
+    box.textContent = '';
+    list.forEach(([v, label]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip' + (v === on ? ' on' : ''); b.textContent = label;
+      b.setAttribute('aria-pressed', v === on);
+      b.onclick = () => { const all = () => [...box.querySelectorAll('.chip')], i = all().indexOf(b); set(v); drawF(); const n = all()[i]; if (n) n.focus(); };
+      box.append(b);
+    });
+    if (was !== null) { const all = [...box.querySelectorAll('.chip')], b = all.find(x => x.textContent === was) || all[all.length - 1]; if (b) b.focus({ preventScroll: true }); }
+  }
+  function drawF() {
+    const types = pick ? KINDS[pick.kind] : [];
+    show($('c-opts'), !!pick);
+    $('c-drop').querySelector('b').textContent = pick ? '📄 ' + pick.file.name : '📁 Choose a file';
+    $('c-drop').querySelector('small').textContent = pick ? fmtSize(pick.file.size) + ' · tap to choose another file' : 'or drop it here · any kind of file · up to 10 GB';
+    $('c-go').disabled = !pick;
+    if (!pick) return say('Video, sound and pictures change type. Any other file can be packed into a ZIP.');
+    format = types.includes(wanted) ? wanted : types[0];
+    chipRow('c-f', types.map(v => [v, TYPES[v][0]]), format, v => { format = wanted = v; });
+    const vid = VIDEO_OUT.includes(format) && pick.kind === 'video';
+    show($('c-subs'), vid);
+    if (vid) {
+      chipRow('c-sub', [['no', 'No subtitles'], ...(autoOn ? [['auto', '🎧 Automatic, from the sound']] : []), ['yes', subFile ? '✓ ' + subFile.name : '+ Add a subtitle file']], auto ? 'auto' : subFile ? 'yes' : 'no',
+        v => { auto = v === 'auto'; if (v !== 'yes') subFile = null; else $('c-subfile').click(); });
+      show($('c-how'), auto || !!subFile);
+      show($('c-look'), (auto || !!subFile) && drawn());
+      if (auto || subFile) chipRow('c-how', [[true, '📌 Always on the picture'], [false, 'On/off in the player']], drawn(), v => { burn = v; });
+    }
+    say(vid && (auto || subFile) ? (auto ? 'The server listens to the video and writes the subtitles by itself, like YouTube. Check them: it can mishear words. Allow about half the video\'s length for it' + (autoMax ? ', up to ' + autoMax / 60 + ' hours of video' : '') + '. ' : '') + (drawn() ? 'The subtitles are drawn on the video, so every phone, TV (from a USB stick too) and app shows them. Slow to make, up to 30 minutes of video, less for 4K.'
+      : 'The subtitles go inside the video file. You turn them on or off in your video player, which also picks the font. Any length, exactly the same quality. ' + (format === 'mkv' ? 'On a TV, turn them on with the subtitle button of the remote.' : 'For a TV, pick MKV.'))
+      : pick.kind === 'other' && format === 'zip' ? 'This kind of file can\'t change type here, but it can be packed into a ZIP.' : TYPES[format][1]);
+  }
+  function choose(f) {
+    if (!f) return;
+    if (f.size > UP_LIMIT) return say('This file is ' + fmtSize(f.size) + ', and the most that fits here is 10 GB. Tip: export the video in a lower quality (1080p instead of 4K), or cut it into two parts.');
+    if (!f.size) return say('This file is empty, or it is a folder. Please choose a file.');
+    pick = { file: f, kind: kindOf(f), length: 0 }; subFile = null; auto = false; burn = null;
+    if (!autoOn && pick.kind === 'video') fetch('/health', { cache: 'no-store' }).then(r => r.text()).then(t => { if (/ai_captions=on/.test(t)) { autoOn = true; autoMax = +(/listen_minutes=(\d+)/.exec(t) || [])[1] || 0; drawF(); } }).catch(() => {});
+    drawF();
+    if (pick.kind === 'video') {   // how long is it? (so a video that is too long is not uploaded for nothing)
+      const p = pick, v = document.createElement('video'), u = URL.createObjectURL(f), end = () => { if (isFinite(v.duration)) p.length = v.duration || 0; if (pick === p) drawF(); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(u); };
+      v.preload = 'metadata'; v.muted = true; v.onloadedmetadata = end; v.onerror = () => URL.revokeObjectURL(u); v.src = u;
+    }
+  }
+  async function convert() {
+    if (!pick) return $('c-file').click();
+    const { file, kind, length } = pick, vid = VIDEO_OUT.includes(format) && kind === 'video', sf = vid && !auto ? subFile : null, au = vid && auto, bu = (au || !!sf) && drawn();
+    if (length > LONG && bu) return say('This video is longer than 30 minutes, so subtitles can\'t be drawn on it here. Pick "On/off in the player".');
+    if (au && autoMax && length > autoMax * 60 + 60) return say('Automatic subtitles work for videos up to ' + autoMax / 60 + ' hours. You can still add a subtitle file.');
+    // (a film whose picture WEBM can hold as it is needs no re-making: MKV names it near its start)
+    if (length > LONG && format === 'webm' && extOf(file.name) !== 'webm' && !/V_VP[89]|V_AV1/.test(new TextDecoder('latin1').decode(await file.slice(0, MB).arrayBuffer().catch(() => new ArrayBuffer(0))))) return say('This video is longer than 30 minutes: too long to make a WEBM here. Pick MP4 or MKV.');
+    if (convs.filter(i => i.state === 'run').length >= 3) return say('3 files are already running. Wait for one to finish.');
+    if (sending.has(keyOf(file)) || convs.some(i => i.state === 'run' && !i.up && keyOf(i.file) === keyOf(file))) return say('This file is still uploading. When it has arrived you can make another type of it without a new upload.');
+    const it = { file, conv: format, state: 'run', burn: bu, auto: au, look: bu ? subLook.value() : '', sub: null, ui: makeRow(format.toUpperCase() + ' · ' + file.name, 'c-list') };
     const x = document.createElement('button');
     x.type = 'button'; x.className = 'ghost b-x'; x.onclick = () => stopItem(it);
     it.ui.a.append(x); it.ui.x = x;
-    convs.push(it); $('c-in').value = ''; drawF(); show($('c-clear'), true);
-    runItem(it).catch(e => it.stopped ? stopped(it) : fail(it, e.message || 'Could not convert this video.')).finally(() => {
-      if (it.state === 'done') window.tellUser && window.tellUser('Converted to ' + it.conv.toUpperCase(), (it.name || 'Your file') + ' is ready. Save it from the Convert box.', 'ed-convert', true);
-    });
+    convs.push(it); show($('c-clear'), true);
+    setS(it, 'run', convs.some(i => i !== it && i.state === 'run' && !i.arrived) ? 'Waiting for the upload before this one…' : 'Starting…', 0);
+    const before = line;
+    let next;
+    line = new Promise(r => { next = r; });   // one upload at a time gets the whole connection
+    try {
+      if (sf) {
+        if (sf.size > 5 * MB) throw new Error('That subtitle file is too big (the limit is 5 MB).');
+        it.sub = { name: sf.name, text: await readSubs(sf).catch(() => { throw new Error('This subtitle file can\'t be read any more. Please choose it again.'); }) };
+      }
+      await Promise.race([before, new Promise(r => { it.wake = r; })]);   // (Stop ends the wait)
+      if (!it.stopped) await uploadFile(it);
+      before.then(next);
+      if (it.stopped) return stopped(it);
+      await runItem(it);
+    } catch (e) { if (it.stopped) stopped(it); else fail(it, e.message || 'Could not convert this file.'); }
+    finally { before.then(next); keepConvs(); }
+    if (it.state === 'done') window.tellUser && window.tellUser('Converted to ' + it.conv.toUpperCase(), (it.name || 'Your file') + ' is ready. Save it from the Convert box.', 'ed-convert', true);
   }
+  try {
+    for (const [id, conv, title] of JSON.parse(sessionStorage.getItem('ed-convs') || '[]').slice(-12)) {
+      if (!/^[0-9a-f]{32}$/.test(id) || !TYPES[conv]) continue;
+      const it = { id, conv, state: 'run', up: 'before', arrived: true, back: 1, ui: makeRow(String(title).slice(0, 300), 'c-list') };
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'ghost b-x'; x.onclick = () => stopItem(it);
+      it.ui.a.append(x); it.ui.x = x; convs.push(it); show($('c-clear'), true);
+      setS(it, 'run', 'Looking for your file…', 0);
+      follow(it).catch(() => fail(it, 'Could not convert this file.')).finally(() => { keepConvs(); show($('c-clear'), convs.length > 0); });
+    }
+  } catch (e) {}
+  drawF();
+  subLook.mount($('c-look')); subLook.mount($('o-look'));
+  $('c-drop').onclick = () => $('c-file').click();
+  $('c-file').onchange = e => { choose(e.target.files[0]); e.target.value = ''; };
+  $('c-subfile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!/\.(srt|vtt|ass|ssa)$/i.test(f.name)) return say('Subtitles must be a .srt, .vtt, .ass or .ssa file.'); subFile = f; auto = false; drawF(); const c = $('c-sub').querySelectorAll('.chip'); if (c.length) c[c.length - 1].focus({ preventScroll: true }); };
+  ['dragenter', 'dragover'].forEach(n => $('convert').addEventListener(n, e => { if (![...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files')) return; e.preventDefault(); $('c-drop').classList.add('over'); }));
+  $('convert').addEventListener('dragleave', e => { if (!$('convert').contains(e.relatedTarget)) $('c-drop').classList.remove('over'); });
+  $('convert').addEventListener('drop', e => {
+    $('c-drop').classList.remove('over');
+    const f = e.dataTransfer && e.dataTransfer.files[0];
+    if (!f) return;
+    e.preventDefault();
+    if (pick && pick.kind === 'video' && VIDEO_OUT.includes(format) && /\.(srt|vtt|ass|ssa)$/i.test(f.name)) { subFile = f; auto = false; drawF(); } else choose(f);
+  });
   $('c-go').onclick = convert;
-  $('c-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); convert(); } });
   $('c-clear').onclick = () => {
     for (let i = convs.length - 1; i >= 0; i--) if (convs[i].state !== 'run') { convs[i].ui.li.remove(); convs.splice(i, 1); }
-    show($('c-clear'), convs.length > 0);
+    show($('c-clear'), convs.length > 0); keepConvs();
   };
   // "Choose videos" on a post with several videos
   window.chooseVideos = url => {
