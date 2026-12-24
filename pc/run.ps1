@@ -430,7 +430,10 @@ function Update-MainLink($url) {
     if (-not $GhToken) { return }
     $headers = @{ Authorization = "Bearer $GhToken"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'errordownloads-pc'; 'X-GitHub-Api-Version' = '2022-11-28' }
     try {
-        $r = (Invoke-Web "$Api/tunnel.txt?ref=tunnel" 20 $headers).Text | ConvertFrom-Json -ErrorAction Stop
+        $a = Invoke-Web "$Api/tunnel.txt?ref=tunnel" 20 $headers
+        if ($a.Code -ne 200 -and $a.Code -ne 404) { return }        # GitHub did not answer: that says nothing about the link
+        $r = $a.Text | ConvertFrom-Json -ErrorAction Stop
+        if ($a.Code -eq 200 -and -not $r.sha) { return }
         $main = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.content)) -split "`n")[0].Trim()
     } catch { return }
     if ($main -eq $url) { return }
