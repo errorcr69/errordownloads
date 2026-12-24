@@ -450,6 +450,7 @@
     : (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 ? 'tint'
     : window.edLight ? (window.edLook === 'frost' && cf ? 'im' : 'tint') : sam ? 'im' : 'live';   // (Frost Veil stays frosted on a slow chip too)
   if (level !== 'off' && order.indexOf(kept) > order.indexOf(level)) level = kept;
+  if (window.edLook === 'prism' && /^(im|l1)$/.test(level)) level = 'tint';   // (Prism: clear glass, so there is no blur to make smaller or to imitate)
   if (pin) level = sam && (pin === 'live' || pin === 'l1') ? 'im' : pin;
   if (sam) root.classList.add('eb-sam');
   if (level !== 'off') root.classList.add('eb', level === 'l1' ? 'eb-live' : 'eb-' + level);
@@ -2391,7 +2392,7 @@
   function sample() {
     if (document.hidden) return;
     // a slow graphics chip: every read makes the whole page wait for it, so its panels get one deeper, fixed tint instead
-    if (window.edLight) { for (const g of panels()) { set(g, '--lg-tint', '.5'); set(g, '--lg-glow', 'transparent'); } return; }
+    if (window.edLight) { for (const g of panels()) { if (window.edLook !== 'prism') set(g, '--lg-tint', '.5'); set(g, '--lg-glow', 'transparent'); } return; }   // (Prism: from its own copy of the wallpaper, see pzTint)
     const live = document.querySelectorAll('#scene canvas.live'), src = live[live.length - 1];
     if (!src || !src.width) return;
     let d;
@@ -2413,6 +2414,7 @@
       // highlight is subtler; over a dark scene the tint lightens and the highlight gets brighter
       const avg = sum / cnt / 255;
       set(g, '--lg-tint', (.26 + avg * .42).toFixed(2));
+      set(g, '--lg-hot', (best / 255 * best / 255).toFixed(2));
       set(g, '--lg-hi', (.22 - avg * .14).toFixed(2));
       // brighter light behind -> stronger glow; colours are lifted a little so the glow reads as light, not mud
       const a = Math.max(0, Math.min(.42, (best - 70) / 240));
@@ -2480,11 +2482,14 @@
   // never Samsung Internet: live glass made it freeze (see #lite)
   // weak devices (2 GB / 2 cores or less): no Prism at all (it redraws for the whole visit), the plain level instead
   const old = (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2, weak = old || !!window.edLight;
+  const LOOK = window.edLook, PRISM = LOOK === 'prism', sams = /SamsungBrowser/.test(ua);
+  // Prism on every part, on every device: where the full one is too much (a slow graphics chip, 2 GB / 2 cores, Samsung
+  // Internet) the same folded edges are drawn into the small canvases about once a second ("calm"), with no live filter
+  let calm = PRISM && canvasOK && (weak || sams);
   let tier = mm('(prefers-reduced-transparency: reduce)') || mm('(prefers-contrast: more)') || conn.saveData ? 'solid'
-           : weak ? 'plain'
-           : canLens && desk ? 'lens'
-           : (ios || safari || phone) && canvasOK && !/SamsungBrowser/.test(ua) ? 'refract' : 'plain';
-  const LOOK = window.edLook;
+           : PRISM && canvasOK ? 'refract' : weak ? 'plain'   // (computers too: the canvases fold the wallpaper itself, so a
+           : canLens && desk ? 'lens'                          // chip on a dimmed card bends as clearly as the card does)
+           : (ios || safari || phone) && canvasOK && !sams ? 'refract' : 'plain';
   // Frost Veil bends nothing: no lens anywhere, the same soft glass on every box in every browser (#frost-css)
   if (LOOK === 'frost' && tier !== 'solid') tier = 'plain';
   if (/^(lens|refract|frost|solid|plain)$/.test(pick || '')) tier = pick === 'lens' && !canLens ? 'plain' : pick;
@@ -2500,7 +2505,7 @@
   // the glass unlock entrance (see #ed-unlock-css): its slab gets this level's lens, or frosted glass on other levels
   // and on weak devices (2 GB / 2 cores or less)
   const U = window.edUnlock && !window.edUnlock.done ? window.edUnlock : null;
-  if (U && (tier !== 'lens' && tier !== 'refract' || weak)) {
+  if (U && (tier !== 'lens' && tier !== 'refract' || weak || calm)) {
     U.frost(); stats.intro = 'frost';
   }
   const intro = U && !U.frozen ? U : null;
@@ -2545,11 +2550,12 @@
   //      side comes back as a mirrored row of the same height); on the top and bottom edges turned most of the way
   //      (BT = 30%) towards the shape's core (the centre of a square, the nearest point of a long box's middle line),
   //      so the legs of a letter folding there fan out a little like the reel's "m"; between them round the corners.
-  //      Each colour band of the split bends by its own share of the shift (red most, blue least: spread -9%), so
+  //      Each colour band of the split bends by its own share of the shift (red most, blue least: spread -23.6%, the
+  //      split measured on the reel's tile: 11.8% each way), so
   //      colour appears only in the folded copy (none at all in the flat middle): a thin warm / cool fringe on its
   //      strokes, growing a little towards the rim.
   const FOLD = LOOK === 'prism', BAND = { prism: .22, dome: .32, crystal: .24, frost: .22 }[LOOK];
-  const FW = .08, FK = .75, XF = 1 - FW, SPREAD = FOLD ? -.09 : 0, BS = 0, BT = .3;
+  const FW = .08, FK = .75, XF = 1 - FW, SPREAD = FOLD ? -.236 : 0, BS = 0, BT = .3;
   // the largest shift (at the rim), in band widths. Dome and Crystal: a plain convex edge, S(x) = SM (1 - x)^2 (Crystal
   // steep enough to turn over right at the rim: "bends hard"); Frost bends nothing (its filters are never built)
   const SM = FOLD ? (1 + FK) * XF : LOOK === 'crystal' ? .85 : .5;
@@ -2677,8 +2683,9 @@
   // (8 .. 24 px), so the fold never runs under its words
   // (r: its four corner radii [top-left, top-right, bottom-right, bottom-left]: a chat bubble's tail corner is tighter)
   function pzShape(w, h, r, pad) {
-    const m = Math.min(w, h), f = Math.max(w, h) > 5 * m ? .16 : BAND;
-    const cap = m > 64 ? Math.max(8, Math.min(24, pad - 2)) : 46;
+    // (Prism: 30% / 24%, on a big box its padding and a little more, 12 .. 30 px)
+    const m = Math.min(w, h), f = Math.max(w, h) > 5 * m ? (PRISM ? .24 : .16) : PRISM ? .3 : BAND;
+    const cap = m > 64 ? (PRISM ? Math.max(12, Math.min(30, pad + 5)) : Math.max(8, Math.min(24, pad - 2))) : 46;
     const b = Math.round(Math.max(6, Math.min(cap, m * f, m * .45)));
     const rq = r.map(v => Math.min(v, w / 2, h / 2));
     return { w, h, r: Math.max(...rq), rq, b, shift: SM * b, prof: ppf, spread: SPREAD, pn: 0, co: 1 };
@@ -2761,6 +2768,9 @@
     }
     return Float32Array.from(M.concat(c));
   }
+  // Prism: what a layer does to the folded edge. The tint and dimming that keep the words readable belong to the flat
+  // middle; the edge is clear glass: a third of the tint, little dimming, its colours a touch stronger
+  const pzEdge = L => !PRISM ? L : Object.assign({}, L, { sat: Math.max(1.12, Math.min(1.3, L.sat)), br: L.br });   // (the edge gets the same tint as the middle: a brighter edge makes the middle look like a dark spot)
   // signed distance to a rounded box (half sizes ax, ay, corner rr), + outside
   const pzSd = (px, py, ax, ay, rr) => { const qx = Math.abs(px) - ax + rr, qy = Math.abs(py) - ay + rr; return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rr; };
 
@@ -3378,9 +3388,11 @@
       const now = Date.now(), again = now - (+localStorage.getItem('ed-slow') || 0) < 14 * 864e5;
       localStorage.setItem(again ? 'ed-light' : 'ed-slow', now);
     } catch (e) {}
+    // (Prism: the same folded edges go on, calmly: about one drawing a second)
+    if (PRISM && canvasOK) try { calm = proven = true; stats.tier = 'refract'; root.classList.add('lg-refract', 'ag-prism'); refractLevel(); } catch (e) { root.classList.remove('lg-refract', 'ag-prism'); stats.tier = 'plain'; }
   }
   if (!phone && !window.edLight && !pick && root.classList.contains('eb-live') && !(window.ebGlass && window.ebGlass.pinned)) {
-    proven = false;
+    proven = PRISM;   // (the Prism's canvases watch their own cost, they need not wait)
     let t0 = 0, last = 0, slow = 0, good = 0, left = 14, g = [];
     const watch = t => {
       if (stats.light) return;
@@ -3880,7 +3892,7 @@
     // the unlock animates the radius), drawn ~30 times a second until it is gone. Only its rim is drawn ("ring"): the
     // flat middle of the canvas stays transparent, so the real wallpaper shows through it sharp, like thick clear glass.
     // While it morphs, the wallpaper is read behind its moving, shrinking box and the canvas moves with it.
-    if (intro) {
+    if (intro && !intro.done) {
       const c = mkc('edu-rc'), es = { el: intro.slab, c, key: '', bezel: Math.round(intro.bezel * 1.3), radius: intro.radius, cap: 110000, ring: true, prism: true,
                                       dim: () => {   // the Clear glass's dimming layer (#ag-css), fading out (300 ms) as it unlocks
                                         const ov = intro.slab.parentNode;
@@ -4028,7 +4040,7 @@
       if (R.bottom < 0 || R.top > innerHeight || R.width < 2) return false;
       if (s.gone !== false) {   // first drawn, or back after being hidden: the lens materializes (amp ramps up, below)
         s.gone = false;
-        s.m0 = mm('(prefers-reduced-motion: reduce)') ? 0 : now;
+        s.m0 = calm || mm('(prefers-reduced-motion: reduce)') ? 0 : now;
       }
       // the lens strength: 0 (flat clear glass: the wallpaper as it is) -> a small overshoot -> 1, over ~520 ms. Then 1.
       let amp = 1;
@@ -4132,11 +4144,13 @@
     let raf = 0, last = 0, live = true, costs = [], gap = 30, fails = 0, lvT = 0, coreT = 0;
     stats.draws = 0; stats.level = 0;
     const run = () => { if (!raf && live && shown.size && !document.hidden && !(U && U.busy)) raf = requestAnimationFrame(frame); };
+    const coreRun = () => { if (raf === -1) raf = 0; run(); };   // (calm: now, not at the next turn)
     function frame(t) {
       raf = 0;
       if (!live || !shown.size || document.hidden || (U && U.busy)) return;
-      raf = requestAnimationFrame(frame);
-      if (t - last < gap) return;
+      if (calm) { raf = -1; setTimeout(() => { raf = 0; run(); }, gap); }   // (calm: a timer, no frame loop in between)
+      else raf = requestAnimationFrame(frame);
+      if (t - last < (calm ? gap * .8 : gap)) return;
       last = t;
       const t0 = performance.now();
       let any = false;
@@ -4153,14 +4167,15 @@
     //   3. 1 canvas px per CSS px, 40% of the budget, one band (the fold without its fringe), still ~20 a second
     // A spell with room to spare (frames 20 ms or less, drawings under 40% of the limit a step up) takes it a step back
     // up; if that step proves too much within 30 s, the next try waits twice as long (20 s, 40 s ... at most 5 min).
-    const LV = [{ gap: 30, k: 3, cap: 1, nb: 5 }, { gap: 45, k: 2, cap: 1, nb: 5 }, { gap: 45, k: 1.5, cap: .6, nb: 3 }, { gap: 45, k: 1, cap: .4, nb: 1 }];
+    const LV = [{ gap: 30, k: 3, cap: 1, nb: 5 }, { gap: 45, k: 2, cap: 1, nb: 5 }, { gap: 45, k: 1.5, cap: .6, nb: 3 }, { gap: 45, k: 1, cap: .4, nb: 3 }];
     let upT = 0, upWait = 20000;
-    const setLv = n => { const L = LV[lv = n]; lvT = performance.now(); lvK = L.k; lvCap = L.cap; nbands = FOLD ? L.nb : 1; gap = L.gap; costs = []; stats.level = lv; stats.eased = lv > 0; };
+    const setLv = n => {
+      if (calm) { lv = 2; lvK = 1; lvCap = .4; nbands = 3; gap = 1500; stats.level = 'calm'; return; } const L = LV[lv = n]; lvT = performance.now(); lvK = L.k; lvCap = L.cap; nbands = FOLD ? L.nb : 1; gap = L.gap; costs = []; stats.level = lv; stats.eased = lv > 0; };
     function judge(med) {
       const cost = costs.slice().sort((a, b) => a - b)[costs.length >> 1] || 0, now = performance.now();
       stats.refractFrameMs = med;
       // (a check that was queued while the step before was still settling in is not counted: one step at a time)
-      if (!live || now - lvT < 1500) return;
+      if (!live || calm || now - lvT < 1500) return;
       if (lv < LV.length - 1 && (med > 36 || (costs.length >= 10 && cost > (lv ? 12 : 8)))) {
         if (pzYield()) { lvT = now; costs = []; frameCheck('refract-again', judge); return; }   // (the other boxes give way first)
         if (upT && now - upT < 30000) upWait = Math.min(300000, upWait * 2);
@@ -4171,7 +4186,8 @@
         frameCheck('refract-up-' + lv, judge);
       }
     }
-    setInterval(() => { if (live && !document.hidden && shown.size) frameCheck('refract-again', judge); }, 20000);
+    if (calm) setLv(2); else if (PRISM && !phone) setLv(1);   // (a computer: ~20 drawings a second are plenty)
+    setInterval(() => { if (live && !calm && !document.hidden && shown.size) frameCheck('refract-again', judge); }, 20000);
     stats.stopRefract = stop;                              // (goLight: a slow graphics chip)
     function stop() {
       live = false; cancelAnimationFrame(raf); raf = 0;
@@ -4202,9 +4218,10 @@
       const hosts = new Map(), vis = new Set(), maps = new Map();
       const dprs = Math.min(2, Math.max(1, devicePixelRatio || 1));
       const PL = [{ k: 1, nbT: 5, nbS: 3, gapK: 1, bud: 4 }, { k: 1, nbT: 3, nbS: 3, gapK: 1.25, bud: 3.5 },
-                  { k: .75, nbT: 3, nbS: 1, gapK: 1.5, bud: 3 }, { k: .5, nbT: 1, nbS: 1, gapK: 2, bud: 2.5 }];
+                  { k: .75, nbT: 3, nbS: 1, gapK: 1.5, bud: 3 }, { k: .5, nbT: PRISM ? 3 : 1, nbS: 1, gapK: 2, bud: 2.5 }];   // (Prism: never without its colours)
+      const OV = PRISM ? 1 : 0;                            // (the side strips' overlap, see strips)
       let pzLv = 2;                                        // (starts low, steps up when there is room: see tally)
-      const effLv = () => Math.min(3, Math.max(pzLv, lv) + (root.classList.contains('eb-im') ? 1 : 0) + (root.classList.contains('eb-tint') ? 2 : 0));
+      const effLv = () => calm ? 3 : Math.min(3, Math.max(pzLv, lv) + (root.classList.contains('eb-im') ? 1 : 0) + (root.classList.contains('eb-tint') ? 2 : 0));
       const st = stats.pz = { hosts: 0, shown: 0, draws: 0, level: 0, msPerS: 0, frameMs: 0, rate: {} };
       const io = new IntersectionObserver(es => {
         for (const e of es) { const s = hosts.get(e.target); if (!s) continue; if (e.isIntersecting) { if (!vis.has(s)) s.visT = performance.now(); vis.add(s); } else vis.delete(s); off(s, !e.isIntersecting); }
@@ -4263,7 +4280,7 @@
         if (Math.min(w, h) < 14) return false;                               // too thin to fold (a progress track)
         if (busy && s.key && w === s.w && h === s.h) return true;          // (busy: a new step of the ladder waits till it settles)
         // (its corners and padding: read with its colours, about once a second, at once after a touch or a new size)
-        if (!s.bx0 || now0 - s.bxT >= 1000 || s.bxT <= iaT || w !== s.w || h !== s.h) { s.bx0 = pzBox(getComputedStyle(el)); s.bxT = now0; }
+        if (!s.bx0 || now0 - s.bxT >= (calm ? 5000 : 1000) || s.bxT <= iaT || w !== s.w || h !== s.h) { s.bx0 = pzBox(getComputedStyle(el)); s.bxT = now0; }
         const bx0 = s.bx0, g = pzShape(w, h, bx0.r, bx0.pad), small = w * h <= 40000, ringA = Math.max(1, 2 * (w + h) * g.b);
         const k = Math.max(.4, Math.min((small ? dprs : 1) * L.k, Math.sqrt((small ? 6000 : 16000) / ringA)));
         const W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k));
@@ -4279,7 +4296,8 @@
           const { cB, sB } = ringEach(g, k, W, H, (p, i, j, dist, nx, ny, m, t) => {
             // opaque over the outer part of the band; over its inner part (where the fold is slight) it fades into the
             // box's own frost, so the two meet without a seam
-            const f = Math.min(1, Math.max(0, (1 - t / g.b) / .55)), a = Math.min(1, m * g.shift / .8) * Math.min(1, Math.max(0, .25 - dist * k)) * f * f * (3 - 2 * f);
+            // (Prism: solid over its outer half, then it melts into the clear middle)
+            const f = Math.min(1, Math.max(0, (1 - t / g.b) / (PRISM ? .5 : .55))), a = Math.min(1, m * g.shift / .8) * Math.min(1, Math.max(0, .25 - dist * k)) * f * f * (3 - 2 * f);
             if (a < .004) return;
             while (lastJ < j) rows[++lastJ] = P.length / 7;
             const lit = nx * Lx + ny * Ly;
@@ -4316,10 +4334,10 @@
           s.xs = [s.x].concat(s.cs.map(c => c.getContext('2d', { willReadFrequently: true })));
         }
         if (s.cs.some(c => !c.isConnected || c.parentNode !== s.c.parentNode)) s.c.after(...s.cs);
-        const pc = v => (v * 100).toFixed(4) + '%', tb = pc(cB / H), mh = pc((H - 2 * cB) / H), sw = pc(sB / W);
-        const all = [s.c].concat(s.cs), sz = [[W, cB], [W, cB], [sB, H - 2 * cB], [sB, H - 2 * cB]];
-        const css = ['height:' + tb, 'top:auto;bottom:0;height:' + tb, 'top:' + tb + ';height:' + mh + ';width:' + sw,
-                     'left:auto;right:0;top:' + tb + ';height:' + mh + ';width:' + sw];
+        const pc = v => (v * 100).toFixed(4) + '%', tb = pc(cB / H), ts = pc((cB - OV) / H), mh = pc((H - 2 * cB + 2 * OV) / H), sw = pc(sB / W);   // (the side strips: one row under the others at each end, so no gap shows)
+        const all = [s.c].concat(s.cs), sz = [[W, cB], [W, cB], [sB, H - 2 * cB + 2 * OV], [sB, H - 2 * cB + 2 * OV]];
+        const css = ['height:' + tb, 'top:auto;bottom:0;height:' + tb, 'top:' + ts + ';height:' + mh + ';width:' + sw,
+                     'left:auto;right:0;top:' + ts + ';height:' + mh + ';width:' + sw];
         all.forEach((c, i) => { c.width = sz[i][0]; c.height = sz[i][1]; c.style.cssText = css[i]; });
         s.strip = { cB, sB };
       }
@@ -4327,7 +4345,7 @@
       // A box that stays put on the screen (the pill, the credit) sits on whatever box is under its middle.
       const upC = new WeakMap();
       function under(s, now, busy) {
-        if (now - s.chainT < 1000 || busy && s.chainT > -1e9) return;    // (busy: read again when it settles)
+        if (now - s.chainT < (calm ? 5000 : 1000) || busy && s.chainT > -1e9) return;    // (busy: read again when it settles)
         s.chainT = now;
         const ups = [];
         let p = s.el.parentElement;
@@ -4353,7 +4371,7 @@
           }
           return L;
         });
-        s.soft = s.up.some(L => L.soft);
+        s.soft = !PRISM && s.up.some(L => L.soft);   // (Prism: clear glass under it, never the soft copy)
         const uk = s.up.map(L => L.sig).join('|');
         if (uk !== s.uk) { s.uk = uk; s.upChg = true; s.ownT = -1e9; }   // (what it sits on changed: its colours again)
       }
@@ -4361,15 +4379,15 @@
       // chosen chip, a focused field show at once): the colour
       // transform and, per band pixel, what its rim lines / rings and the rim light lay over it (v' = v x P + Q)
       function own(s, now, busy) {
-        if (now - s.ownT < 1000 && s.ownT > iaT) return;                   // (read again at once after a touch / key / focus)
+        if (now - s.ownT < (calm ? 5000 : 1000) && s.ownT > iaT) return;                   // (read again at once after a touch / key / focus)
         if (busy && s.PM === s.M && s.ownT > iaT) return;                  // (busy: read again when it settles)
         s.ownT = now;
         const cs = getComputedStyle(s.el, s.kind === 'after' ? '::after' : null), shs = cs.boxShadow;
         const sig = cs.backgroundImage + cs.backgroundColor + (cs.backdropFilter || cs.webkitBackdropFilter) + '|' + shs;
-        if (sig === s.sig) { if (s.upChg) { s.upChg = false; s.A = pzAffine(s.up.concat([s.L])); } return; }
+        if (sig === s.sig) { if (s.upChg) { s.upChg = false; s.A = pzAffine(s.up.concat([s.L]).map(pzEdge)); } return; }
         s.sig = sig; s.upChg = false;
         const L = s.L = pzLayer(cs);
-        s.A = pzAffine(s.up.concat([L]));
+        s.A = pzAffine(s.up.concat([L]).map(pzEdge));
         if (shs === s.shs) return;                                         // (only its fill or frost changed: the colours only)
         s.shs = shs;
         // per band pixel, what its rim lines / rings and the rim light lay over it: worked out once per size and shadow
@@ -4452,6 +4470,21 @@
         return { d: soX.getImageData(0, 0, cw, ch).data, w: cw, h: ch, s: ss, y0: 0 };
       }
 
+      // calm (a slow graphics chip): how bright it is behind each card, from the copy just read (no read of its own)
+      function pzTint() {
+        for (const s of vis) {
+          if (s.kind !== 'after' || !s.el.matches('main > section.glass, main > .msg')) continue;
+          const r = s.el.getBoundingClientRect(), x0 = Math.max(0, r.left * S.s | 0), x1 = Math.min(S.w - 1, r.right * S.s | 0), y0 = Math.max(0, r.top * S.s | 0), y1 = Math.min(S.h - 1, r.bottom * S.s | 0);
+          let sum = 0, n = 0, best = 0;
+          for (let y = y0; y <= y1; y += 9) for (let x = x0; x <= x1; x += 9) { const i = (y * S.w + x) * 4, l = S.d[i] * .3 + S.d[i + 1] * .59 + S.d[i + 2] * .11; sum += l; n++; if (l > best) best = l; }
+          if (!n) continue;
+          // (only when it changed enough to see: a new value makes the browser restyle all that is on the card)
+          const a = .26 + sum / n / 255 * .42, h = best / 255 * best / 255, o = s.tn;
+          if (o && Math.abs(a - o[0]) < .035 && Math.abs(h - o[1]) < .16) continue;
+          s.tn = [a, h]; s.el.style.setProperty('--lg-tint', a.toFixed(2)); s.el.style.setProperty('--lg-hot', h.toFixed(2)); if (calm) { iaT = performance.now(); for (const v of vis) v.chainT = -1e9; }   // (its edges take the new tint at once)
+        }
+      }
+
       // one box: its band, the rows of it on screen
       function draw(s, L, src, nb) {
         const R = s.R, sxk = R.width / s.w, syk = R.height / s.h, k = s.k, H = s.H, W = s.W;
@@ -4493,20 +4526,19 @@
         }
         // only what was drawn goes to the canvas: the top and bottom rows, the side columns between them
         const cB = s.cB, sB = Math.min(s.sB, W >> 1);
-        let put = (y, y2, x, w) => { if (y2 > y && w > 0) s.x.putImageData(img, 0, 0, x, y, w, y2 - y); };
+        let put = (y, y2, x, w, i) => { if (y2 > y && w > 0) s.x.putImageData(img, 0, 0, x, y, w, y2 - y); };
         if (s.strip) {                                                     // (each part to its own strip)
           const xs = s.xs;
-          put = (y, y2, x, w) => {
+          put = (y, y2, x, w, i) => {                                      // (i: top, bottom, left, right)
             if (y2 <= y || w <= 0) return;
-            const i = y < cB ? 0 : y >= H - cB ? 1 : x < sB ? 2 : 3;
-            xs[i].putImageData(img, i === 3 ? -(W - sB) : 0, i === 0 ? 0 : i === 1 ? -(H - cB) : -cB, x, y, w, y2 - y);
+            xs[i].putImageData(img, i === 3 ? -(W - sB) : 0, i === 0 ? 0 : i === 1 ? -(H - cB) : OV - cB, x, y, w, y2 - y);
           };
         }
         if (2 * cB >= H) put(j0, j1, 0, W);
         else {
-          put(j0, Math.min(j1, cB), 0, W); put(Math.max(j0, H - cB), j1, 0, W);
-          const m0 = Math.max(j0, cB), m1 = Math.min(j1, H - cB);
-          put(m0, m1, 0, sB); put(m0, m1, W - sB, sB);
+          put(j0, Math.min(j1, cB), 0, W, 0); put(Math.max(j0, H - cB), j1, 0, W, 1);
+          const e = s.strip ? OV : 0, m0 = Math.max(j0, cB - e), m1 = Math.min(j1, H - cB + e);
+          put(m0, m1, 0, sB, 2); put(m0, m1, W - sB, sB, 3);
         }
         return q1 - q0;
       }
@@ -4518,7 +4550,14 @@
       // at most ~1.7 times a second, in less time a frame. The link box keeps its own pace)
       let scrT = -1e9, late = 0;
       // (while it scrolls a scroll event comes every frame: gaps over 25 ms mean late frames, like a late timer below)
-      addEventListener('scroll', () => { const now = performance.now(), g = now - scrT; if (g < 120) late += ((g > 25 ? 1 : 0) - late) * .2; scrT = now; }, { capture: true, passive: true });
+      addEventListener('scroll', () => { const now = performance.now(), g = now - scrT; if (g < 120) late += ((g > 25 ? 1 : 0) - late) * .2; scrT = now; if (calm) { clearTimeout(kT); kT = setTimeout(kick, 330); } }, { capture: true, passive: true });
+      let kT = 0;
+      const kick = () => { if (!live) return; for (const s of vis) s.t = 0; clearTimeout(nxT); run(); };
+      if (calm) {
+        for (const ev of ['pointerup', 'keyup', 'change', 'focusin', 'focusout']) addEventListener(ev, () => setTimeout(() => { if (!live) return; iaT = performance.now(); clearTimeout(nxT); run(); }, 40), { capture: true, passive: true });
+        const mainEl = document.querySelector('main');
+        if (mainEl && window.ResizeObserver) new ResizeObserver(() => { if (!live) return; last = 0; coreRun(); kick(); }).observe(mainEl);
+      }
       function warm() { gx = Math.max(gx, 3); }
       const runOK = () => live && vis.size && !document.hidden && !(U && U.busy);
       const run = () => { if (!raf && runOK()) raf = requestAnimationFrame(frame); };
@@ -4560,7 +4599,7 @@
         const gk = L.gapK * gx, due = [];
         // (its pace: busy, 2.5 times slower, and short of frames as well at most ~1.7 a second; but never past a redraw
         // a second on that account)
-        const gpOf = s => { const g = (s.soft ? 100 : 66) * gk; return busy ? Math.max(g, short ? 600 : 0, Math.min(g * 2.5, 1000)) : g; };
+        const gpOf = s => { if (calm) return !s.key || !s.t || s.ownT <= iaT ? 60 : busy ? 1e6 : 1000; const g = (s.soft ? 100 : 66) * gk; return busy ? Math.max(g, short ? 600 : 0, Math.min(g * 2.5, 1000)) : g; };
         // (the ones due, and those nearly due with them: fewer, fuller drawings)
         for (const s of vis) { const od = (t - s.t) / gpOf(s); if (od >= .7) due.push([od, s]); }
         if (!due.length || due.every(d => d[0] < 1)) { sleep(t, gpOf); tally(t0, 0); return; }
@@ -4596,7 +4635,7 @@
         let px = 0;
         try {
           const ts = performance.now();
-          if (!S || t - S.t > (short ? Math.max(500, 150 * gk) : busy ? Math.max(300, 150 * gk) : Math.max(150, 60 * gk)) || S.iw !== innerWidth || S.ih !== innerHeight) { S = sharp(0, innerHeight); S.t = t; S.iw = innerWidth; S.ih = innerHeight; T = null; }
+          if (!S || t - S.t > (calm ? (busy ? 1e6 : 900) : short ? Math.max(500, 150 * gk) : busy ? Math.max(300, 150 * gk) : Math.max(150, 60 * gk)) || S.iw !== innerWidth || S.ih !== innerHeight) { S = sharp(0, innerHeight); S.t = t; S.iw = innerWidth; S.ih = innerHeight; if (window.edLight) pzTint(); T = null; }
           if (needT && !T) T = soft();
           part.snap += performance.now() - ts;
           for (const s of go) {
@@ -4632,7 +4671,7 @@
         st.part = Object.fromEntries(Object.entries(part).map(([k, v]) => [k, Math.round(v)])); part = { lay: 0, snap: 0, own: 0, draw: 0 };
         const slow = nF > 10 && slowF / nF > .5; nF = slowF = 0;
         st.gx = +gx.toFixed(2); st.slow = slow;
-        if (pick === tier) return;                           // ?glass=... keeps it as it is, for testing
+        if (pick === tier || calm) return;                   // ?glass=... keeps it as it is, for testing
         // (on the last step, too much work slows every box down instead: at most 3 times, 5 on a phone already short of
         // frames, so never frozen)
         const hi = slow ? 45 : 90;
@@ -4658,7 +4697,7 @@
       // (the box-glass watchdog, #eb-css, steps the box glass down as it always did; the Prism on the boxes follows its
       // level: see effLv)
       pzStop = () => {
-        cancelAnimationFrame(raf); raf = 0; clearTimeout(nxT); mo.disconnect(); io.disconnect();
+        cancelAnimationFrame(raf); raf = 0; clearTimeout(nxT); clearTimeout(scT); mo.disconnect(); io.disconnect();
         for (const s of [...hosts.values()]) drop(s);
       };
       scan();
@@ -4738,7 +4777,7 @@
   const phone = mm('(pointer: coarse), (max-width: 820px)');
   const st = window.lqGlass = { on: false, off: '', presses: 0, ripples: 0, merges: 0, stretches: 0 };
   const no = mm('(prefers-reduced-motion: reduce)') ? 'less motion' : mm('(prefers-reduced-transparency: reduce)') ? 'less transparency'
-    : conn.saveData ? 'data saver' : lg.tier === 'solid' ? 'solid' : lg.tier === 'plain' && phone && (window.edLook !== 'frost' || /SamsungBrowser/.test(navigator.userAgent)) ? 'lite'
+    : conn.saveData ? 'data saver' : lg.tier === 'solid' ? 'solid' : phone && /SamsungBrowser/.test(navigator.userAgent) ? 'lite' : lg.tier === 'plain' && phone && (window.edLook !== 'frost' || /SamsungBrowser/.test(navigator.userAgent)) ? 'lite'
     : window.edLight || (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2 ? 'weak device'
     : !Element.prototype.animate || !window.WeakMap || !window.Map ? 'old browser' : '';
   if (no) { st.off = no; return; }
@@ -5686,6 +5725,70 @@
     :root.eb:not(#eb) :where(.chip, button, .btn, .pick-list label, :is(#b-list, #c-list) li, #faq details):active { scale: none !important; }
     :root.eb:not(#eb) :where(.chip, button, .btn, #faq details) { transition: none !important; }
   }
+</style>
+<style id="prism-css">
+  /* =================== Prism on every part of the page (the look "prism") ===================
+     Every card, cell, button, chip, field, bubble and pill is a block of clear glass: a nearly clear middle, only dimmed
+     enough for its words, and a wide edge that folds the picture behind it back like a mirror and splits it into its
+     colours (the "real liquid glass" script, 6.). The colours are the wallpaper's own light coming apart in the fold:
+     nothing is painted on, no rainbow rim, nothing in the corners. */
+  :root.eb.look-prism { --eb-b1: 3px; --eb-b2: 1.5px; --eb-b3: 1.2px; --eb-sat: 1.25; --eb-br: .94; --eb-sat2: 1; }
+  /* how dark a card is: only as much as what is behind it needs. A dark city: hardly at all; a sun or a moon: more
+     (--lg-tint: how bright it is there on average, --lg-hot: its brightest spot) */
+  :root.eb.look-prism :is(main > section.glass, main > .msg) { --eb-a1: clamp(.03, calc(var(--lg-tint, .34) - .27 + var(--lg-hot, .3) * .2), .5); }
+  :root.look-prism:is(.eb-tint, .eb-sam) { --pv-hot: .22; }
+  :root.look-prism:is(.eb-tint, .eb-sam) :is(main > section.glass, main > .msg) { --eb-a1: clamp(.05, calc(var(--lg-tint, .34) - .23 + var(--lg-hot, .3) * .24), .56); }
+  :root.eb.look-prism:not(#eb) main > .msg:not(.err) { --eb-a1: .3; text-shadow: 0 0 1px rgba(0,0,0,.9), 0 1px 1.5px rgba(0,0,0,.7); }
+  /* (a slow device: the tint changes in one step; easing it would restyle the whole card on every frame) */
+  :root.look-prism.eb-tint .glass { transition: box-shadow .35s ease, scale .4s var(--lg-spring); }
+  /* over words (the floating pill, the popovers) it stays frosted, so they don't read through */
+  :root.eb.look-prism #ag-float { --eb-b1: 14px; }
+  :root.eb.look-prism .info-panel { --eb-b2: 12px; }
+  /* a card's glass: no shade over its edge */
+  :root.eb.look-prism:not(#eb):not(#pv) :is(main > section.glass, main > .msg)::after {
+    background: linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,0) 30%), linear-gradient(rgba(10,12,30,var(--eb-a1)), rgba(10,12,30,var(--eb-a1)));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.16); }
+  :root.eb.look-prism:not(#eb):not(#pv) main > .msg.err::after { background: linear-gradient(rgba(40,6,18,var(--eb-a1)), rgba(40,6,18,var(--eb-a1)));
+    box-shadow: inset 0 0 0 1px rgba(255,120,145,.55); }
+  /* cells */
+  :root.eb.look-prism:not(#eb):not(#pv) :is(.group, .sp-cell, .b-pick, :is(#b-list, #c-list) li, #progress, #info .msg, #ch-form)::after {
+    background: linear-gradient(var(--eb-cf, rgba(255,255,255,.03)), var(--eb-cf, rgba(255,255,255,.03)));
+    box-shadow: var(--eb-cs, 0 0 0 0 transparent), inset 0 0 0 1px rgba(255,255,255,.22), inset 0 1px 0 rgba(255,255,255,.2); }
+  :root.eb.look-prism:not(#eb):not(#pv) :is(.sp-cell, .b-pick) { --eb-cf: rgba(255,255,255,.03); }
+  :root.eb.look-prism:not(#eb):not(#pv) #ch-form { --eb-cf: rgba(255,255,255,.04); }
+  /* buttons, chips, fields, bubbles: clear, a thin white line */
+  :root.eb.look-prism:not(#eb):not(#pv) :is(.chip, button, .btn, #ph-sel, #ph-zip, .tag, select, .time, #b-in, #c-in, #sg-form input:not(.sg-trap), #sg-form textarea,
+      .ch-msg, .ch-file, .ch-src a, .pick-list label, .ph-save, .ch-ico, #faq details, #credit):where(:not(.linkish, #go, #dl, #ag-float, .ch-toggle *, #pr-tile *, #ed-unlock *)) {
+    --pv-ring: 0 0 0 0 transparent;
+    /* (the second fill: a little shade, only while something very bright is behind its card) */
+    background: linear-gradient(var(--eb-f), var(--eb-f)), linear-gradient(rgba(10,12,30,calc(var(--lg-hot, .2) * var(--pv-hot, .14))), rgba(10,12,30,calc(var(--lg-hot, .2) * var(--pv-hot, .14)))) !important;
+    box-shadow: var(--pv-ring), inset 0 0 0 1px rgba(255,255,255,.26), inset 0 1px 0 rgba(255,255,255,.22), 0 3px 10px -6px rgba(0,0,12,.55) !important; }
+  /* what sits on a card is as clear as the card: no blur and no dimming of its own (layer on layer they added up to dark
+     patches), only its card's */
+  :root.eb-live.look-prism:not(#eb):not(#pv) :is(.chip, button, .btn, #ph-sel, #ph-zip, .tag, select, .time, #b-in, #c-in, #sg-form input:not(.sg-trap), #sg-form textarea,
+      .ch-msg, .ch-file, .ch-src a, .pick-list label, .ph-save, .ch-ico, .ch-toggle input, .bar, #faq details):where(:not(#go, #dl, #ag-float, #pr-tile *, #ed-unlock *)),
+  :root.eb-live.look-prism:not(#eb):not(#pv) :is(.group, .sp-cell, .b-pick, :is(#b-list, #c-list) li, #progress, #info .msg, #ch-form)::after { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  /* fields, bubbles and questions: no dark fill */
+  :root.eb.look-prism:not(#eb):not(#pv) :is(select, .time, #b-in, #c-in, #sg-form input:not(.sg-trap), #sg-form textarea) { --eb-f: rgba(255,255,255,.05); }
+  :root.eb.look-prism:not(#eb):not(#pv) :is(.ch-msg.ai, #faq details, .pick-list label) { --eb-f: rgba(255,255,255,.04); }
+  :root.eb.look-prism:not(#eb):not(#pv) #faq details[open] { --eb-f: rgba(255,255,255,.05); }
+  /* a button that can't be pressed right now: clear too, only its words are quieter */
+  :root.eb.look-prism:not(#eb):not(#pv):not(#pw) :is(.chip, button, .btn, .ch-ico, #ph-actions a.dim):is(:disabled, .dim):where(:not(#go, #dl)) { --eb-f: rgba(255,255,255,.03); color: rgba(255,255,255,.78); }
+  /* the quiet words on a card: brighter, now that the glass behind them is clear */
+  :root.eb.look-prism:not(#eb):not(#pv) main > section.glass :is(.label, .hint:not(#conv-hint, #compat-hint), .group-title, .sp-lbl, .sp-title small, .row > .label) { color: rgba(255,255,255,.95); text-shadow: 0 0 1px rgba(0,0,0,.9), 0 1px 1.5px rgba(0,0,0,.7); }
+  /* the shade hugs the letters, no dark cloud around a word */
+  :root.eb.look-prism:not(#eb):not(#pv) :is(#paste, .chip, button, .btn, summary, .tag, #go, #dl):where(:not(.linkish, #ag-float)) { text-shadow: 0 0 1px rgba(0,0,0,.9), 0 1px 1.5px rgba(0,0,0,.7); }
+  :root.eb.look-prism:not(#eb):not(#pv) #paste { background: linear-gradient(rgba(255,255,255,.08), rgba(255,255,255,.08)) !important; }
+  /* the note shown while the downloader is off (added by the web address itself) */
+  :root.eb.look-prism:not(#eb):not(#pv) main > #note::after { box-shadow: inset 0 0 0 1px rgba(0,255,249,.45); }
+  :root.eb.look-prism:not(#eb):not(#pv) main > #ed-off.msg::after { box-shadow: inset 0 0 0 1px rgba(255,196,92,.7); }
+  :root.eb.look-prism:not(#eb):not(#pv) main > #ed-off.msg.back::after { box-shadow: inset 0 0 0 1px rgba(75,224,160,.8); }
+  :root.eb.look-prism:not(#eb):not(#pv):not(#pw) .chip.on.chip { --pv-ring: inset 0 0 0 1.75px rgba(255,255,255,.95); --eb-f: rgba(255,255,255,.14); }
+  :root.eb.look-prism:not(#eb):not(#pv):not(#pw) :is(select, .time, #b-in, #c-in, #sg-form input, #sg-form textarea):focus:focus { --pv-ring: inset 0 0 0 1.75px rgba(10,132,255,.95); }
+  :root.eb.look-prism:not(#eb):not(#pv):not(#pw) .chip.on:disabled:disabled { --pv-ring: inset 0 0 0 1.5px rgba(255,255,255,.55); }
+  /* a press still brightens it */
+  :root.eb.look-prism:not(#eb):not(#pv):not(#pw) :is(.chip, .chip.on.chip, .pick-list label):not(:disabled):active { --eb-f: rgba(255,255,255,.24); }
+  :root.eb.look-prism:not(#eb):not(#pv):not(#pw) #faq details:has(> summary:active) { --eb-f: rgba(255,255,255,.12); }
 </style>
 <style id="frost-css">
   /* =================== Frost Veil on every part of the page ===================
@@ -8286,7 +8389,7 @@ setTimeout(() => fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text
     const i = ORDER.indexOf(E.level);
     if (i < 0 || i >= ORDER.length - 1) return;
     if (E.level === 'im' && window.edLook === 'frost' && E.cf) return;   // (its copy is cheap and watches its own cost: the frost stays)
-    const next = ORDER[i + 1];
+    const next = window.edLook === 'prism' ? 'tint' : ORDER[i + 1];
     E.steps.push(E.level + '->' + next + ' (p90 ' + p90 + ' ms)');
     try { sessionStorage.setItem('eb-step', next); } catch (e) {}
     setLevel(next);
