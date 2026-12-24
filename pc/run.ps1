@@ -145,7 +145,19 @@ if (-not $OpenSsl) {
 }
 
 # Pick up fixes automatically, like the phone does.
-if ($GitExe) { & $GitExe -C "$Repo" pull -q --ff-only 2>$null | Out-Null }
+# Asks GitHub for new code, but never longer than $seconds: on weak Wi-Fi git can wait forever, and while it waits
+# nothing else here runs (no new link, no restart of the website). Returns $true when GitHub answered.
+function Invoke-Fetch($seconds) {
+    try {
+        $p = Start-Process -FilePath $GitExe -ArgumentList "-C `"$Repo`" fetch -q origin main" -WindowStyle Hidden -PassThru
+        $null = $p.Handle                           # (Windows PowerShell only knows the ExitCode later when this was read)
+        if ($p.WaitForExit($seconds * 1000)) { return ($p.ExitCode -eq 0) }
+        Stop-Tree $p
+    } catch { }
+    return $false
+}
+
+if ($GitExe -and (Invoke-Fetch 45)) { & $GitExe -C "$Repo" merge -q --ff-only FETCH_HEAD 2>$null | Out-Null }
 
 # The GitHub sign-in that Git for Windows already keeps for this Windows user. Asked without any window or
 # prompt, so it also works in the hidden sign-in task. The answer stays in this script's memory only.
@@ -373,14 +385,27 @@ function Update-MainLink($url) {
 # Has this PC's tunnel died for good? Cloudflare deletes a free tunnel after a long internet drop; cloudflared then
 # keeps asking for it forever and never stops by itself.
 function Test-TunnelDead($url) {
-    if ((Read-Shared $TunnelLog) -match 'Tunnel not found') { return $true }
+    $text = Read-Shared $TunnelLog
+    if ($text -match 'Tunnel not found') { return $true }
     # A new name needs a few minutes before everybody can find it.
     if (((Get-Date) - $script:TunnelSince).TotalMinutes -lt 8) { $script:LinkFails = 0; return $false }
     switch (Test-Link $url) {
         'yes' { $script:LinkFails = 0 }
-        'no'  { $script:LinkFails++ }
+        'unknown' { $script:LinkFails = 0 }         # no internet: cloudflared gets its chance first when it is back
+        # cloudflared says itself that it has no connection, while the internet works again: three checks are enough
+        'no'  { $script:LinkFails += $(if (Test-TunnelDown $text) { 2 } else { 1 }) }
     }
-    return ($script:LinkFails -ge 5)                # five checks, a minute apart
+    return ($script:LinkFails -ge 5)
+}
+
+# The last thing cloudflared wrote about its connection: is it down? (after a Wi-Fi drop it can stay stuck for minutes)
+function Test-TunnelDown($text) {
+    $o = [StringComparison]::Ordinal
+    $down = -1
+    foreach ($s in @('Lost connection with the edge', 'Connection terminated', 'Unregistered tunnel connection', 'Unable to establish connection', 'Serve tunnel error', 'Retrying connection in')) {
+        $down = [Math]::Max($down, "$text".LastIndexOf($s, $o))
+    }
+    return ($down -gt "$text".LastIndexOf('Registered tunnel connection', $o))
 }
 
 # Asks the Worker for the private alert topic (it answers only once it can read our key). If it changed,
@@ -417,14 +442,13 @@ function Test-Idle {
 # tried again. Returns $true when the website has to be restarted.
 function Update-Code {
     if (-not $GitExe) { return $false }
-    & $GitExe -C "$Repo" fetch -q origin main 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { return $false }
+    if (-not (Invoke-Fetch 45)) { $script:UpdateSoon = $true; return $false }   # GitHub did not answer: again in 2 minutes
     $new = "$(& $GitExe -C "$Repo" rev-parse FETCH_HEAD 2>$null)".Trim()
     $now = "$(& $GitExe -C "$Repo" rev-parse HEAD 2>$null)".Trim()
     if ($new -notmatch '^[0-9a-f]{40}$' -or $new -eq $now -or $new -eq $script:UpdateBad) { return $false }
     & $GitExe -C "$Repo" merge-base --is-ancestor $now $new 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { $script:UpdateBad = $new; Write-BackupLog 'New code found, but this copy has its own changes: not updated.'; return $false }
-    if (-not (Test-Idle)) { return $false }          # somebody is downloading: next time
+    if (-not (Test-Idle)) { $script:UpdateSoon = $true; return $false }         # somebody is using it: again in 2 minutes
     # does it read as Python at all? (nothing of it is run here)
     & $Python -c "import ast,subprocess,sys; ast.parse(subprocess.run([sys.argv[1],'-C',sys.argv[2],'show',sys.argv[3]+':server.py'],capture_output=True,check=True).stdout)" $GitExe $Repo $new 2>$null | Out-Null
     $good = ($LASTEXITCODE -eq 0)
@@ -443,7 +467,7 @@ $LinkSaved = $true; $LinkFails = 0; $TunnelSince = Get-Date
 $MainDead = ''; $MainSince = $null
 $nextCheck = Get-Date; $nextMain = Get-Date
 $topicTries = 0; $nextTopic = Get-Date
-$UpdateBad = ''; $nextUpdate = (Get-Date).AddMinutes(10)
+$UpdateBad = ''; $UpdateSoon = $false; $nextUpdate = (Get-Date).AddMinutes(10)
 Stop-Leftovers
 try {
     while ($true) {
@@ -475,8 +499,9 @@ try {
             }
         }
         if ($url -and (Get-Date) -ge $nextCheck) {
-            $nextCheck = (Get-Date).AddMinutes(1)
-            if (Test-TunnelDead $url) {
+            $dead = Test-TunnelDead $url
+            $nextCheck = (Get-Date).AddSeconds($(if ($LinkFails -gt 0) { 20 } else { 60 }))   # something is wrong: look again soon
+            if ($dead) {
                 Write-BackupLog 'The public link died (Cloudflare removed the tunnel or it stopped answering). Making a new one.'
                 Stop-Tree $Tunnel               # the loop starts a new one and publishes its link
                 $url = $null
@@ -489,8 +514,9 @@ try {
             Update-MainLink $url
         }
         if ((Get-Date) -ge $nextUpdate) {
-            $nextUpdate = (Get-Date).AddMinutes(10)
+            $UpdateSoon = $false
             if (Update-Code) { Stop-Tree $Server }       # the loop starts it again with the new code
+            $nextUpdate = (Get-Date).AddMinutes($(if ($UpdateSoon) { 2 } else { 10 }))
         }
         Start-Sleep -Seconds 2
     }

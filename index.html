@@ -8315,7 +8315,7 @@ window.subLook = (() => {
             if ((e.status === 400 || e.status === 403) && ++no > 3) { dead = Object.assign(new Error('The server did not accept this upload. Please choose the file again.'), { kind: 'piece' }); return; }
             if (Date.now() - ticked > 5 * 60000) failing = 0;
             if (!failing) failing = Date.now();
-            if (Date.now() - failing > 15 * 60000) { dead = new Error('The connection was lost for too long. Choose the same file again soon: for a few minutes it can still go on where it stopped.'); return; }
+            if (Date.now() - failing > 30 * 60000) { dead = new Error('The connection was lost for too long. Choose the same file again soon: for a few minutes it can still go on where it stopped.'); return; }
             piece = Math.max(1, piece >> 1);
             await sleep(Math.min(8000, 500 * 2 ** bad++) + Math.random() * 400);
           }

@@ -1575,7 +1575,7 @@ def active_count():
             n += sum(1 for j in info_jobs.values() if j["proc"].poll() is None)
             n += sum(1 for j in stream_jobs.values() if j.get("active"))
             n += sum(1 for j in ai_jobs.values() if j["proc"].poll() is None or j.get("state") == "listening")
-            n += sum(1 for u in uploads.values() if u["got"] < u["size"] and time.time() - u["t"] < 120 or u["starting"])
+            n += sum(1 for u in uploads.values() if u["got"] < u["size"] and time.time() - u["t"] < (UPLOAD_WAIT if u["some"] else 120) or u["starting"])
         n += 1 if update_lock.locked() else 0   # yt-dlp updating itself (pip, test run, going back if broken)
         return n
     except Exception:
@@ -4075,7 +4075,9 @@ UPLOAD_MAX = size_bytes(os.environ.get("UPLOAD_MAX", "10G"))
 UPLOAD_KEEP_FREE = size_bytes(os.environ.get("UPLOAD_KEEP_FREE", "5G"))   # never fill the disk further than this
 UPLOAD_BLOCK = 1 << 20           # pieces start and end on these borders (the last one ends with the file)
 UPLOAD_PIECE_MAX = 64 << 20      # biggest single piece
-UPLOAD_IDLE = 20 * 60            # an unfinished upload is deleted when nothing arrived for this long
+UPLOAD_IDLE = 40 * 60            # an unfinished upload is deleted when nothing arrived for this long (a home connection can be gone for a while)
+UPLOAD_WAIT = 35 * 60            # ... and counts as work for this long, so no update restarts the server under it (the page tries for 30 min)
+UPLOAD_STUCK = 90 * 60           # ... but without one new block for this long it goes, whatever still trickles in
 UPLOAD_KEPT = 20 * 60            # a finished one stays this long after it was last used (half that when it is big)
 UPLOAD_BIG = 2 << 30
 UPLOADS_PER_IP = 3               # unfinished uploads one visitor may have
@@ -4216,6 +4218,13 @@ def upload_new(req, ip):
     if u and not u["gone"] and u["size"] == size and u["name"] == name:
         return 200, {"id": old, "block": UPLOAD_BLOCK, "have": have_bits(u)}
     with upload_lock:
+        # The same file again from the same visitor, while the first try hears nothing any more (Stop was pressed without a
+        # connection, so the page's "cancel" got lost): the first try goes, or it would keep the space from this one.
+        with lock:
+            lost = [k for k, u in uploads.items() if u["got"] < u["size"] == size and u["name"] == name and not u["starting"]
+                    and time.time() - u["t"] > 60 and ip_key(u["ip"]) == ip_key(ip)]
+        for k in lost:
+            drop_upload(k)
         with lock:
             open_now = [u for u in uploads.values() if u["got"] < u["size"]]
             mine = sum(1 for u in open_now if ip_key(u["ip"]) == ip_key(ip))
@@ -4239,7 +4248,7 @@ def upload_new(req, ip):
         path = os.path.join(d, "in" + ("." + ext if ext else ""))
         open(path, "wb").close()
         u = {"dir": d, "path": path, "name": name, "ext": ext, "size": size, "got": 0, "out": out, "ip": ip,
-             "have": bytearray((size + UPLOAD_BLOCK - 1) // UPLOAD_BLOCK), "t": time.time(), "made": time.time(), "whole": 0, "gone": False,
+             "have": bytearray((size + UPLOAD_BLOCK - 1) // UPLOAD_BLOCK), "t": time.time(), "made": time.time(), "new": time.time(), "whole": 0, "gone": False, "some": False,
              "lock": threading.Lock(), "starting": False}
         with lock:
             uploads[uid] = u
@@ -4254,7 +4263,7 @@ def upload_mark(u, start, end):
             if not u["have"][b]:
                 u["have"][b] = 1
                 u["got"] += min(UPLOAD_BLOCK, u["size"] - b * UPLOAD_BLOCK)
-                u["t"] = time.time()
+                u["t"] = u["new"] = time.time()
         if u["got"] >= u["size"] and not u["whole"]:
             u["whole"] = time.time()
 
@@ -4721,9 +4730,11 @@ def upload_sweep(now):
         elif now - u["made"] > UPLOAD_AGE or (u["whole"] and now - u["whole"] > UPLOAD_AGE_DONE):
             drop_upload(uid)
         elif u["got"] < u["size"]:
-            # nothing came for a while; not even a first piece; or so slowly that it only keeps the space from others
-            if now - u["t"] > (UPLOAD_IDLE if u["got"] else 240) or \
-                    (u["size"] > UPLOAD_BIG and now - u["made"] > UPLOAD_IDLE and u["got"] < 30000 * (now - u["made"] - UPLOAD_IDLE)):
+            # nothing came for a while; not even a first byte; or so slowly that it only keeps the space from others
+            # (measured up to the last byte: the time without a connection is no slow sending)
+            took = u["t"] - u["made"] - UPLOAD_IDLE
+            if now - u["t"] > (UPLOAD_IDLE if u["some"] else 240) or now - u["new"] > UPLOAD_STUCK or \
+                    (u["size"] > UPLOAD_BIG and took > 0 and u["got"] < 30000 * took):
                 drop_upload(uid)
         elif now - u["t"] > (UPLOAD_KEPT / 2 if u["size"] > UPLOAD_BIG else UPLOAD_KEPT):
             drop_upload(uid)
@@ -5325,7 +5336,7 @@ class Handler(BaseHTTPRequestHandler):
         if off < 0 or off % UPLOAD_BLOCK or room <= 0 or n == 0 or (n or 0) > room or \
                 (n is not None and n % UPLOAD_BLOCK and off + n != u["size"]):
             return refuse(400, "A part of the file didn't arrive well. It is sent again.", "piece")
-        pos = off
+        pos = done = off
         with open(u["path"], "r+b", buffering=0) as f:
             f.seek(off)
             for d in self.body_pieces(n):
@@ -5336,16 +5347,21 @@ class Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     return self.send_json(400, {"error": "A part of the file didn't arrive well. It is sent again.", "kind": "piece"})
                 try:
-                    f.write(d)
+                    if f.write(d) != len(d):
+                        raise OSError("disk full")
                 except OSError as e:
                     log("upload: could not write:", e)
                     self.close_connection = True
                     drop_upload(qs["id"], DISK_MSG)
                     return self.send_json(507, {"error": "The server ran out of storage space. Please try again later.", "kind": "room"})
                 pos += len(d)
+                u["t"], u["some"] = time.time(), True
+                if pos - done >= UPLOAD_BLOCK:   # what is here is kept, also when the connection ends in the middle of the piece
+                    end = pos - pos % UPLOAD_BLOCK
+                    upload_mark(u, done, end)
+                    done = end
         # (whole blocks only: a chunked piece could have ended early)
-        end = pos if pos == u["size"] else pos - pos % UPLOAD_BLOCK
-        upload_mark(u, off, end)
+        upload_mark(u, done, pos if pos == u["size"] else pos - pos % UPLOAD_BLOCK)
         return self.send_json(200, {"ok": True, "got": u["got"]})
 
     def suggest(self):
