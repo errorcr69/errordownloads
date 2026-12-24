@@ -4855,8 +4855,12 @@ class Handler(BaseHTTPRequestHandler):
         ascii_name = re.sub(r"[^\x20-\x7E]", "_", name).replace('"', "")
         size = os.path.getsize(path)
         # Big files: if the connection drops, the browser can resume from where it stopped (HTTP Range).
+        # Browsers only go on by themselves when they can tell it is still the same file: that is what the ETag is for.
         start, end = 0, size - 1
+        tag = '"%s"' % hashlib.sha256(("%s|%d|%d" % (path, size, os.stat(path).st_mtime_ns)).encode("utf-8", "replace")).hexdigest()[:24]
         m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+        if m and self.headers.get("If-Range", tag).strip() != tag:
+            m = None                # (not the file it began with: the whole one again)
         partial = bool(m and (m.group(1) or m.group(2)) and size > 0)
         if partial:
             if m.group(1):
@@ -4875,6 +4879,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Accept-Ranges", "bytes")
+        self.send_header("ETag", tag)
         if partial:
             self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
         self.send_header("Content-Disposition",
