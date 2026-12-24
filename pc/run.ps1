@@ -23,6 +23,9 @@ $ServerLog = Join-Path $UserDir '.ed_server.log'
 $ServerErr = Join-Path $UserDir '.ed_server.err.log'
 $TunnelLog = Join-Path $UserDir '.edtunnel.log'
 $TunnelOut = Join-Path $UserDir '.edtunnel.out.log'
+$RunFile   = $PSCommandPath
+$LoadedText = [IO.File]::ReadAllText($RunFile)          # what is running now, to notice a newer file
+$StepFile  = Join-Path $UserDir '.ed_pc_step'           # what the main loop is doing right now
 $LinksFile = Join-Path $UserDir '.ed_pc_links'          # the links this PC had, so an old one of ours is recognised
 $WorkerUrl = 'https://errordownloads.uhackederror.workers.dev'
 $Api       = 'https://api.github.com/repos/errorcr69/errordownloads/contents'
@@ -91,12 +94,67 @@ function Read-Shared($path) {
 
 # Stops a program and everything it started.
 function Stop-Tree($proc) {
-    if ($proc -and -not $proc.HasExited) { & taskkill /T /F /PID $proc.Id 2>$null | Out-Null }
+    if (-not $proc -or $proc.HasExited) { return }
+    try {
+        $k = Start-Process -FilePath 'taskkill.exe' -ArgumentList "/T /F /PID $($proc.Id)" -WindowStyle Hidden -PassThru
+        [void]$k.WaitForExit(15000)
+    } catch { }
+    try { if (-not $proc.WaitForExit(3000)) { $proc.Kill() } } catch { }
+}
+
+# Runs a program and gives back what it wrote. It never waits longer than $seconds: then the program is stopped and
+# the result is $null. Nothing in the main loop may wait without such a limit: on weak Wi-Fi the web commands of
+# Windows PowerShell and git can hang far too long, and meanwhile nobody repairs the tunnel or the website.
+# $text is handed over on the program's input, so keys and tokens never show up in the list of programs.
+function Invoke-Limited($exe, $arguments, $seconds, $text) {
+    $script:LimitedCode = -1
+    $p = New-Object Diagnostics.Process
+    try {
+        $i = $p.StartInfo
+        $i.FileName = $exe; $i.Arguments = $arguments
+        $i.UseShellExecute = $false; $i.CreateNoWindow = $true
+        $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.StandardOutputEncoding = [Text.Encoding]::UTF8
+        # a Windows console set to UTF-8 would put an invisible mark in front of $text, and curl refuses that
+        try { [Console]::InputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
+        $end = (Get-Date).AddSeconds($seconds)
+        [void]$p.Start()
+        $answer = $p.StandardOutput.ReadToEndAsync()
+        if ($text) {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($text)
+            $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length); $p.StandardInput.BaseStream.Flush()
+        }
+        $p.StandardInput.Close()
+        if (-not $p.WaitForExit($seconds * 1000)) { Stop-Tree $p; return $null }
+        if (-not $answer.Wait([int][Math]::Max(2000, ($end - (Get-Date)).TotalMilliseconds))) { return $null }
+        $script:LimitedCode = $p.ExitCode
+        return $answer.Result
+    } catch { return $null } finally { $p.Dispose() }
+}
+
+# Asks a web address with curl.exe and returns .Code (the answer's number, 0 = no answer) and .Text.
+# The certificates are checked like the web commands of Windows PowerShell do it (without asking for revoked ones).
+function Invoke-Web($url, $seconds, $headers, $method, $body) {
+    $q = { param($s) '"' + "$s".Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", '\n') + '"' }
+    $c = @("url = $(& $q $url)", "max-time = $seconds", 'silent', 'ssl-no-revoke', 'write-out = "\n%{http_code}"')
+    if ($method) { $c += "request = $method" }
+    if ($headers) { foreach ($k in $headers.Keys) { $c += "header = $(& $q "${k}: $($headers[$k])")" } }
+    if ($body) { $c += "data-raw = $(& $q $body)" }
+    $out = "$(Invoke-Limited $Curl '-q -K -' ($seconds + 5) (($c -join "`n") + "`n"))"
+    $cut = $out.LastIndexOf("`n")
+    $r = @{ Code = 0; Text = '' }
+    # (an answer that broke off half way does not count)
+    if ($script:LimitedCode -eq 0 -and $cut -ge 0 -and $out.Substring($cut + 1).Trim() -match '^\d{3}$') { $r.Code = [int]$Matches[0]; $r.Text = $out.Substring(0, $cut) }
+    return $r
+}
+
+# What the main loop is doing right now, with the time. If it ever stands still, this file says where.
+function Set-Step($name) {
+    try { [IO.File]::WriteAllText($StepFile, ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $name)) } catch { }
 }
 
 # Programs left running by an earlier run (for example after the sign-in task was stopped).
 function Stop-Leftovers {
-    Get-CimInstance Win32_Process -Filter "Name LIKE 'python%' OR Name = 'cloudflared.exe'" -ErrorAction SilentlyContinue |
+    Get-CimInstance Win32_Process -Filter "Name LIKE 'python%' OR Name = 'cloudflared.exe'" -OperationTimeoutSec 60 -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -and ($_.CommandLine.Contains($ServerPy) -or $_.CommandLine.Contains("--url http://127.0.0.1:$Port")) } |
         ForEach-Object { & taskkill /T /F /PID $_.ProcessId 2>$null | Out-Null }
 }
@@ -148,16 +206,32 @@ if (-not $OpenSsl) {
 # Asks GitHub for new code, but never longer than $seconds: on weak Wi-Fi git can wait forever, and while it waits
 # nothing else here runs (no new link, no restart of the website). Returns $true when GitHub answered.
 function Invoke-Fetch($seconds) {
+    $null = Invoke-Limited $GitExe "-C `"$Repo`" fetch -q origin main" $seconds
+    return ($script:LimitedCode -eq 0)
+}
+
+# This script itself can be part of new code. Windows PowerShell read all of it at the start and keeps running that,
+# so the new file has to be started (at the end of this file, or right here). Is there a newer, readable one?
+function Test-NewScript {
     try {
-        $p = Start-Process -FilePath $GitExe -ArgumentList "-C `"$Repo`" fetch -q origin main" -WindowStyle Hidden -PassThru
-        $null = $p.Handle                           # (Windows PowerShell only knows the ExitCode later when this was read)
-        if ($p.WaitForExit($seconds * 1000)) { return ($p.ExitCode -eq 0) }
-        Stop-Tree $p
+        $text = [IO.File]::ReadAllText($RunFile)
+        if ($text -ceq $LoadedText) { return $false }
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
+        if ($errors.Count -eq 0) { return $true }
+        Write-BackupLog 'The new run.ps1 is broken: this one keeps running.'
+        $script:LoadedText = $text                  # say it only once
     } catch { }
     return $false
 }
 
 if ($GitExe -and (Invoke-Fetch 45)) { & $GitExe -C "$Repo" merge -q --ff-only FETCH_HEAD 2>$null | Out-Null }
+if (Test-NewScript) {
+    Write-BackupLog 'This script was updated too: starting the new one.'
+    & $RunFile
+    exit $LASTEXITCODE
+}
+if ($GitExe) { Write-BackupLog "running version $(& $GitExe -C "$Repo" log -1 --format=%h 2>$null)" }
 
 # The GitHub sign-in that Git for Windows already keeps for this Windows user. Asked without any window or
 # prompt, so it also works in the hidden sign-in task. The answer stays in this script's memory only.
@@ -165,10 +239,9 @@ function Get-GitLogin {
     if (-not $GitExe) { return '' }
     $oldPrompt = $env:GIT_TERMINAL_PROMPT; $oldGcm = $env:GCM_INTERACTIVE
     $env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'never'
-    $out = $null
-    try { $out = "protocol=https`nhost=github.com`n`n" | & $GitExe -c core.askPass= credential fill 2>$null } catch { }
+    $out = Invoke-Limited $GitExe '-c core.askPass= credential fill' 30 "protocol=https`nhost=github.com`n`n"
     $env:GIT_TERMINAL_PROMPT = $oldPrompt; $env:GCM_INTERACTIVE = $oldGcm
-    foreach ($line in @($out)) { if ("$line" -match '^password=(.+)$') { return $Matches[1].Trim() } }
+    foreach ($line in ("$out" -split "`r?`n")) { if ("$line" -match '^password=(.+)$') { return $Matches[1].Trim() } }
     return ''
 }
 # No token saved for this PC (or only an old "classic" one): use the git sign-in instead when there is one.
@@ -216,7 +289,7 @@ function Send-Alert($topic, $title, $message, $click) {
     if (-not $topic) { return }
     $h = @{ Title = $title }
     if ($click) { $h.Click = $click }
-    try { Invoke-RestMethod -Method Post -Uri "https://ntfy.sh/$topic" -Headers $h -Body $message -TimeoutSec 15 -ErrorAction Stop | Out-Null } catch { }
+    $null = Invoke-Web "https://ntfy.sh/$topic" 15 $h 'POST' $message
 }
 
 # ---------- settings for the website (same as on the phone) ----------
@@ -230,7 +303,9 @@ $env:PYTHONUNBUFFERED = '1'
 if (-not $env:COOKIES_FILE) { $env:COOKIES_FILE = Join-Path $UserDir '.ed_cookies.txt' }   # optional, private to this user
 # More memory than the 512 MB cloud plan: run more jobs at once, stream videos from 10 min, fetch 8 pieces at once.
 $speed = [ordered]@{ WORK_SLOTS = '3'; STREAM_SLOTS = '3'; LONG_MINUTES = '10'; FRAGMENTS = '8' }
+$EnvBefore = @{}
 foreach ($name in $speed.Keys) {
+    $EnvBefore[$name] = [Environment]::GetEnvironmentVariable($name)
     $v = $Settings[$name]
     if (-not $v) { $v = [Environment]::GetEnvironmentVariable($name) }
     if (-not $v) { $v = $speed[$name] }
@@ -252,10 +327,8 @@ function Start-Server {
     Write-BackupLog "website started (log: $ServerLog)"
     # wait until it answers, so the Worker is never sent to a server that is still starting
     for ($i = 0; $i -lt 30; $i++) {
-        try {
-            Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop | Out-Null
-            return $p
-        } catch { Start-Sleep -Seconds 1 }
+        if ((Invoke-Web "http://127.0.0.1:$Port/health" 3).Code -eq 200) { return $p }
+        Start-Sleep -Seconds 1
         if ($p.HasExited) { break }
     }
     Write-BackupLog "Warning: the website is not answering yet (see $ServerErr)."
@@ -283,13 +356,13 @@ function Wait-TunnelUrl($proc) {
 # Asks 1.1.1.1 for the name: Windows remembers for a long time that a brand-new tunnel name did not exist yet.
 function Test-Link($url) {
     if (-not (Test-Path $Curl)) { return 'unknown' }
-    $a = @('-s', '-m', '20', '--doh-url', 'https://1.1.1.1/dns-query', '-o', 'NUL', '-w', '%{http_code}')
-    $code = "$(& $Curl @a "$url/health" 2>$null)".Trim()
-    $exit = $LASTEXITCODE
+    $a = '-q -s -m 20 --doh-url https://1.1.1.1/dns-query -o NUL -w %{http_code}'
+    $code = "$(Invoke-Limited $Curl "$a $url/health" 30)".Trim()
+    $exit = $LimitedCode
     if ($code -eq '200') { return 'yes' }
     if ($code -eq '530' -or $exit -eq 6) {          # Cloudflare: no such tunnel / the name does not exist
         # 6 also means "could not ask": only believe it when the internet works
-        $net = "$(& $Curl @a 'https://www.cloudflare.com/cdn-cgi/trace' 2>$null)".Trim()
+        $net = "$(Invoke-Limited $Curl "$a https://www.cloudflare.com/cdn-cgi/trace" 30)".Trim()
         if ($net -eq '200') { return 'no' }
     }
     return 'unknown'                                # slow or busy: not a reason to change anything
@@ -303,18 +376,14 @@ function Save-TunnelFile($name, $content, $onlySha) {
     for ($try = 1; $try -le 2; $try++) {
         # the current version's id (sha) is needed to replace the file; a missing file has none
         $sha = $onlySha
-        if (-not $sha) { try { $sha = (Invoke-RestMethod -Uri "$Api/${name}?ref=tunnel" -Headers $headers -TimeoutSec 20 -ErrorAction Stop).sha } catch { } }
+        if (-not $sha) { try { $sha = ((Invoke-Web "$Api/${name}?ref=tunnel" 20 $headers).Text | ConvertFrom-Json -ErrorAction Stop).sha } catch { } }
         $body = @{ message = ($name -replace '\.txt$', ''); branch = 'tunnel'; content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($content)) }
         if ($sha) { $body.sha = $sha }
-        try {
-            Invoke-RestMethod -Method Put -Uri "$Api/$name" -Headers $headers -Body ($body | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30 -ErrorAction Stop | Out-Null
-            return ''
-        } catch {
-            $why = 'no answer'
-            try { if ($_.Exception.Response) { $why = "$([int]$_.Exception.Response.StatusCode)" } } catch { }
-            if ($onlySha -and ($why -eq '409' -or $why -eq '422')) { return $why }
-            Start-Sleep -Seconds 3
-        }
+        $code = (Invoke-Web "$Api/$name" 30 ($headers + @{ 'Content-Type' = 'application/json' }) 'PUT' ($body | ConvertTo-Json -Compress)).Code
+        if ($code -eq 200 -or $code -eq 201) { return '' }
+        $why = $(if ($code) { "$code" } else { 'no answer' })
+        if ($onlySha -and ($why -eq '409' -or $why -eq '422')) { return $why }
+        Start-Sleep -Seconds 3
     }
     return $why
 }
@@ -361,7 +430,7 @@ function Update-MainLink($url) {
     if (-not $GhToken) { return }
     $headers = @{ Authorization = "Bearer $GhToken"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'errordownloads-pc'; 'X-GitHub-Api-Version' = '2022-11-28' }
     try {
-        $r = Invoke-RestMethod -Uri "$Api/tunnel.txt?ref=tunnel" -Headers $headers -TimeoutSec 20 -ErrorAction Stop
+        $r = (Invoke-Web "$Api/tunnel.txt?ref=tunnel" 20 $headers).Text | ConvertFrom-Json -ErrorAction Stop
         $main = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.content)) -split "`n")[0].Trim()
     } catch { return }
     if ($main -eq $url) { return }
@@ -411,12 +480,7 @@ function Test-TunnelDown($text) {
 # Asks the Worker for the private alert topic (it answers only once it can read our key). If it changed,
 # save it and restart the website so its alerts use it. Returns $true when done.
 function Update-Topic {
-    try {
-        $r = Invoke-WebRequest -Uri "$WorkerUrl/__topic" -Headers @{ 'X-ED-Key' = $WorkerKey } -UseBasicParsing -TimeoutSec 15 -ErrorAction Stop
-        $t = $r.Content
-        if ($t -is [byte[]]) { $t = [Text.Encoding]::UTF8.GetString($t) }
-        $t = "$t".Trim()
-    } catch { return $false }
+    $t = (Invoke-Web "$WorkerUrl/__topic" 15 @{ 'X-ED-Key' = $WorkerKey }).Text.Trim()
     if ($t -notmatch '^ev-[0-9a-f]{24}$') { return $false }
     $old = ''
     if (Test-Path $TopicFile) { $old = ([IO.File]::ReadAllText($TopicFile)).Trim() }
@@ -430,11 +494,8 @@ function Update-Topic {
 
 # Is nobody using the website right now? (the numbers come from its own /health page)
 function Test-Idle {
-    try {
-        $h = (Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop).Content
-        if ($h -is [byte[]]) { $h = [Text.Encoding]::UTF8.GetString($h) }
-        return ("$h" -match 'busy=0/0' -and "$h" -match 'active=0(\s|$)')
-    } catch { return $false }
+    $h = (Invoke-Web "http://127.0.0.1:$Port/health" 5).Text
+    return ($h -match 'busy=0/0' -and $h -match 'active=0(\s|$)')
 }
 
 # New code on GitHub is taken by itself, like on the phone: checked every 10 minutes, looked at first (is it
@@ -442,7 +503,11 @@ function Test-Idle {
 # tried again. Returns $true when the website has to be restarted.
 function Update-Code {
     if (-not $GitExe) { return $false }
-    if (-not (Invoke-Fetch 45)) { $script:UpdateSoon = $true; return $false }   # GitHub did not answer: again in 2 minutes
+    if (-not (Invoke-Fetch 45)) {                    # GitHub did not answer: again in 2 minutes
+        if (-not $script:UpdateSilent) { $script:UpdateSilent = $true; Write-BackupLog 'GitHub does not answer: looking for new code again every 2 minutes.' }
+        $script:UpdateSoon = $true; return $false
+    }
+    $script:UpdateSilent = $false
     $new = "$(& $GitExe -C "$Repo" rev-parse FETCH_HEAD 2>$null)".Trim()
     $now = "$(& $GitExe -C "$Repo" rev-parse HEAD 2>$null)".Trim()
     if ($new -notmatch '^[0-9a-f]{40}$' -or $new -eq $now -or $new -eq $script:UpdateBad) { return $false }
@@ -456,7 +521,7 @@ function Update-Code {
     & $GitExe -C "$Repo" merge -q --ff-only $new 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { $script:UpdateBad = $new; Write-BackupLog 'New code found, but it could not be put in place: not updated.'; return $false }
     $code = @(& $GitExe -C "$Repo" diff --name-only $now $new 2>$null) -notmatch '\.md$'
-    if (-not $code) { return $false }                # only texts for people changed
+    if (-not $code -and $LASTEXITCODE -eq 0) { return $false }      # only texts for people changed
     Write-BackupLog "Updated to $($new.Substring(0, 7)); restarting the website."
     return $true
 }
@@ -466,57 +531,71 @@ $Server = $null; $Tunnel = $null; $url = $null
 $LinkSaved = $true; $LinkFails = 0; $TunnelSince = Get-Date
 $MainDead = ''; $MainSince = $null
 $nextCheck = Get-Date; $nextMain = Get-Date
-$topicTries = 0; $nextTopic = Get-Date
-$UpdateBad = ''; $UpdateSoon = $false; $nextUpdate = (Get-Date).AddMinutes(10)
+$topicTries = 0; $nextTopic = Get-Date; $nextRest = Get-Date
+$UpdateBad = ''; $UpdateSoon = $false; $UpdateSilent = $false; $Again = $false; $nextUpdate = (Get-Date).AddMinutes(10)
 Stop-Leftovers
 try {
     while ($true) {
-        if (-not $Server -or $Server.HasExited) {
-            if ($Server) { Write-BackupLog 'website stopped, restarting in 5s'; Start-Sleep -Seconds 5 }
-            $Server = Start-Server
-        }
-        if (-not $Tunnel -or $Tunnel.HasExited) {
-            if ($Tunnel) { Write-BackupLog 'tunnel stopped, restarting in 10s'; Start-Sleep -Seconds 10 }
-            $Tunnel = Start-Tunnel
-            $url = Wait-TunnelUrl $Tunnel
-            $LinkFails = 0; $TunnelSince = Get-Date
-            $nextCheck = (Get-Date).AddMinutes(1); $nextMain = Get-Date
-            if ($url) {
-                if (Publish-Link $url) { $topicTries = 16; $nextTopic = (Get-Date).AddSeconds(15) }
-                Send-Alert (Get-Topic) 'ErrorDownloads backup (PC) is online' $url $url
-            } else {
-                Write-BackupLog "Tunnel did not start; retrying (see $TunnelLog)"
-                Stop-Tree $Tunnel
+        try {
+            if (-not $Server -or $Server.HasExited) {
+                if ($Server) { Write-BackupLog 'website stopped, restarting in 5s'; Start-Sleep -Seconds 5 }
+                $Server = Start-Server
             }
-        }
-        if ($topicTries -gt 0 -and (Get-Date) -ge $nextTopic) {
-            $topicTries--
-            $nextTopic = (Get-Date).AddSeconds(15)
-            if (Update-Topic) { $topicTries = 0 }
-            elseif ($topicTries -eq 0 -and -not (Get-Topic)) {
-                # say it instead of dropping alerts silently
-                Write-BackupLog 'Warning: phone alerts are off on this PC (the website did not give the alert channel). Run pc\setup.ps1 and type the channel name from your ntfy app.'
+            if (-not $Tunnel -or $Tunnel.HasExited) {
+                if ($Tunnel) { Write-BackupLog 'tunnel stopped, restarting in 10s'; Start-Sleep -Seconds 10 }
+                Set-Step 'starting the tunnel'
+                $Tunnel = Start-Tunnel
+                $url = Wait-TunnelUrl $Tunnel
+                $LinkFails = 0; $TunnelSince = Get-Date
+                $nextCheck = (Get-Date).AddMinutes(1); $nextMain = Get-Date
+                if ($url) {
+                    if (Publish-Link $url) { $topicTries = 16; $nextTopic = (Get-Date).AddSeconds(15) }
+                    Send-Alert (Get-Topic) 'ErrorDownloads backup (PC) is online' $url $url
+                } else {
+                    Write-BackupLog "Tunnel did not start; retrying (see $TunnelLog)"
+                    Stop-Tree $Tunnel
+                }
             }
-        }
-        if ($url -and (Get-Date) -ge $nextCheck) {
-            $dead = Test-TunnelDead $url
-            $nextCheck = (Get-Date).AddSeconds($(if ($LinkFails -gt 0) { 20 } else { 60 }))   # something is wrong: look again soon
-            if ($dead) {
-                Write-BackupLog 'The public link died (Cloudflare removed the tunnel or it stopped answering). Making a new one.'
-                Stop-Tree $Tunnel               # the loop starts a new one and publishes its link
-                $url = $null
-            } elseif (-not $LinkSaved) {
-                if (Publish-Link $url) { $topicTries = 16; $nextTopic = (Get-Date).AddSeconds(15) }
+            if ($topicTries -gt 0 -and (Get-Date) -ge $nextTopic) {
+                $topicTries--
+                Set-Step 'asking for the alert channel'
+                $nextTopic = (Get-Date).AddSeconds(15)
+                if (Update-Topic) { $topicTries = 0 }
+                elseif ($topicTries -eq 0 -and -not (Get-Topic)) {
+                    # say it instead of dropping alerts silently
+                    Write-BackupLog 'Warning: phone alerts are off on this PC (the website did not give the alert channel). Run pc\setup.ps1 and type the channel name from your ntfy app.'
+                }
             }
-        }
-        if ($url -and (Get-Date) -ge $nextMain) {
-            $nextMain = (Get-Date).AddMinutes(5)
-            Update-MainLink $url
-        }
-        if ((Get-Date) -ge $nextUpdate) {
-            $UpdateSoon = $false
-            if (Update-Code) { Stop-Tree $Server }       # the loop starts it again with the new code
-            $nextUpdate = (Get-Date).AddMinutes($(if ($UpdateSoon) { 2 } else { 10 }))
+            if ($url -and (Get-Date) -ge $nextCheck) {
+                Set-Step 'checking the public link'
+                $dead = Test-TunnelDead $url
+                $nextCheck = (Get-Date).AddSeconds($(if ($LinkFails -gt 0) { 20 } else { 60 }))   # something is wrong: look again soon
+                if ($dead) {
+                    Write-BackupLog 'The public link died (Cloudflare removed the tunnel or it stopped answering). Making a new one.'
+                    Stop-Tree $Tunnel               # the loop starts a new one and publishes its link
+                    $url = $null
+                } elseif (-not $LinkSaved) {
+                    if (Publish-Link $url) { $topicTries = 16; $nextTopic = (Get-Date).AddSeconds(15) }
+                }
+            }
+            if ($url -and (Get-Date) -ge $nextMain) {
+                $nextMain = (Get-Date).AddMinutes(5)
+                Set-Step 'checking the main link'
+                Update-MainLink $url
+            }
+            if ((Get-Date) -ge $nextUpdate) {
+                $UpdateSoon = $false
+                Set-Step 'looking for new code'
+                if (Update-Code) {
+                    if (Test-NewScript) { $Again = $true; break }           # everything stops below, then the new script starts
+                    Stop-Tree $Server                        # the loop starts it again with the new code
+                }
+                $nextUpdate = (Get-Date).AddMinutes($(if ($UpdateSoon) { 2 } else { 10 }))
+            }
+            if ((Get-Date) -ge $nextRest) { $nextRest = (Get-Date).AddMinutes(1); Set-Step 'resting' }
+        } catch {
+            Write-BackupLog "A step failed: $($_.Exception.Message)"
+            Start-Sleep -Seconds 10
         }
         Start-Sleep -Seconds 2
     }
@@ -528,4 +607,10 @@ try {
     try { [ED.Power]::SetThreadExecutionState([uint32]2147483648) | Out-Null } catch { }
     try { $Mutex.ReleaseMutex() } catch { }
     Write-BackupLog 'Stopped.'
+}
+if ($Again) {
+    foreach ($name in $EnvBefore.Keys) { [Environment]::SetEnvironmentVariable($name, $EnvBefore[$name]) }   # the new one may have other values
+    Write-BackupLog 'This script was updated too: starting the new one.'
+    & $RunFile
+    exit $LASTEXITCODE
 }
