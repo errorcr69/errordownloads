@@ -82,10 +82,10 @@ _gsv = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
 _gsv = (re.search(r'content="([^"]+)"', _gsv) or re.match(r"(.*)", _gsv)).group(1).strip()
 if re.fullmatch(r"[A-Za-z0-9_-]{10,100}", _gsv):
     INDEX = INDEX.replace(b"<head>", b'<head>\n<meta name="google-site-verification" content="' + _gsv.encode() + b'">', 1)
-SITE_URL = "https://errordownloads.onrender.com"
-# Pages that may use the chat and the suggestion box: the old address and the Cloudflare Worker front door
-# (the live site). Spam friction only: scripts can send any Origin.
-ALLOWED_ORIGINS = {SITE_URL, "https://errordownloads.uhackederror.workers.dev"}
+SITE_URL = "https://errordownloads.uhackederror.workers.dev"
+# Pages that may use the chat and the suggestion box: the Cloudflare Worker front door (the live site) and the
+# old address. Spam friction only: scripts can send any Origin.
+ALLOWED_ORIGINS = {SITE_URL, "https://errordownloads.onrender.com"}
 # Where the suggestion box sends mail. Only the server knows it; it is never sent to visitors.
 SUGGEST_EMAIL = os.environ.get("SUGGEST_EMAIL", "uhackederror@gmail.com").strip()
 SUGGEST_LOG = {}
@@ -2410,6 +2410,9 @@ def get_status(jid):
     return 200, _done_extras(job, st)
 
 
+HARD_TO_HEAR = "The speech was hard to hear (music, noise or echo), so many of the subtitles are probably wrong."
+
+
 def _done_extras(job, st):
     """Add the caption files and the "far too small" warning to a finished download's answer."""
     if not job:
@@ -2417,8 +2420,10 @@ def _done_extras(job, st):
     subs = sub_list(job)
     if subs:
         st["subs"] = subs
-    if job.get("fake"):
-        st["note"] = (st["note"] + " " if st.get("note") else "") + job["fake"]
+    unsure = (job.get("conv") or {}).get("unsure") or (job.get("ai") or {}).get("unsure")
+    for note in (job.get("fake"), HARD_TO_HEAR if unsure else None):
+        if note:
+            st["note"] = (st["note"] + " " if st.get("note") else "") + note
     return st
 
 
@@ -2707,6 +2712,8 @@ def listen_srt(media, workdir, translate, st, stopped):
                 continue
             if "language" in d:
                 lang = str(d["language"] or "")
+            elif "sure" in d:
+                st["unsure"] = d["sure"] < -0.65
             else:
                 if "text" in d:
                     segs.append(d)
@@ -4570,6 +4577,7 @@ def auto_job(u, c, d, fmt, burn, look, slow):
         st = c["ai"] = {"percent": 0, "detail": "Listening to the sound\u2026"}
         try:
             srt, _ = make_srt(u["path"], d, False, st, lambda: tj.killed or u["gone"])
+            c["unsure"] = st.get("unsure")
             subs = clean_subs(srt, "auto.srt", d, plain=bool(look))
             cmd, c["duration"], _, _, c["most"] = upload_plan(u, fmt, subs, burn, look, c["temp"], c["progress"])
         except (AiError, UploadError) as e:

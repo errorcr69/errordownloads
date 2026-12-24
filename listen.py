@@ -4,7 +4,7 @@ subtitles when the speech model is installed (pc/README.md says how).
   python listen.py <folder with faster-whisper> <model folder> <ffmpeg> <sound or video file> <threads> [translate]
 
 Prints one JSON line per sentence, as soon as it is known: {"start", "end", "text", "words": [[start, end, word]]},
-{"language"} once, and {"at"} after each part. It is a program of its own, so its memory is free again when it is done, and the server
+{"language"} once, {"at"} after each part, and {"sure"} at the end (about -0.2: heard well, under -0.65: much of it is guessed). It is a program of its own, so its memory is free again when it is done, and the server
 can stop it at any time."""
 import json
 import os
@@ -28,8 +28,10 @@ def main():
     os.environ["OMP_NUM_THREADS"] = threads
     sys.path.insert(0, lib)
     import numpy as np
-    from faster_whisper import WhisperModel
+    from faster_whisper import BatchedInferencePipeline, WhisperModel
     m = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=int(threads), local_files_only=True)
+    quick = BatchedInferencePipeline(m)     # three pieces at a time: the same words in about 3/4 of the time (6 would only need more memory)
+    sure = [0.0, 0.0]
 
     def heard(sound, a, b):
         """Whisper often starts a sentence a little early: move it to where the sound really begins."""
@@ -41,17 +43,36 @@ def main():
         first = int(np.argmax(loud > 0.12 * loud.max()))
         return min(a + max(0, first * 0.02 - 0.04), a + 1.0, b - 0.1)
 
+    def checked(segs, sound, lang):
+        """The quick way tries every piece only once. A piece where it got stuck, saying the same words again and
+        again, is heard once more the slow way; if that gets stuck too, it is left out."""
+        for s in segs:
+            if s.compression_ratio <= 2.4:
+                yield s
+                continue
+            a = max(0.0, s.start - 0.2)
+            again, _ = m.transcribe(sound[int(a * RATE):int((s.end + 0.2) * RATE)], task=task, language=lang, beam_size=2, temperature=[0.2, 0.6],
+                                    word_timestamps=True, condition_on_previous_text=False)
+            for r in again:
+                if r.compression_ratio <= 2.4:
+                    for w in r.words or []:
+                        w.start, w.end = w.start + a, w.end + a
+                    r.start, r.end = r.start + a, r.end + a
+                    yield r
+
     def write_down(sound, at, lang):
         """One part of the sound, which starts at the time `at` in the video. Gives back its language."""
-        segs, info = m.transcribe(sound, task=task, language=lang, beam_size=2, vad_filter=True,
-                                  vad_parameters={"min_silence_duration_ms": 400}, word_timestamps=True, condition_on_previous_text=False)
+        segs, info = quick.transcribe(sound, task=task, language=lang, beam_size=1, batch_size=3, vad_filter=True,
+                                      vad_parameters={"min_silence_duration_ms": 400}, word_timestamps=True, condition_on_previous_text=False)
         n = 0
-        for s in segs:
+        for s in checked(segs, sound, lang or info.language):
             if s.no_speech_prob > 0.6 and s.avg_logprob < -1.0:
                 continue
             if not n and not lang:
                 say(language=info.language)
             n += 1
+            sure[0] += s.avg_logprob * (s.end - s.start)
+            sure[1] += s.end - s.start
             words = [[float(w.start), float(w.end), w.word] for w in s.words or []]
             if words:
                 words[0][0] = heard(sound, words[0][0], words[0][1])
@@ -84,6 +105,8 @@ def main():
         say(at=round(at, 1))
     if not at:
         sys.exit(3)
+    if sure[1]:
+        say(sure=round(sure[0] / sure[1], 2))
 
 
 main()
