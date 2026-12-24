@@ -403,12 +403,47 @@ function Update-Topic {
     return $true
 }
 
+# Is nobody using the website right now? (the numbers come from its own /health page)
+function Test-Idle {
+    try {
+        $h = (Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop).Content
+        if ($h -is [byte[]]) { $h = [Text.Encoding]::UTF8.GetString($h) }
+        return ("$h" -match 'busy=0/0' -and "$h" -match 'active=0(\s|$)')
+    } catch { return $false }
+}
+
+# New code on GitHub is taken by itself, like on the phone: checked every 10 minutes, looked at first (is it
+# whole?), and put in place only while nobody is using the website. $UpdateBad keeps a broken version from being
+# tried again. Returns $true when the website has to be restarted.
+function Update-Code {
+    if (-not $GitExe) { return $false }
+    & $GitExe -C "$Repo" fetch -q origin main 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    $new = "$(& $GitExe -C "$Repo" rev-parse FETCH_HEAD 2>$null)".Trim()
+    $now = "$(& $GitExe -C "$Repo" rev-parse HEAD 2>$null)".Trim()
+    if ($new -notmatch '^[0-9a-f]{40}$' -or $new -eq $now -or $new -eq $script:UpdateBad) { return $false }
+    & $GitExe -C "$Repo" merge-base --is-ancestor $now $new 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { $script:UpdateBad = $new; Write-BackupLog 'New code found, but this copy has its own changes: not updated.'; return $false }
+    if (-not (Test-Idle)) { return $false }          # somebody is downloading: next time
+    # does it read as Python at all? (nothing of it is run here)
+    & $Python -c "import ast,subprocess,sys; ast.parse(subprocess.run([sys.argv[1],'-C',sys.argv[2],'show',sys.argv[3]+':server.py'],capture_output=True,check=True).stdout)" $GitExe $Repo $new 2>$null | Out-Null
+    $good = ($LASTEXITCODE -eq 0)
+    if (-not $good) { $script:UpdateBad = $new; Write-BackupLog "New code found, but it is broken: staying on $($now.Substring(0, 7))."; return $false }
+    & $GitExe -C "$Repo" merge -q --ff-only $new 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { $script:UpdateBad = $new; Write-BackupLog 'New code found, but it could not be put in place: not updated.'; return $false }
+    $code = @(& $GitExe -C "$Repo" diff --name-only $now $new 2>$null) -notmatch '\.md$'
+    if (-not $code) { return $false }                # only texts for people changed
+    Write-BackupLog "Updated to $($new.Substring(0, 7)); restarting the website."
+    return $true
+}
+
 # ---------- main loop: start both, restart whichever stops ----------
 $Server = $null; $Tunnel = $null; $url = $null
 $LinkSaved = $true; $LinkFails = 0; $TunnelSince = Get-Date
 $MainDead = ''; $MainSince = $null
 $nextCheck = Get-Date; $nextMain = Get-Date
 $topicTries = 0; $nextTopic = Get-Date
+$UpdateBad = ''; $nextUpdate = (Get-Date).AddMinutes(10)
 Stop-Leftovers
 try {
     while ($true) {
@@ -452,6 +487,10 @@ try {
         if ($url -and (Get-Date) -ge $nextMain) {
             $nextMain = (Get-Date).AddMinutes(5)
             Update-MainLink $url
+        }
+        if ((Get-Date) -ge $nextUpdate) {
+            $nextUpdate = (Get-Date).AddMinutes(10)
+            if (Update-Code) { Stop-Tree $Server }       # the loop starts it again with the new code
         }
         Start-Sleep -Seconds 2
     }

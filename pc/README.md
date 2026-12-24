@@ -63,7 +63,8 @@ then starts hidden every time you sign in to Windows), starts the backup and tel
 
 - The PC must stay on and connected to the internet. While the backup runs it stops Windows from
   going to sleep by itself (the screen can still turn off). On a laptop, keep it plugged in and the lid open.
-- Updates arrive by themselves: each start downloads the newest code.
+- Updates arrive by themselves: at each start, and every 10 minutes while nobody is using the website (the website
+  then restarts, a few seconds). Only a change of `pc\run.ps1` itself waits for the next start.
 - To repeat the setup, run the command again. It is safe to run any number of times.
 - Messages are saved in `errordownloads-pc.log` in your user folder.
 - The GitHub sign-in stays where Git keeps it (Windows Credential Manager); the backup only reads it while it
