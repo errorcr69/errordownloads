@@ -34,8 +34,9 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2300fff9'/%3E%3Cstop offset='1' stop-color='%23ff00c1'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='6' fill='url(%23g)'/%3E%3Cpath d='M32 14v26m-11-11 11 11 11-11M18 48h28' stroke='%230a0a0f' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script>
 // Full effects (the button under the title). Some devices ask websites for less motion / less transparency (on Windows:
-// Settings > Accessibility > Visual effects), and the page then shows its plain panels: no Prism, no liquid glass. The
-// visitor can ask for the full look on this site only ('ed-fx' in localStorage). Then, before anything is drawn, both
+// Settings > Accessibility > Visual effects), often without their owner knowing. This site shows its full look anyway
+// (the owner's choice); the button turns it off for good on that device ('ed-fx' = 'plain' in localStorage), and the page
+// then keeps its plain, calm panels: no Prism, no liquid glass. With the full look, before anything is drawn, both
 // requests are answered with "no": for scripts through matchMedia, for the style sheets by taking them out of the @media
 // rules. Everything else still counts: more contrast, Data Saver, Samsung Internet, weak devices. Off = the normal page.
 (() => {
@@ -46,8 +47,8 @@
   const ASK = /\(\s*prefers-reduced-(?:motion|transparency)\s*:\s*reduce\s*\)/, real = window.matchMedia && matchMedia.bind(window);
   if (!real) return;
   const asks = real('(prefers-reduced-motion: reduce)').matches || real('(prefers-reduced-transparency: reduce)').matches;
-  let want = false;
-  try { want = localStorage.getItem('ed-fx') === 'full'; } catch (e) {}
+  let want = true;
+  try { want = localStorage.getItem('ed-fx') !== 'plain'; } catch (e) {}
   const fx = window.edFx = { asks, on: asks && want };
   if (!fx.on) return;
   window.matchMedia = q => real(ASK.test(q) ? String(q).split(',').filter(m => !ASK.test(m)).join(',') || 'not all' : q);
@@ -2306,7 +2307,7 @@
   const fx = window.edFx, b = document.getElementById('fx-btn'), conn = navigator.connection || {};
   // more contrast and Data Saver keep the plain panels anyway: nothing to offer there (but it can always be turned off)
   if (!fx || !fx.asks || (!fx.on && (conn.saveData || matchMedia('(prefers-contrast: more)').matches))) return;
-  b.textContent = fx.on ? 'Turn off full effects' : '✨ Turn on full glass effects';
+  b.textContent = fx.on ? 'Turn off moving effects' : '✨ Turn on full glass effects';
   b.title = fx.on ? 'Go back to the calm page your device asks for'
     : 'Your device asks websites for less motion or transparency. This shows the moving glass and Prism effects on this site only.';
   document.getElementById('fx-row').classList.remove('hidden');
@@ -2314,7 +2315,7 @@
     const busy = document.querySelector('#b-list li, #c-list li') || !document.getElementById('stop').classList.contains('hidden');
     if (busy && !confirm('This loads the page again, which clears the Batch and Convert lists and can stop a running download. Continue?')) return;
     try {
-      if (fx.on) localStorage.removeItem('ed-fx'); else localStorage.setItem('ed-fx', 'full');
+      if (fx.on) localStorage.setItem('ed-fx', 'plain'); else localStorage.removeItem('ed-fx');
       localStorage.removeItem('ed-light'); localStorage.removeItem('ed-slow'); sessionStorage.removeItem('ed-gpu');   // (tested afresh)
     } catch (e) { b.textContent = 'Your browser blocks saving this choice'; b.disabled = true; return; }
     location.reload();
@@ -8201,7 +8202,7 @@ window.subLook = (() => {
     return m.startsWith('video/') ? 'video' : m.startsWith('audio/') ? 'audio' : /^image\/(jpeg|png|webp|bmp|avif)/.test(m) ? 'picture' : 'other';
   }
   const convs = [], sending = new Set(), ups = {};
-  let pick = null, format = 'mp4', wanted = 'mp4', subFile = null, auto = false, autoOn = false, autoMax = 0, burn = null, line = Promise.resolve();
+  let pick = null, format = 'mp4', wanted = 'mp4', subFile = null, auto = false, autoOn = true, asked = false, autoMax = 0, burn = null, line = Promise.resolve();
   const say = t => { $('c-hint').textContent = t; };
   // drawn on the picture or not: what was picked, else whatever fits (drawn on shows on every TV and phone, but a long film takes too long)
   const drawn = () => burn === null ? !(pick.length > LONG || (!pick.length && pick.file.size > 2 * GB)) : burn;
@@ -8398,7 +8399,7 @@ window.subLook = (() => {
     const vid = VIDEO_OUT.includes(format) && pick.kind === 'video';
     show($('c-subs'), vid);
     if (vid) {
-      chipRow('c-sub', [['no', 'No subtitles'], ...(autoOn ? [['auto', '🎧 Automatic, from the sound']] : []), ['yes', subFile ? '✓ ' + subFile.name : '+ Add a subtitle file']], auto ? 'auto' : subFile ? 'yes' : 'no',
+      chipRow('c-sub', [['no', 'No subtitles'], ...(autoOn ? [['auto', '🎧 Automatic (no file needed)']] : []), ['yes', subFile ? '✓ ' + subFile.name : '📄 I have a subtitle file']], auto ? 'auto' : subFile ? 'yes' : 'no',
         v => { auto = v === 'auto'; if (v !== 'yes') subFile = null; else $('c-subfile').click(); });
       show($('c-how'), auto || !!subFile);
       show($('c-look'), (auto || !!subFile) && drawn());
@@ -8406,14 +8407,27 @@ window.subLook = (() => {
     }
     say(vid && (auto || subFile) ? (auto ? 'The server listens to the video and writes the subtitles by itself, like YouTube. Check them: it can mishear words. Allow about half the video\'s length for it' + (autoMax ? ', up to ' + autoMax / 60 + ' hours of video' : '') + '. ' : '') + (drawn() ? 'The subtitles are drawn on the video, so every phone, TV (from a USB stick too) and app shows them. Slow to make, up to 30 minutes of video, less for 4K.'
       : 'The subtitles go inside the video file. You turn them on or off in your video player, which also picks the font. Any length, exactly the same quality. ' + (format === 'mkv' ? 'On a TV, turn them on with the subtitle button of the remote.' : 'For a TV, pick MKV.'))
+      : vid && autoOn ? TYPES[format][1] + ' Want subtitles? Pick "Automatic": the site listens to the video and writes them itself.'
       : pick.kind === 'other' && format === 'zip' ? 'This kind of file can\'t change type here, but it can be packed into a ZIP.' : TYPES[format][1]);
+  }
+  // Automatic subtitles are offered right away. Only a clear "off" from the server takes them away again: a slow or
+  // broken connection must not leave "I have a subtitle file" as the only choice.
+  function askAuto() {
+    if (asked) return;
+    fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.text() : '').then(t => {
+      const m = /ai_captions=(on|off)/.exec(t);
+      if (!m) return;
+      asked = true; autoOn = m[1] === 'on'; autoMax = +(/listen_minutes=(\d+)/.exec(t) || [])[1] || 0;
+      if (!autoOn) auto = false;
+      drawF();
+    }).catch(() => {});
   }
   function choose(f) {
     if (!f) return;
     if (f.size > UP_LIMIT) return say('This file is ' + fmtSize(f.size) + ', and the most that fits here is 10 GB. Tip: export the video in a lower quality (1080p instead of 4K), or cut it into two parts.');
     if (!f.size) return say('This file is empty, or it is a folder. Please choose a file.');
     pick = { file: f, kind: kindOf(f), length: 0 }; subFile = null; auto = false; burn = null;
-    if (!autoOn && pick.kind === 'video') fetch('/health', { cache: 'no-store' }).then(r => r.text()).then(t => { if (/ai_captions=on/.test(t)) { autoOn = true; autoMax = +(/listen_minutes=(\d+)/.exec(t) || [])[1] || 0; drawF(); } }).catch(() => {});
+    if (pick.kind === 'video') askAuto();
     drawF();
     if (pick.kind === 'video') {   // how long is it? (so a video that is too long is not uploaded for nothing)
       const p = pick, v = document.createElement('video'), u = URL.createObjectURL(f), end = () => { if (isFinite(v.duration)) p.length = v.duration || 0; if (pick === p) drawF(); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(u); };
@@ -8424,7 +8438,7 @@ window.subLook = (() => {
     if (!pick) return $('c-file').click();
     const { file, kind, length } = pick, vid = VIDEO_OUT.includes(format) && kind === 'video', sf = vid && !auto ? subFile : null, au = vid && auto, bu = (au || !!sf) && drawn();
     if (length > LONG && bu) return say('This video is longer than 30 minutes, so subtitles can\'t be drawn on it here. Pick "On/off in the player".');
-    if (au && autoMax && length > autoMax * 60 + 60) return say('Automatic subtitles work for videos up to ' + autoMax / 60 + ' hours. You can still add a subtitle file.');
+    if (au && autoMax && length > autoMax * 60 + 60) return say('Automatic subtitles work for videos up to ' + autoMax / 60 + ' hours. You can still use a subtitle file of your own.');
     // (a film whose picture WEBM can hold as it is needs no re-making: MKV names it near its start)
     if (length > LONG && format === 'webm' && extOf(file.name) !== 'webm' && !/V_VP[89]|V_AV1/.test(new TextDecoder('latin1').decode(await file.slice(0, MB).arrayBuffer().catch(() => new ArrayBuffer(0))))) return say('This video is longer than 30 minutes: too long to make a WEBM here. Pick MP4 or MKV.');
     if (convs.filter(i => i.state === 'run').length >= 3) return say('3 files are already running. Wait for one to finish.');
