@@ -3,7 +3,9 @@ subtitles when the speech model is installed (pc/README.md says how).
 
   python listen.py <folder with faster-whisper> <model folder> <ffmpeg> <sound or video file> <threads> [translate]
 
-Prints one JSON line per sentence, as soon as it is known: {"start", "end", "text", "words": [[start, end, word]]},
+"-" as the file: the video comes in through stdin, for a file that is still being uploaded.
+
+Prints one JSON line per sentence, as soon as it is known: {"start", "end", "text", "words": [[start, end, word, how sure 0..1]]},
 {"language"} once, {"at"} after each part, and {"sure"} at the end (about -0.2: heard well, under -0.65: much of it is guessed). It is a program of its own, so its memory is free again when it is done, and the server
 can stop it at any time."""
 import json
@@ -23,7 +25,8 @@ def main():
     lib, model, ffmpeg, src, threads = sys.argv[1:6]
     task = "translate" if sys.argv[6:7] == ["translate"] else "transcribe"
     demuxers = os.environ.get("LISTEN_DEMUXERS", "")
-    guard = ["-protocol_whitelist", "file"] + (["-format_whitelist", demuxers] if demuxers else [])
+    live = src == "-"
+    guard = ["-nostdin", "-protocol_whitelist", "pipe" if live else "file"] + (["-format_whitelist", demuxers] if demuxers else [])
     os.environ["HF_HUB_OFFLINE"] = "1"      # everything is on the disk already
     os.environ["OMP_NUM_THREADS"] = threads
     sys.path.insert(0, lib)
@@ -73,16 +76,22 @@ def main():
             n += 1
             sure[0] += s.avg_logprob * (s.end - s.start)
             sure[1] += s.end - s.start
-            words = [[float(w.start), float(w.end), w.word] for w in s.words or []]
+            words = [[float(w.start), float(w.end), w.word, round(float(w.probability), 2)] for w in s.words or []]
             if words:
                 words[0][0] = heard(sound, words[0][0], words[0][1])
-            words = [[round(a + at, 2), round(b + at, 2), w] for a, b, w in words]
+            words = [[round(a + at, 2), round(b + at, 2), w, p] for a, b, w, p in words]
             say(start=words[0][0] if words else round(float(s.start) + at, 2), end=round(float(s.end) + at, 2), text=s.text.strip(), words=words)
         return lang or (info.language if n else None)
 
-    # first_pts=0: silence is put before sound that starts late, so the times are the video's own times
-    p = subprocess.Popen([ffmpeg, "-v", "error"] + guard + ["-i", src, "-map", "0:a:0", "-af", "aresample=%d:async=1:first_pts=0" % RATE,
-                          "-ac", "1", "-f", "s16le", "-"], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    # first_pts=0: silence is put before sound that starts late, so the times are the video's own times. In a TV recording
+    # (.ts, .mpg) ffmpeg only knows that the sound is late when it reads the picture too.
+    head = b""
+    if not live:
+        with open(src, "rb") as f:
+            head = f.read(200)
+    tv = live or head[:4] == b"\0\0\1\xba" or head[:1] == b"\x47" == head[188:189] or head[4:5] == b"\x47" == head[196:197]
+    p = subprocess.Popen([ffmpeg, "-v", "error"] + guard + ["-i", "pipe:0" if live else src, "-map", "0:a:0", "-af", "aresample=%d:async=1:first_pts=0" % RATE,
+                          "-ac", "1", "-f", "s16le", "-"] + (["-map", "0:V:0?", "-c", "copy", "-f", "null", "-"] if tv else []), stdout=subprocess.PIPE, stdin=None if live else subprocess.DEVNULL)
     # part by part, so a long film needs no more memory than a short one
     rest, at, lang, more = np.zeros(0, np.float32), 0.0, None, True
     while more:

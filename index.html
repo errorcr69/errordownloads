@@ -8250,23 +8250,37 @@ window.subLook = (() => {
       x.setRequestHeader('Content-Type', 'application/octet-stream');
       x.upload.onprogress = e => { moved(e.loaded); calm(45000); };
       x.upload.onload = () => calm(110000);
-      x.onload = end(() => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {} if (x.status === 200 && d.ok) ok(); else no(Object.assign(new Error(d.error || ''), { kind: d.kind, status: x.status })); });
+      x.onload = end(() => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {} if (x.status === 200 && d.ok) { if (d.heard > (it.heard || 0)) { it.heard = d.heard; it.clear = d.clear; } ok(); } else no(Object.assign(new Error(d.error || ''), { kind: d.kind, status: x.status })); });
       x.onerror = x.onabort = end(() => no(new Error('')));
       it.xhrs.add(x); calm(45000);
       x.send(blob);
     });
   }
+  // Phones write the "table of contents" of a video (MP4, MOV) at its end. It is sent first, so the server can already
+  // listen to the rest while it arrives. Gives back the block it starts in, or nothing.
+  async function lastFirst(f) {
+    let at = 0, media = false;
+    for (let k = 0; k < 60 && at + 16 <= f.size; k++) {
+      const v = new DataView(await f.slice(at, at + 16).arrayBuffer()), t = String.fromCharCode(v.getUint8(4), v.getUint8(5), v.getUint8(6), v.getUint8(7));
+      const n = v.getUint32(0) === 1 ? v.getUint32(8) * 2 ** 32 + v.getUint32(12) : v.getUint32(0);
+      if ((!k && !/^(ftyp|mdat|moov|wide|free|skip|pnot)$/.test(t)) || t === 'moof' || n < 8) return;
+      if (t === 'moov') return media && f.size - at < 48 * MB ? Math.floor(at / MB) : undefined;
+      media = media || t === 'mdat'; at += n;
+    }
+  }
+  const clock = s => (s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
   // Sends every part of the file the server doesn't have yet.
-  async function sendParts(it, have) {
+  async function sendParts(it, have, ends) {
     const f = it.file, blocks = Math.ceil(f.size / MB), got = new Uint8Array(blocks), busy = new Map();
     if (have) { const b = atob(have); for (let i = 0; i < blocks; i++) if (b.charCodeAt(i >> 3) >> (i & 7) & 1) got[i] = 1; }
     let from = 0, piece = 4, lanes = 0, sure = 0, last = Date.now(), failing = 0, ticked = Date.now(), dead = null, shown = 0;
-    const len = i => Math.min(MB, f.size - i * MB);
+    const len = i => Math.min(MB, f.size - i * MB), tail = it.auto && ends ? await lastFirst(f).catch(() => {}) : undefined;
     for (let i = 0; i < blocks; i++) if (got[i]) sure += len(i);   // 0 free, 1 on the server, 2 on its way
     const take = () => {
       while (from < blocks && got[from] === 1) from++;
-      let a = from;
+      let a = tail === undefined ? blocks : tail;
       while (a < blocks && got[a]) a++;
+      if (a >= blocks) { a = from; while (a < blocks && got[a]) a++; }
       if (a >= blocks) return null;
       let b = a;
       while (b < blocks && b - a < piece && !got[b]) got[b++] = 2;
@@ -8286,8 +8300,8 @@ window.subLook = (() => {
       const dt = (now - marks[0][0]) / 1000, v = dt > 1 ? (n - marks[0][1]) / dt : 0, pct = Math.min(99.9, n * 100 / f.size);
       const text = failing && now - failing > 2500 ? 'Connection lost, trying again… ' + Math.floor(sure * 100 / f.size) + '% is safe'
         : now - last > 6000 ? 'Uploading ' + pct.toFixed(0) + '% · waiting for the server…'
-        : 'Uploading ' + pct.toFixed(f.size > GB ? 1 : 0) + '% of ' + fmtSize(f.size) + (v > 0 ? ' · ' + fmtSize(v) + '/s (' + (v * 8 / 1e6).toFixed(v > 1.25e6 ? 0 : 1) + ' Mbps) · ' + leftText((f.size - n) / v) : '');
-      setS(it, 'run', text, pct);
+        : 'Uploading ' + pct.toFixed(f.size > GB ? 1 : 0) + '% of ' + fmtSize(f.size) + (v > 0 ? ' · ' + fmtSize(v) + '/s (' + (v * 8 / 1e6).toFixed(v > 1.25e6 ? 0 : 1) + ' Mbps)' + (n < f.size ? ' · ' + leftText((f.size - n) / v) : '') : '');
+      setS(it, 'run', text + (it.auto && it.heard ? ' · 🎧 ' + (typeof it.clear === 'number' ? 'subtitles written up to ' + clock(it.heard) + ' (' + it.clear + '% heard clearly)' : 'listened up to ' + clock(it.heard)) : ''), pct);
     };
     const lane = async () => {
       lanes++;
@@ -8340,7 +8354,7 @@ window.subLook = (() => {
     for (let tries = 0; !d; tries++) {
       if (it.stopped) return;
       let res;
-      try { res = await post('new', { name: f.name, size: f.size, format: it.conv, resume: known(key) }); } catch (e) { res = null; }
+      try { res = await post('new', { name: f.name, size: f.size, format: it.conv, auto: !!it.auto, resume: known(key) }); } catch (e) { res = null; }
       if (res && res.r.ok && res.d.id) { d = res.d; break; }
       if (res && res.d.error && (res.d.kind || ![429, 502, 503, 504].includes(res.r.status))) throw new Error(res.d.error);
       if (tries > 30) throw new Error((res && res.d.error) || 'Lost connection to the server.');
@@ -8348,8 +8362,9 @@ window.subLook = (() => {
       for (let w = 0; w < 20 && !it.stopped; w++) await sleep(500);
     }
     it.up = d.id; it.xhrs = new Set(); known(key, d.id);
+    if (!d.have) it.heard = it.clear = null;
     sending.add(key); stayAwake();
-    try { await sendParts(it, d.have); }
+    try { await sendParts(it, d.have, d.ends); }
     catch (e) {
       if (e.kind) known(key, '');
       if (e.kind === 'expired' && !it.stopped && (it.again = (it.again || 0) + 1) <= 2) { setS(it, 'run', 'The server was restarted. Uploading again…', 0); return uploadFile(it); }
@@ -8407,7 +8422,7 @@ window.subLook = (() => {
       show($('c-look'), (auto || !!subFile) && drawn());
       if (auto || subFile) chipRow('c-how', [[true, '📌 Always on the picture'], [false, 'On/off in the player']], drawn(), v => { burn = v; });
     }
-    say(vid && (auto || subFile) ? (auto ? 'The server listens to the video and writes the subtitles by itself, like YouTube. Check them: it can mishear words. Allow about half the video\'s length for it' + (autoMax ? ', up to ' + autoMax / 60 + ' hours of video' : '') + '. ' : '') + (drawn() ? 'The subtitles are drawn on the video, so every phone, TV (from a USB stick too) and app shows them. Slow to make, up to 30 minutes of video, less for 4K.'
+    say(vid && (auto || subFile) ? (auto ? 'The server listens to the video and writes the subtitles by itself, like YouTube. It starts while your file is still uploading, and at the end it tells you which places to check. It needs about half the video\'s length' + (autoMax ? ', up to ' + autoMax / 60 + ' hours of video' : '') + '. ' : '') + (drawn() ? 'The subtitles are drawn on the video, so every phone, TV (from a USB stick too) and app shows them. Slow to make, up to 30 minutes of video, less for 4K.'
       : 'The subtitles go inside the video file. You turn them on or off in your video player, which also picks the font. Any length, exactly the same quality. ' + (format === 'mkv' ? 'On a TV, turn them on with the subtitle button of the remote.' : 'For a TV, pick MKV.'))
       : vid && autoOn ? TYPES[format][1] + ' Want subtitles? Pick "Automatic": the site listens to the video and writes them itself.'
       : pick.kind === 'other' && format === 'zip' ? 'This kind of file can\'t change type here, but it can be packed into a ZIP.' : TYPES[format][1]);

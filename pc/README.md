@@ -90,5 +90,10 @@ Put `config.json`, `tokenizer.json`, `vocabulary.txt` and `model.bin` from
 https://huggingface.co/Systran/faster-whisper-tiny in `errordownloads-models\fw-tiny`, then start the server again.
 Without them the choice is simply not shown. With a `GROQ_API_KEY` set, Groq is used instead (faster, more exact).
 
+The server already listens while a file is still uploading, one upload at a time and only when 700 MB of memory is free
+(`EARLY_MEMORY` changes that number); otherwise it listens after the upload. When a video is ready, the page says how many
+of the words were heard clearly and which places to look at. That comes from the speech model's own score for every word:
+it finds doubtful places, it doesn't prove that the rest is right.
+
 Keys go in `.errordownloads.env` in your user folder, one `NAME=value` per line: `GEMINI_API_KEY` (free) or
 `ANTHROPIC_API_KEY` (paid) turns on the AI chat. Save the file and the website takes the key by itself.

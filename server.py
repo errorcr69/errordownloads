@@ -11,6 +11,7 @@ plus the yt-dlp and ffmpeg programs installed by the Dockerfile.
   GET /api/status?id=...     download progress        -> {"state","percent",...}
   GET /api/file?id=...       the finished file
 """
+import array
 import ipaddress
 import json
 import os
@@ -352,6 +353,13 @@ def rate_ok(ip, kind):
         if len(rate_hits) > 200000:
             rate_hits.clear()   # last resort, only so memory stays bounded
     return ok
+
+
+def rate_full(ip, kind):
+    """Is that limit used up? (Only looks, counts nothing.)"""
+    most, window = RATE_LIMITS[kind]
+    with lock:
+        return sum(time.time() - t < window for t in rate_hits.get((ip_key(ip), kind), [])) >= most
 
 
 def disk_free():
@@ -2420,8 +2428,8 @@ def _done_extras(job, st):
     subs = sub_list(job)
     if subs:
         st["subs"] = subs
-    unsure = (job.get("conv") or {}).get("unsure") or (job.get("ai") or {}).get("unsure")
-    for note in (job.get("fake"), HARD_TO_HEAR if unsure else None):
+    heard = [x for x in (job.get("conv") or {}, job.get("ai") or {}) if x.get("check") or x.get("unsure")]
+    for note in (job.get("fake"), check_note(heard[0].get("check"), heard[0].get("unsure")) if heard else None):
         if note:
             st["note"] = (st["note"] + " " if st.get("note") else "") + note
     return st
@@ -2524,6 +2532,11 @@ def cancel_job(jid, ip):
             if job.get("conv") and job["conv"].get("proc"):
                 kill_tree(job["conv"]["proc"])
         drop_dir(job["dir"])   # housekeeping drops the entry (and tries again) soon
+        with lock:
+            u = uploads.get(job.get("upload"))
+        e = u and u["early"]   # nobody else waits for what is being heard of this upload: that stops too
+        if e and u["got"] >= u["size"] and not e["users"] and not any(j is not job for j in upload_jobs(job["upload"], running=True)):
+            e["stop"] = True
     log("stopped by the visitor:", kind)
     return 200, {"ok": True, "state": "stopped"}
 
@@ -2543,6 +2556,7 @@ LISTEN_ON = all(os.path.exists(x) for x in (os.path.join(ROOT, "listen.py"), os.
                                             os.path.join(LISTEN_MODEL, "model.bin")))
 LISTEN_MAX = int(os.environ.get("LISTEN_MINUTES", "240")) * 60   # longest video written down on this computer
 AI_ON = bool(GROQ_KEY) or LISTEN_ON
+NO_SPEECH = "No speech was heard in this video."
 listen_gate = threading.BoundedSemaphore(1)     # one at a time: it needs a few hundred MB of memory
 AI_CHUNK_SECONDS = 1800        # 30 min of 16 kbps mono sound is ~3.6 MB, far below the 25 MB limit
 LANG3 = {"english": "eng", "en": "eng", "hindi": "hin", "hi": "hin", "bengali": "ben", "bn": "ben", "urdu": "urd",
@@ -2659,13 +2673,13 @@ def _cues(segments, offset):
     return out
 
 
-def word_cues(segments):
-    """Sentences with a time for every word -> short lines that come up as they are said, like on YouTube."""
+def word_lines(segments):
+    """Sentences with a time for every word -> the words of each short line."""
     out, cur = [], []
 
     def flush():
         if cur:
-            out.append([cur[0][0], cur[-1][1], "".join(w[2] for w in cur).strip()])
+            out.append(cur[:])
             cur.clear()
     for s in segments:
         for w in s.get("words") or [[s["start"], s["end"], s["text"]]]:
@@ -2675,18 +2689,49 @@ def word_cues(segments):
                 flush()
             cur.append(w)
         flush()
+    return out
+
+
+def word_cues(segments):
+    """... -> lines that come up as they are said, like on YouTube."""
+    out = [[ws[0][0], ws[-1][1], "".join(w[2] for w in ws).strip()] for ws in word_lines(segments)]
     for k, c in enumerate(out):   # stays a moment longer, but never into the next line
         c[1] = max(c[0] + 0.3, min(max(c[1] + 0.35, c[0] + 0.9), out[k + 1][0] if k + 1 < len(out) else 1e9))
     return [(a, b, _two_lines(t)) for a, b, t in out if t]
 
 
-def listen_srt(media, workdir, translate, st, stopped):
-    """make_srt on this computer itself, see listen.py."""
-    total = media_seconds(media) or 0.0
+def check_words(segments, st):
+    """Whisper says for every word how sure it is, and that is a good check (measured with known texts: words from 0.9 up
+    were 97% right, under 0.5 about half of them). st["check"]: how many of 100 words were heard clearly, and the times of the lines
+    to look at. (Listening twice with the same program changed almost nothing, so that is not done.)"""
+    words = [w for s in segments for w in s.get("words") or []]
+    if not words:
+        return
+    st["check"] = {"clear": round(100.0 * sum(w[3] >= 0.7 for w in words) / len(words)),
+                   "look": [int(ws[0][0]) for ws in word_lines(segments) if len(ws[0]) > 3 and sum(w[3] for w in ws) / len(ws) < 0.5]}
+
+
+def check_note(check, unsure):
+    """What the visitor reads about that when the video is ready."""
+    if unsure or (check and check["clear"] < 50):
+        return HARD_TO_HEAR
+    if not check:
+        return None
+    at = ["%d:%02d:%02d" % (t // 3600, t // 60 % 60, t % 60) if t >= 3600 else "%d:%02d" % (t // 60, t % 60) for t in check["look"]]
+    more = " and %d more places" % (len(at) - 5) if len(at) > 6 else ""
+    at = at[:5] if more else at
+    return "Subtitles checked: %d%% of the words were heard clearly." % check["clear"] + \
+        (" Please look at " + (", ".join(at) + more if more or len(at) == 1 else ", ".join(at[:-1]) + " and " + at[-1]) + "." if at else "")
+
+
+def listen_srt(media, workdir, translate, st, stopped, feed=None):
+    """make_srt on this computer itself, see listen.py. feed: a function that writes the video into the pipe it gets,
+    for a file that is still being uploaded (see early_start, which also looks after the line for that)."""
+    total = 0.0 if feed else media_seconds(media) or 0.0
     if total > LISTEN_MAX:
         raise AiError("This video is too long for automatic subtitles here (the limit is %d minutes)." % (LISTEN_MAX // 60))
     st.update(percent=1, detail="Waiting for a free spot to listen\u2026")
-    while not listen_gate.acquire(timeout=1):
+    while not feed and not listen_gate.acquire(timeout=1):
         if stopped():
             raise AiError(STOP_MSG)
     p, segs, lang, err = None, [], "", os.path.join(workdir, "listen.err")
@@ -2694,10 +2739,13 @@ def listen_srt(media, workdir, translate, st, stopped):
         st.update(percent=2, detail="Listening to the sound\u2026")
         env = dict(os.environ, LISTEN_DEMUXERS=UP_IN[3], PYTHONIOENCODING="utf-8", LISTEN_MOST=str(LISTEN_MAX + 60))
         with open(err, "wb") as ef:
-            p = subprocess.Popen(NICE + [sys.executable, os.path.join(ROOT, "listen.py"), LISTEN_LIB, LISTEN_MODEL, FFMPEG, media,
+            p = subprocess.Popen(NICE + [sys.executable, os.path.join(ROOT, "listen.py"), LISTEN_LIB, LISTEN_MODEL, FFMPEG, "-" if feed else media,
                                          str(max(1, (os.cpu_count() or 2) - 1)), "translate" if translate else ""],
-                                 stdout=subprocess.PIPE, stderr=ef, stdin=subprocess.DEVNULL, start_new_session=True, env=env, **LOW)
-        end = time.time() + MAX_JOB_SECONDS
+                                 stdout=subprocess.PIPE, stderr=ef, stdin=subprocess.PIPE if feed else subprocess.DEVNULL,
+                                 start_new_session=True, env=env, **LOW)
+        if feed:
+            threading.Thread(target=feed, args=(p.stdin,), daemon=True).start()
+        end = time.time() + (UPLOAD_AGE if feed else MAX_JOB_SECONDS)
 
         def watch():
             while p.poll() is None:
@@ -2717,6 +2765,9 @@ def listen_srt(media, workdir, translate, st, stopped):
             else:
                 if "text" in d:
                     segs.append(d)
+                    if not translate and (len(segs) < 40 or len(segs) % 20 == 0):
+                        check_words(segs, st)
+                st["at"] = max(st.get("at", 0), d.get("end", d.get("at", 0)))      # heard up to here, in seconds
                 if total:
                     st["percent"] = round(max(st["percent"], min(97.0, 5 + 92 * d.get("end", d.get("at", 0)) / total)), 1)
                 st.update(detail="Writing down what is said\u2026")
@@ -2731,10 +2782,13 @@ def listen_srt(media, workdir, translate, st, stopped):
     finally:
         if p and p.poll() is None:
             kill_tree(p)
-        listen_gate.release()
+        if not feed:
+            listen_gate.release()
+    if not translate:
+        check_words(segs, st)
     cues = word_cues(segs)
     if not cues:
-        raise AiError("No speech was heard in this video.")
+        raise AiError(NO_SPEECH)
     st.update(percent=98, detail="Adding the subtitles\u2026")
     return "".join("%d\n%s --> %s\n%s\n\n" % (n + 1, _srt_time(a), _srt_time(b), t) for n, (a, b, t) in enumerate(cues)), \
         "en" if translate else lang.lower()
@@ -4072,7 +4126,7 @@ def photos_status(jid):
 # A visitor's own file, of any type, up to UPLOAD_MAX. Cloudflare refuses requests over 100 MB, so the page sends
 # the file in pieces, several at once: the upload runs as fast as the visitor's (and this server's) internet
 # allows, and a dropped connection only repeats the piece it was on. Nothing here slows an upload down.
-#   POST /api/upload/new     {name, size, format, resume?}  -> {id, block, have?}
+#   POST /api/upload/new     {name, size, format, auto?, resume?}  -> {id, block, have?}
 #   POST /api/upload/put?id=&o=<where the piece starts>      <- the piece itself
 #   POST /api/upload/done    {id, format, sub? or auto?, burn?, look?} -> {id} of a normal job (/api/status, /api/file, /api/cancel)
 #   POST /api/upload/cancel  {id}
@@ -4113,6 +4167,9 @@ uploads = {}                     # id -> the upload
 upload_lock = threading.Lock()   # one new upload at a time looks at the free space
 look_gate = threading.BoundedSemaphore(3)    # finished uploads that are looked into at the same time
 auto_gate = threading.BoundedSemaphore(2)    # automatic subtitles: listening has its own line (see listen_gate), other videos go on meanwhile
+early_gate = threading.BoundedSemaphore(1)   # ... and listening to a file that is still arriving (it may wait for the rest for hours) has a place of its own
+early_now = [None]     # the upload that has it
+EARLY_MEMORY = size_bytes(os.environ.get("EARLY_MEMORY", "700M"))   # (listening needs about 400 MB: only while there is room for it)
 light_gate = threading.BoundedSemaphore(2)   # quick work (new container, sound, pictures, zip): never behind a long video
 _trash = set(x for x in old_work if os.path.isdir(x))    # folders that could not be deleted yet (Windows: a file in them was still open)
 
@@ -4207,6 +4264,25 @@ def have_bits(u):
     return base64.b64encode(bytes(bits)).decode()
 
 
+def sparse_file(path):
+    """Windows fills a file with zeros up to the place that is written, so writing the end of a big video first would
+    write it all twice while everything waits. A "sparse" file has no such zeros. True if the end may come first."""
+    if os.name != "nt":
+        return True
+    try:
+        import msvcrt
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.DeviceIoControl.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong,
+                                      ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p]
+        with open(path, "r+b") as f:
+            return bool(k.DeviceIoControl(msvcrt.get_osfhandle(f.fileno()), 0x900C4, None, 0, None, 0, ctypes.byref(ctypes.c_ulong()), None))
+    except Exception:
+        return False
+
+
+AI_LIMIT = "You've made a lot of automatic subtitles. Please wait an hour."
+
+
 def upload_new(req, ip):
     name, fmt = str(req.get("name") or "file")[:300], str(req.get("format") or "").lower()
     size = req.get("size")
@@ -4222,8 +4298,12 @@ def upload_new(req, ip):
     old = str(req.get("resume") or "")
     with lock:
         u = uploads.get(old)
+    auto = req.get("auto") is True and fmt in VIDEO_OUT
     if u and not u["gone"] and u["size"] == size and u["name"] == name:
-        return 200, {"id": old, "block": UPLOAD_BLOCK, "have": have_bits(u)}
+        u["auto"] = auto
+        if auto:
+            early_start(u)
+        return 200, {"id": old, "block": UPLOAD_BLOCK, "have": have_bits(u), "ends": u["ends"]}
     with upload_lock:
         # The same file again from the same visitor, while the first try hears nothing any more (Stop was pressed without a
         # connection, so the page's "cancel" got lost): the first try goes, or it would keep the space from this one.
@@ -4246,6 +4326,8 @@ def upload_new(req, ip):
         held = sum(u["size"] - u["got"] + u["out"] for u in open_now if ip_key(u["ip"]) == ip_key(ip))
         if held and held + size + out > (room + held) / 2:      # (one file may take what is free, a second one not the rest too)
             return 429, {"error": "Your other upload needs most of the free space. Please wait for it to finish."}
+        if auto and AI_ON and rate_full(ip, "ai"):     # (said now, not after a long upload)
+            return 429, {"error": AI_LIMIT, "kind": "limit"}
         if not rate_ok(ip, "upload"):
             return 429, {"error": "You've uploaded a lot of files. Please wait an hour and try again.", "kind": "limit"}
         uid = uuid.uuid4().hex
@@ -4254,13 +4336,16 @@ def upload_new(req, ip):
         ext = file_type(name)
         path = os.path.join(d, "in" + ("." + ext if ext else ""))
         open(path, "wb").close()
+        ends = auto and sparse_file(path)
         u = {"dir": d, "path": path, "name": name, "ext": ext, "size": size, "got": 0, "out": out, "ip": ip,
              "have": bytearray((size + UPLOAD_BLOCK - 1) // UPLOAD_BLOCK), "t": time.time(), "made": time.time(), "new": time.time(), "whole": 0, "gone": False, "some": False,
-             "lock": threading.Lock(), "starting": False}
+             "lock": threading.Lock(), "starting": False, "early": None, "auto": auto, "heard": None, "ends": ends}
         with lock:
             uploads[uid] = u
+    if auto:
+        early_start(u)
     track(ip, "upload", "%s, %.1f MB, to %s" % (ext or "no type", size / 1048576.0, fmt))   # (never the file's name)
-    return 200, {"id": uid, "block": UPLOAD_BLOCK}
+    return 200, {"id": uid, "block": UPLOAD_BLOCK, "ends": ends}      # ("ends": the end of the file may be sent first)
 
 
 def upload_mark(u, start, end):
@@ -4273,6 +4358,234 @@ def upload_mark(u, start, end):
                 u["t"] = u["new"] = time.time()
         if u["got"] >= u["size"] and not u["whole"]:
             u["whole"] = time.time()
+
+
+# Automatic subtitles are written while the file is still arriving: the part that is here goes to listen.py through a
+# pipe, in the order of the file. So they are (nearly) ready when the upload is. If anything about that doesn't work for
+# a file, it is listened to after the upload, as a whole.
+MP4_FIRST = (b"ftyp", b"mdat", b"moov", b"wide", b"free", b"skip", b"pnot")
+MOOV_MAX = 32 << 20
+
+
+def upload_part(u, f, a, b, stopped):
+    """Bytes a..b of an upload, as soon as they are here."""
+    while u["have"].find(0, a // UPLOAD_BLOCK, (b + UPLOAD_BLOCK - 1) // UPLOAD_BLOCK) >= 0:
+        if stopped():
+            raise AiError(STOP_MSG)
+        time.sleep(0.2)
+    f.seek(a)
+    d = f.read(b - a)
+    if stopped() or len(d) != b - a:
+        raise AiError(STOP_MSG)
+    return d
+
+
+def mp4_boxes(d, a, b):
+    """The boxes of an MP4 between a and b: (type, start, start of what is inside, end)."""
+    while a < b:
+        n, kind, inside = int.from_bytes(d[a:a + 4], "big"), bytes(d[a + 4:a + 8]), a + 8
+        if n == 1:
+            n, inside = int.from_bytes(d[a + 8:a + 16], "big"), a + 16
+        elif n == 0:
+            n = b - a
+        if n < inside - a or a + n > b:
+            raise ValueError("a broken box")
+        yield kind, a, inside, a + n
+        a += n
+
+
+def moved_moov(d, start):
+    """The "table of contents" of an MP4 which stands at the end of the file (at `start`), changed so that it can stand in
+    front of the sound and the picture: only then can a video be read from a pipe. All places it names move up by its size."""
+    tables = []
+
+    def look(a, b, deep):
+        for kind, _, inside, end in mp4_boxes(d, a, b):
+            if kind in (b"trak", b"mdia", b"minf", b"stbl") and deep < 5:
+                look(inside, end, deep + 1)
+            elif kind in (b"stco", b"co64"):
+                n = int.from_bytes(d[inside + 4:inside + 8], "big")
+                if inside + 8 + n * (4 if kind == b"stco" else 8) > end:
+                    raise ValueError("a broken table")
+                tables.append((kind, inside, n))
+            elif kind == b"cmov":
+                raise ValueError("a packed table")
+    kind, _, inside, end = next(mp4_boxes(d, 0, len(d)))
+    look(inside, end, 0)
+    grow = sum(4 * n for kind, _, n in tables if kind == b"stco")      # (all become the 64-bit kind: a place may pass 4 GB)
+    size = len(d) + grow
+
+    def places(kind, inside, n):
+        x = array.array("I" if kind == b"stco" else "Q")
+        x.frombytes(d[inside + 8:inside + 8 + n * x.itemsize])
+        if sys.byteorder == "little":
+            x.byteswap()
+        # before it: moves up by the whole new size. After it: only by what it grew
+        x = array.array("Q", (p + (size if p < start else grow) for p in x))
+        if sys.byteorder == "little":
+            x.byteswap()
+        return x.tobytes()
+
+    def build(a, b, deep):
+        out = []
+        for kind, at, inside, end in mp4_boxes(d, a, b):
+            if kind in (b"trak", b"mdia", b"minf", b"stbl") and deep < 5:
+                body = build(inside, end, deep + 1)
+            elif kind in (b"stco", b"co64"):
+                n = int.from_bytes(d[inside + 4:inside + 8], "big")
+                kind, body = b"co64", bytes(d[inside:inside + 8]) + places(kind, inside, n)
+                body += bytes(end - inside - 8 - n * (4 if d[at + 4:at + 8] == b"stco" else 8))
+            else:
+                out.append(d[at:end])
+                continue
+            out.append((len(body) + 8).to_bytes(4, "big") + kind + body)
+        return b"".join(out)
+    if inside != 8:
+        raise ValueError("an unusual table")
+    body = build(inside, end, 0)
+    if len(body) + 8 != size:
+        raise ValueError("an unusual table")
+    return size.to_bytes(4, "big") + b"moov" + body
+
+
+def upload_order(u, f, stopped):
+    """In what order an upload goes into the pipe: a list of (from, to) and ready bytes."""
+    size, whole, at, sound = u["size"], [(0, u["size"])], 0, False
+    for k in range(200):
+        if at + 16 > size:
+            return whole
+        h = upload_part(u, f, at, at + 16, stopped)
+        kind, n = h[4:8], int.from_bytes(h[:4], "big")
+        if n == 1:
+            n = int.from_bytes(h[8:16], "big")
+        if (not k and kind not in MP4_FIRST) or kind == b"moof" or n < 8 or at + n > size:
+            return whole            # another kind of file, or nothing to put in order
+        if not k:
+            first = n if kind == b"ftyp" else 0
+        if kind == b"moov":
+            if not sound:
+                return whole        # it is in front already
+            if n > MOOV_MAX:
+                raise ValueError("a very big table")
+            moov = moved_moov(upload_part(u, f, at, at + n, stopped), at)
+            return [(0, first), moov, (first, at), (at + n, size)]
+        sound = sound or kind == b"mdat"
+        at += n
+    return whole
+
+
+def feed_upload(u, out, stopped):
+    """Writes an upload into listen.py while it arrives."""
+    try:
+        with out, open(u["path"], "rb") as f:
+            for part in upload_order(u, f, stopped):
+                if isinstance(part, bytes):
+                    out.write(part)
+                    continue
+                a, end = part
+                while a < end:
+                    b = min(end, a - a % UPLOAD_BLOCK + UPLOAD_BLOCK)
+                    out.write(upload_part(u, f, a, b, stopped))
+                    a = b
+    except (OSError, ValueError, AiError):
+        pass           # listen.py has ended, the visitor stopped, or an unusual file: all of that shows in the result
+
+
+def memory_free():
+    """Free memory of this computer in bytes (a lot, if that can't be found out)."""
+    try:
+        if os.name == "nt":
+            m = (ctypes.c_ulonglong * 8)()      # MEMORYSTATUSEX: two numbers of 4 bytes, then seven of 8 bytes
+            ctypes.cast(m, ctypes.POINTER(ctypes.c_ulong))[0] = ctypes.sizeof(m)
+            return m[2] if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else 1 << 40
+        with open("/proc/meminfo") as f:
+            return int(re.search(r"MemAvailable:\s*(\d+)", f.read()).group(1)) * 1024
+    except Exception:
+        return 1 << 40
+
+
+def early_start(u):
+    """Automatic subtitles were asked for: start listening while the file is still on its way. If another upload has the
+    one place for this, the next piece tries again."""
+    if GROQ_KEY or not LISTEN_ON or u["early"] or u["heard"]:
+        return
+    if not early_gate.acquire(blocking=False):
+        o = early_now[0]       # (a page that was closed doesn't keep the place while others wait for it)
+        if o and o["early"] and not o["early"]["users"] and o["got"] < o["size"] and time.time() - o["t"] > 60:
+            o["early"]["stop"] = True
+        return
+    with u["lock"]:
+        mine = not u["early"] and not u["gone"] and memory_free() >= EARLY_MEMORY
+        if mine:
+            e = u["early"] = {"st": {"percent": 0, "at": 0}, "srt": None, "msg": "", "ended": threading.Event(), "stop": False, "users": 0}
+            early_now[0] = u
+    if not mine:
+        return early_gate.release()
+
+    def stopped():
+        return e["stop"] or u["gone"] or e["st"]["at"] > LISTEN_MAX + 60 or bool(u["whole"] and time.time() - u["whole"] > MAX_JOB_SECONDS)
+
+    def run():
+        try:
+            e["srt"] = listen_srt(None, u["dir"], False, e["st"], stopped, lambda out: feed_upload(u, out, stopped))[0]
+        except AiError as x:
+            e["msg"] = str(x)
+        except Exception:
+            log("listening during the upload failed:", traceback.format_exc()[-400:])
+        finally:
+            early_now[0] = None
+            early_gate.release()
+            e["ended"].set()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def all_heard(src, at):
+    """Did listening during the upload reach the end of the sound? (at: how far it got, in seconds)"""
+    try:
+        r = subprocess.run([FFPROBE, "-v", "error"] + UP_IN + ["-select_streams", "a:0", "-show_entries", "format=duration:stream=duration",
+                            "-of", "json", src], capture_output=True, text=True, timeout=60, **LOW)
+        d = json.loads(r.stdout or "{}")
+        for x in d.get("streams", [])[:1] + [d.get("format") or {}]:
+            if re.fullmatch(r"[\d.]+", str(x.get("duration") or "")) and at >= float(x["duration"]) - 4:
+                return at > 0
+        # the sound ends before the picture, or the file doesn't say how long it is: look where the last sound is
+        r = subprocess.run([FFMPEG, "-v", "error", "-nostats", "-progress", "-"] + UP_IN + ["-i", src, "-map", "0:a:0", "-c", "copy", "-f", "null", "-"],
+                           capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, **LOW)
+        end = int((re.findall(r"out_time_us=(\d+)", r.stdout) or ["0"])[-1]) / 1e6
+        return r.returncode == 0 and 0 < end - 4 <= at
+    except Exception:
+        return False
+
+
+def upload_srt(u, c, d, st, stopped):
+    """The automatic subtitles of an upload: what was heard while it arrived if that went well, else listen to it now."""
+    e = u["early"]
+    if e and not u["heard"]:
+        with u["lock"]:
+            e["users"] += 1
+        while not e["ended"].is_set():
+            at = e["st"]["at"]
+            st["detail"] = "Writing down what is said\u2026" if at else "Listening to the sound\u2026"
+            if c["duration"]:
+                st["percent"] = round(max(st["percent"], min(97.0, 5 + 92 * at / c["duration"])), 1)
+            if stopped():
+                with u["lock"]:
+                    e["users"] -= 1
+                    e["stop"] = not e["users"]
+                raise AiError(STOP_MSG)
+            e["ended"].wait(0.4)
+        if e["srt"] or e["msg"] == NO_SPEECH:
+            if all_heard(u["path"], e["st"]["at"]):
+                if not e["srt"]:
+                    raise AiError(NO_SPEECH)
+                u["heard"] = e["srt"], e["st"]
+            else:
+                log("listening during the upload ended at %d s, before the end: once more" % e["st"]["at"])
+        u["early"] = None
+    if not u["heard"]:
+        srt, _ = make_srt(u["path"], d, False, st, stopped)
+        u["heard"] = srt, st                    # (kept for another file type or another look of the same upload)
+    return u["heard"]
 
 
 def probe_upload(src):
@@ -4576,8 +4889,8 @@ def auto_job(u, c, d, fmt, burn, look, slow):
     def work(tj):
         st = c["ai"] = {"percent": 0, "detail": "Listening to the sound\u2026"}
         try:
-            srt, _ = make_srt(u["path"], d, False, st, lambda: tj.killed or u["gone"])
-            c["unsure"] = st.get("unsure")
+            srt, how = upload_srt(u, c, d, st, lambda: tj.killed or u["gone"])
+            c["check"], c["unsure"] = how.get("check"), how.get("unsure")
             subs = clean_subs(srt, "auto.srt", d, plain=bool(look))
             cmd, c["duration"], _, _, c["most"] = upload_plan(u, fmt, subs, burn, look, c["temp"], c["progress"])
         except (AiError, UploadError) as e:
@@ -4672,8 +4985,8 @@ def upload_done(req, ip):
                     raise UploadError("This video has no sound, so there is nothing to write down.")
                 if not GROQ_KEY and long > LISTEN_MAX:
                     raise UploadError("This video is too long for automatic subtitles here (the limit is %d minutes)." % (LISTEN_MAX // 60))
-                if not rate_ok(ip, "ai"):
-                    return 429, {"error": "You've made a lot of automatic subtitles. Please wait an hour.", "kind": "limit"}
+                if not u["heard"] and not rate_ok(ip, "ai"):
+                    return 429, {"error": AI_LIMIT, "kind": "limit"}
                 subs = os.path.join(d, "subs.srt")   # (made later: this first plan only looks for problems)
             cmd, c["duration"], slow, note, most = upload_plan(u, fmt, subs, burn, look, c["temp"], c["progress"])
             with upload_lock:         # now it is known how big the result can get
@@ -4714,6 +5027,8 @@ def upload_done(req, ip):
         with lock:
             jobs[jid] = job
             u["out"], u["t"] = 0, time.time()     # the job carries the promise now
+            if u["early"] and not auto and not u["early"]["users"]:
+                u["early"]["stop"] = True         # (another choice was made meanwhile)
         d = None
         return 200, {"id": jid}
     except UploadError as e:
@@ -5370,7 +5685,10 @@ class Handler(BaseHTTPRequestHandler):
                     done = end
         # (whole blocks only: a chunked piece could have ended early)
         upload_mark(u, done, pos if pos == u["size"] else pos - pos % UPLOAD_BLOCK)
-        return self.send_json(200, {"ok": True, "got": u["got"]})
+        if u["auto"] and u["size"] - u["got"] > 8 * UPLOAD_BLOCK:
+            early_start(u)
+        e = u["early"]
+        return self.send_json(200, dict({"ok": True, "got": u["got"]}, **({"heard": int(e["st"]["at"]), "clear": (e["st"].get("check") or {}).get("clear")} if e else {})))
 
     def suggest(self):
         """Suggestion box: the server mails it to the owner through FormSubmit (free), so the
