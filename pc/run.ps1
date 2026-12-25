@@ -319,9 +319,10 @@ try {
 } catch { }
 try { [ED.Power]::SetThreadExecutionState([uint32]2147483649) | Out-Null } catch { }   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 
-# Keys the website itself needs, from the settings file: the AI chat (GEMINI_API_KEY or ANTHROPIC_API_KEY) and Groq.
+# Keys the website itself needs, from the settings file: the AI chat (Cloudflare, Claude or Gemini) and Groq.
 # They are given to the website only, never to the tunnel, and never written to a log. $null: could not be read.
-$WebKeyNames = 'GEMINI_API_KEY', 'GEMINI_MODEL', 'ANTHROPIC_API_KEY', 'CLAUDE_MODEL', 'CHAT_DAILY_CAP', 'GROQ_API_KEY'
+$WebKeyNames = 'GEMINI_API_KEY', 'GEMINI_MODEL', 'ANTHROPIC_API_KEY', 'CLAUDE_MODEL', 'CHAT_DAILY_CAP', 'GROQ_API_KEY',
+    'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_AI_TOKEN'
 function Read-WebKeys {
     $k = @{}
     if (-not (Test-Path $EnvFile)) { return $k }

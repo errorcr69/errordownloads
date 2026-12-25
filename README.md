@@ -33,7 +33,7 @@ Runs on Render (free web service) using the Dockerfile in this folder.
 
 - `NTFY_TOPIC`: secret ntfy channel name. Subscribe to it in the free ntfy phone app to get an alert for each new visitor (IP, country, language, referring site, device) and each lookup or download.
 - `NTFY_ALL=1`: also alert for bots (link previews, uptime checkers).
-- `GEMINI_API_KEY`: turns on the AI chat.
+- `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` (free), `ANTHROPIC_API_KEY` (Claude, paid) or `GEMINI_API_KEY`: turns on the AI chat.
 - `ADMIN_KEY`: private visitor list at `/admin?key=...`.
 - `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `NOTIFY_TO`: visitor e-mail digest every 30 minutes.
 

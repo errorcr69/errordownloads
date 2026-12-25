@@ -96,5 +96,6 @@ of the words were heard clearly and which places to look at. That comes from the
 it finds doubtful places, it doesn't prove that the rest is right.
 Speech that got no words at all is listened to a second time; if it still gets none, the page names that place too.
 
-Keys go in `.errordownloads.env` in your user folder, one `NAME=value` per line: `GEMINI_API_KEY` (free) or
-`ANTHROPIC_API_KEY` (paid) turns on the AI chat. Save the file and the website takes the key by itself.
+Keys go in `.errordownloads.env` in your user folder, one `NAME=value` per line. The AI chat turns on
+with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` (free), `ANTHROPIC_API_KEY` (Claude, paid) or `GEMINI_API_KEY`.
+Save the file and the website takes the key by itself.

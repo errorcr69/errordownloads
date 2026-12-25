@@ -127,6 +127,23 @@ h2{color:#00fff9;font-size:19px;margin:28px 0 6px}a{color:#00fff9}p,li{color:#cf
 # what somebody sees who opens a link that has expired or never existed: plain words, no code
 KIND_PAGE = re.sub(rb'<link rel="canonical"[^>]*>|<p><small>.*?</small></p>', b"", _page("Sorry", "<p>[[TEXT]]</p>")
                    .replace(b"index, follow", b"noindex"), flags=re.S)
+# Who answers in the AI chat: Claude (paid) if its key is set, else Cloudflare Workers AI (free), else Google Gemini (free).
+# The keys stay on this server and are never sent to visitors' browsers.
+ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+CF_ACCOUNT = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip().lower()
+CF_AI_TOKEN = os.environ.get("CLOUDFLARE_AI_TOKEN", "").strip()
+CF_AI_ON = bool(re.fullmatch(r"[0-9a-f]{32}", CF_ACCOUNT) and re.fullmatch(r"[A-Za-z0-9_-]{20,200}", CF_AI_TOKEN))
+CHAT_BY = "claude" if ANTHROPIC_KEY else "cloudflare" if CF_AI_ON else "gemini" if GEMINI_KEY else "off"
+CHAT_PRIVACY = {
+    "claude": """<b>Claude, by Anthropic,</b> answers chat messages (and reads files you attach). Your message is sent to
+Anthropic to get the reply; see Anthropic's privacy policy.""",
+    "cloudflare": """<b>Cloudflare Workers AI</b> answers chat messages (and reads the pictures, PDFs and text files you attach). The
+recent messages of your chat are sent to Cloudflare to get the reply. Cloudflare says it doesn't keep them or train AI with them; see Cloudflare's privacy policy.""",
+    "gemini": """<b>Google Gemini</b> answers chat messages (and reads files you attach). Your message is sent to Google to get the
+reply; see Google's privacy policy.""",
+    "off": "<b>The AI chat</b> is switched off right now.",
+}[CHAT_BY]
 PRIVACY = _page("Privacy Policy", """
 <p>errordownloads is a free tool. There are no accounts and no ads, and we don't sell or share your data.</p>
 <h2>What the server keeps</h2>
@@ -143,8 +160,7 @@ storage) and are gone when you close the tab. For one day your browser also keep
 uploaded, so an interrupted upload can go on. Your download
 history, if you turn it on, is kept only in your browser on this device. We don't use tracking or advertising cookies.</p>
 <h2>Other services the page uses</h2>
-<ul><li><b>Google Gemini</b> answers chat messages (and reads files you attach). Your message is sent to Google to get the
-reply; see Google's privacy policy.</li>
+<ul><li>""" + CHAT_PRIVACY + """</li>
 <li><b>Cloudflare</b> runs the internet speed test and protects the site.</li>
 <li><b>Google Fonts</b> provides the fonts, and video sites provide the thumbnails you see.</li>
 <li><b>Render</b> hosts the server.</li></ul>
@@ -1712,6 +1728,12 @@ def classify_link(url):
 SITES_JSON = json.dumps([{k: h[k] for k in ("host", "name", "v", "l", "p", "g", "lists", "audio") if h.get(k)} for h in SITE_HOSTS],
                         separators=(",", ":")).replace("</", "<\\/")
 INDEX = INDEX.replace(b"/*SITES*/[]", SITES_JSON.encode("utf-8"), 1)
+if CHAT_BY == "claude":
+    INDEX = INDEX.replace(b"Ask our AI", b"Ask Claude AI", 1)
+elif CHAT_BY == "cloudflare":        # it can't search the web, so that switch isn't shown
+    INDEX = INDEX.replace(b'<label class="ch-toggle" title="Look up', b'<label class="ch-toggle hidden" title="Look up', 1)
+if CHAT_BY in ("claude", "cloudflare"):      # they can't listen or watch, so the file chooser doesn't offer it
+    INDEX = INDEX.replace(b'accept="image/*,application/pdf,audio/*,video/*,', b'accept="image/*,application/pdf,', 1)
 INDEX_GZ = gzip.compress(INDEX, 9)   # the page is sent compressed: about 4x smaller, so it opens faster on phones
 # Browsers keep a copy of the page and only re-download it when it has changed (much faster repeat visits).
 INDEX_ETAG = '"%s"' % hashlib.sha256(INDEX).hexdigest()[:20]
@@ -3285,12 +3307,17 @@ def ai_srt_status(aid):
 # ---------- AI chat (Google Gemini, free plan) ----------
 # The key is added by the site owner in Render -> Environment as GEMINI_API_KEY. It stays on the server
 # and is never sent to visitors' browsers.
-GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash"] if m]
+CHAT_WHO = {
+    "claude": "You are Claude, made by Anthropic, the free AI assistant on",
+    "cloudflare": "You are the errordownloads AI, the free AI assistant on",
+    "gemini": "You are the errordownloads AI (Google Gemini answers for you), the free AI assistant on",
+}
 CHAT_SYSTEM = (
-    "You are Claude, made by Anthropic, the free AI assistant on Error Downloads (errordownloads), a free website for downloading videos from YouTube, "
+    CHAT_WHO.get(CHAT_BY, CHAT_WHO["cloudflare"]) + " Error Downloads (errordownloads), a free website for downloading videos from YouTube, "
     "TikTok, Instagram, X and 1000+ other sites. Help with anything the visitor asks: questions, homework, coding, "
-    "writing, ideas, advice, and any photos, PDFs, files, audio or video they attach.\n\n"
+    "writing, ideas, advice, and any " + ("photos, PDFs, files, audio or video" if CHAT_BY == "gemini" else "photos, PDFs or text files")
+    + " they attach.\n\n"
     "How to write:\n"
     "- Be warm, thoughtful and direct, like a knowledgeable friend. Talk to the person naturally, not like a manual.\n"
     "- Answer the actual question first, then add only the detail that helps. Short questions get short answers; "
@@ -3368,8 +3395,7 @@ def chat_contents(messages):
 # Visitors use it free; the site owner's Anthropic account pays per answer. The key is added in Render ->
 # Environment as ANTHROPIC_API_KEY (never sent to browsers). CLAUDE_MODEL picks the model, CHAT_DAILY_CAP limits
 # how many answers the whole site gives per day so the bill can't run away. If no Anthropic key is set, the chat
-# falls back to Gemini (above).
-ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+# falls back to Cloudflare (below) and then to Gemini (above).
 CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-haiku-5-5"   # fast and cheap; "claude-opus-5-5" is the strongest
 try:
     CHAT_DAILY_CAP = max(1, int(os.environ.get("CHAT_DAILY_CAP", "300")))
@@ -3489,9 +3515,246 @@ def claude_reply(messages, search=False):
     return 200, {"reply": text, "sources": sources}
 
 
-def chat_reply(messages, search=False):
+# ---------- AI chat (Cloudflare Workers AI, free plan) ----------
+# CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_TOKEN (a token that may only use Workers AI) come from the owner's Cloudflare
+# page "Workers AI" -> "Use REST API". The free plan gives the whole site 10,000 "neurons" a day (new every day at 00:00
+# UTC) and then stops: it never costs money. So answers are kept to a sensible length and huge files are shortened.
+CF_API = "https://api.cloudflare.com/client/v4/accounts/%s/ai/"
+CF_MODEL = "@cf/google/gemma-4-26b-a4b-it"      # sees pictures too, and is the cheapest of the good ones
+CF_SPARE = "@cf/openai/gpt-oss-120b"            # words only: when the first one is full or gone
+CF_TEXT_MAX = 24000      # characters of chat and files sent with one question
+CF_PICS_MAX = 3
+CF_PDFS_MAX = 3
+CF_ANSWER_MAX = 1500     # tokens, about 1,000 words
+CF_SPARE_MAX = 3000      # the spare one thinks first, and its thoughts count too
+CF_VISITOR_DAY = 60      # questions one visitor may ask in a day, so one person can't use up everybody's free amount
+CF_TIME = 85             # seconds for everything: the visitor's connection is cut after about 100
+CF_IMG = {"image/png", "image/jpeg", "image/webp"}
+
+
+if (CF_ACCOUNT or CF_AI_TOKEN) and not CF_AI_ON:
+    log("cloudflare chat: is off, the account ID (32 letters and numbers) or the token is missing or looks wrong")
+
+
+class CloudflareError(Exception):
+    def __init__(self, status, detail):
+        for secret, name in ((CF_ACCOUNT, "[account]"), (CF_AI_TOKEN, "[token]")):
+            detail = detail.replace(secret, name) if secret else detail
+        Exception.__init__(self, "%s %s" % (status, detail))
+        self.status, self.detail = status, detail
+        self.codes = set(re.findall(r'"(?:code|internalCode)"\s*:\s*"?(\d+)', detail))
+
+
+def cloudflare_post(path, body, ctype, seconds):
+    import urllib.request
+    import urllib.error
+    r = urllib.request.Request(CF_API % CF_ACCOUNT + path, data=body, method="POST",
+                               headers={"Authorization": "Bearer " + CF_AI_TOKEN, "Content-Type": ctype, "User-Agent": "errordownloads"})
+    try:
+        with urllib.request.urlopen(r, timeout=max(3, seconds)) as resp:
+            return json.loads(resp.read(8 * 1024 * 1024).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        raise CloudflareError(e.code, e.read(4000).decode("utf-8", "replace"))
+
+
+def cloudflare_pdf(data, seconds):
+    """The words of a PDF (Cloudflare turns it into text for free), "" if there are none, e.g. a scan."""
+    edge = "ed" + os.urandom(12).hex()
+    body = ('--%s\r\nContent-Disposition: form-data; name="conversionOptions"\r\n\r\n{"pdf":{"metadata":false}}\r\n'
+            '--%s\r\nContent-Disposition: form-data; name="files"; filename="file.pdf"\r\nContent-Type: application/pdf\r\n\r\n'
+            % (edge, edge)).encode() + base64.b64decode(data) + ("\r\n--%s--\r\n" % edge).encode()
+    got = cloudflare_post("tomarkdown", body, "multipart/form-data; boundary=" + edge, seconds)
+    got = got.get("result") if isinstance(got, dict) else None
+    one = got[0] if isinstance(got, list) and got else got
+    if not isinstance(one, dict) or one.get("format") == "error":
+        return ""
+    text = str(one.get("data") or "").strip()
+    # a scan still gives a frame without words: the file's name, "Metadata", "Contents", "Page 1"...
+    left = re.sub(r"(?im)^\s*#+\s*(file\.pdf|metadata|contents|page\s*\d+)\s*$|^\s*[-*]\s*\w+=.*$", "", text)
+    return text if re.search(r"\w", left) else ""
+
+
+def cloudflare_cut(text, room):
+    """The start of the text that fits into room -> (text, what it uses). English counts 1 a letter; Hindi, Bengali and so
+    on 2, Chinese and emoji 4, because the AI needs more of its free amount to read them."""
+    used = 0
+    if text.isascii():
+        return text[:max(0, room)], min(len(text), max(0, room))
+    for i, c in enumerate(text):
+        w = 1 if c < "\x80" else 2 if c < "\u3000" else 4
+        if used + w > room:
+            return text[:i], used
+        used += w
+    return text, used
+
+
+def cloudflare_messages(messages, end):
+    """The visitor's chat (text + attached files) in Cloudflare's format -> (messages, has pictures). The newest come first
+    when it is too much."""
+    out, room, notes, pics, pdfs = [], CF_TEXT_MAX, 1500, 0, 0
+
+    def cut(text, most=None):
+        nonlocal room
+        short, used = cloudflare_cut(text, room if most is None else min(room, most))
+        room -= used
+        return short + ("\n(The rest was too long and was left out.)" if len(short) < len(text) else "")
+
+    for m in reversed(messages[-14:]):
+        if not isinstance(m, dict):
+            continue
+        if out and room <= 0:
+            break
+        me = m.get("role") != "ai"
+        words, images = [], []
+
+        def note(text):              # what the AI should tell about a file it doesn't get
+            nonlocal notes
+            if notes >= len(text):
+                notes -= len(text)
+                words.append("(%s)" % text)
+
+        text = cut(str(m.get("text") or "")[:8000].strip())
+        files = [f for f in (m.get("files") or [])[:10] if isinstance(f, dict)] if me and isinstance(m.get("files"), list) else []
+        reads = sum(1 for f in files if f.get("text") is not None or str(f.get("mime") or "").lower() == "application/pdf")
+        for f in files:
+            name = re.sub(r"[\r\n\"]", " ", str(f.get("name") or "file"))[:60]
+            mime, data = str(f.get("mime") or "").lower(), str(f.get("data") or "")
+            if f.get("text") is not None or (mime == "application/pdf" and data):
+                share, reads = room // max(1, reads), reads - 1          # several files: each gets a fair part
+                if share < 200:
+                    note('The file "%s" was left out because the chat and the other files are already very long. Say so briefly and '
+                         "suggest sending it alone in a new chat." % name)
+                    continue
+                if f.get("text") is not None:
+                    words.append('File "%s":\n%s' % (name, cut(str(f.get("text")), share)))
+                    continue
+                pdfs += 1
+                left = end - time.time() - 35                       # (35 seconds are kept for the answer)
+                if pdfs > CF_PDFS_MAX or left < 3:
+                    note('There was no time to read the PDF "%s". Say so briefly and suggest sending it alone.' % name)
+                    continue
+                try:
+                    got = cloudflare_pdf(data, min(30, left))
+                except CloudflareError as e:
+                    if e.status in (401, 403, 429):
+                        raise
+                    log("cloudflare pdf", e.status, e.detail[:200])
+                    got = ""
+                except Exception as e:
+                    log("cloudflare pdf", type(e).__name__, str(e)[:200])
+                    got = ""
+                if got:
+                    words.append('PDF "%s":\n%s' % (name, cut(got, share)))
+                else:
+                    note('The visitor attached the PDF "%s", but no words could be read from it: it may be a scan. Say so briefly and '
+                         "suggest photos of the pages instead." % name)
+            elif mime in CF_IMG and data and pics < CF_PICS_MAX and CHAT_B64_RE.match(data[:4096]):
+                pics += 1
+                images.append({"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (mime, data)}})
+            elif mime in CF_IMG and data:
+                note('The picture "%s" was left out: you can see %d pictures at most. Say so briefly.' % (name, CF_PICS_MAX))
+            elif data:
+                note('The visitor attached "%s" (%s), which you can\'t open. Say so briefly; you can read text files, PDFs and JPG, '
+                     "PNG or WebP pictures." % (name, mime[:40]))
+        if text:
+            words.append(text)
+        if not words and not images:
+            continue
+        joined = "\n\n".join(words)
+        out.append({"role": "user" if me else "assistant",
+                    "content": ([{"type": "text", "text": joined or "What is in this picture?"}] + images) if images else joined})
+    out.reverse()
+    while out and out[0]["role"] != "user":      # the conversation must start with the visitor
+        out.pop(0)
+    return out, pics > 0
+
+
+cf_day = {"day": "", "n": collections.Counter()}     # today's questions of every visitor (only while Cloudflare answers)
+
+
+def cloudflare_day_ok(who):
+    today = time.strftime("%Y-%m-%d", time.gmtime())        # the free amount is new at 00:00 UTC too
+    with lock:
+        if cf_day["day"] != today:
+            cf_day["day"], cf_day["n"] = today, collections.Counter()
+        if cf_day["n"][who] >= CF_VISITOR_DAY:
+            return False
+        cf_day["n"][who] += 1
+    return True
+
+
+def cloudflare_reply(messages, end=None, who=""):
+    setup = 503, {"error": "The AI chat is being set up. Please check back soon."}
+    busy = 502, {"error": "The AI is busy right now. Please try again in a minute."}
+    end = end or time.time() + CF_TIME
+    if who and not cloudflare_day_ok(who):
+        return 429, {"error": "You've asked the most questions one visitor can ask in a day. Please come back tomorrow."}
+    try:
+        msgs, pics = cloudflare_messages(messages, end)
+        if not msgs or msgs[-1]["role"] != "user":
+            return 400, {"error": "Please type a message."}
+        system = CHAT_SYSTEM + (
+            "\n\nAbout you: you run on an open AI model on Cloudflare. If someone asks what you are, say that; you are not Claude, "
+            "ChatGPT or Gemini. You can't look things up on the internet: when a question needs fresh news or prices, say so. "
+            "Today is %s." % time.strftime("%A, %d %B %Y", time.gmtime(time.time() + 19800)))      # (the date in India)
+        # first the good one, then the spare one, then the good one again but waiting in Cloudflare's line
+        for model, wait in [(CF_MODEL, False), (CF_SPARE, False), (CF_MODEL, True)]:
+            left = end - time.time()
+            if left < 5:
+                break
+            if model == CF_SPARE and pics:
+                continue
+            ask = {"model": model, "messages": [{"role": "system", "content": system}] + msgs, "temperature": 0.7,
+                   "max_tokens": CF_SPARE_MAX if model == CF_SPARE else CF_ANSWER_MAX}
+            if model == CF_MODEL:
+                ask["chat_template_kwargs"] = {"enable_thinking": False}     # thinking uses up the free amount
+            if not wait:
+                ask["options"] = {"rejectIfBusy": True}
+            try:
+                data = cloudflare_post("v1/chat/completions", json.dumps(ask).encode("utf-8"), "application/json",
+                                       left if wait else min(45, left))
+            except CloudflareError as e:
+                log("cloudflare chat", model, e.status, e.detail[:300])
+                if "3036" in e.codes or "daily free allocation" in e.detail:
+                    raise
+                if e.status in (401, 403) and "5035" not in e.codes and "5018" not in e.codes and "3041" not in e.codes:
+                    raise
+                if e.status == 400 and pics and not e.codes & {"5007", "3039"}:
+                    return 400, {"error": "The AI couldn't read that picture. Try a different photo or a shorter message."}
+                if e.status == 413:
+                    return 400, {"error": "That's too big for the AI. Try a smaller picture or a shorter message."}
+                continue
+            except Exception as e:       # no connection, too slow, not JSON
+                log("cloudflare chat", model, type(e).__name__, str(e)[:200])
+                continue
+            text, one = "", {}
+            try:
+                if isinstance(data.get("result"), dict):
+                    data = data["result"]
+                one = data["choices"][0]
+                text = str(one["message"].get("content") or "")
+            except (AttributeError, KeyError, IndexError, TypeError):
+                pass                     # not an answer: the next one is asked
+            text = re.sub(r"^\s*<think>.*?</think>", "", text, count=1, flags=re.S).strip()
+            if text:
+                if one.get("finish_reason") == "length":
+                    text += "\n\n*(That was the longest answer I can give at once. Write \"go on\" for the rest.)*"
+                return 200, {"reply": text, "sources": []}
+            log("cloudflare chat", model, "empty answer", one.get("finish_reason"))
+    except CloudflareError as e:
+        if "3036" in e.codes or "daily free allocation" in e.detail:
+            return 429, {"error": "The free AI has answered all it can for today. Please come back tomorrow."}
+        if e.status in (401, 403):
+            log("cloudflare chat: the token or the account ID is not accepted")
+            return setup
+    return busy
+
+
+def chat_reply(messages, search=False, end=None, who=""):
     if ANTHROPIC_KEY:
         return claude_reply(messages, search)
+    if CF_AI_ON:
+        return cloudflare_reply(messages, end, who)
     if not GEMINI_KEY:
         return 503, {"error": "The AI chat is being set up. Please check back soon."}
     contents = chat_contents(messages)
@@ -5511,7 +5774,8 @@ class Handler(BaseHTTPRequestHandler):
             if twice:
                 self.close_connection = True
                 return self.send_json(429, {"error": "Your last message is still being answered. Please wait for it first."})
-            if not chat_gate.acquire(timeout=60):
+            began = time.time()
+            if not chat_gate.acquire(timeout=25 if CHAT_BY == "cloudflare" else 60):
                 self.close_connection = True
                 self.chat_ended(who)
                 return self.send_json(503, {"error": "The AI is busy right now. Please try again in a moment."})
@@ -5531,7 +5795,8 @@ class Handler(BaseHTTPRequestHandler):
                 lastm = next((m for m in reversed(msgs) if isinstance(m, dict)), {})
                 names = [str(f.get("name", ""))[:40] for f in (lastm.get("files") or []) if isinstance(f, dict)]
                 track(ip, "chat", (str(lastm.get("text", ""))[:120] + (" [files: %s]" % ", ".join(names) if names else "")))
-                code, reply = chat_reply(msgs, search=bool(req.get("search")))
+                # (the time in the line counts, a slow upload doesn't: the visitor's connection is only cut when nothing moves)
+                code, reply = chat_reply(msgs, search=bool(req.get("search")), end=max(began + CF_TIME, time.time() + 60), who=who)
                 del req, msgs
                 return self.send_json(code, reply)
             finally:
@@ -5924,7 +6189,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sstatus":
                 return self.send_json(*stream_status(qs.get("id", "")))
             if path == "/health":
-                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + (b"claude" if ANTHROPIC_KEY else b"gemini" if GEMINI_KEY else b"off") + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if AI_ON else b"off") + (b" listen_minutes=%d" % (LISTEN_MAX // 60) if AI_ON and not GROQ_KEY else b"") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode() + b" ytdlp=" + (ytdlp_info["version"] or "unknown").encode() + b" active=%d" % active_count() + b" guard=" + (b"on" if GUARD_ON else b"off"), "text/plain")
+                return self.send_body(b"ok warp=" + (b"on" if warp_up() else b"off") + b" cookies=" + (b"on" if cookies_on() else b"off") + b" chat=" + CHAT_BY.encode() + b" phone=" + (b"on" if NTFY_TOPIC else b"off") + b" ai_captions=" + (b"on" if AI_ON else b"off") + (b" listen_minutes=%d" % (LISTEN_MAX // 60) if AI_ON and not GROQ_KEY else b"") + (" disk_free_mb=%d busy=%d/%d" % (disk_free() // (1024 * 1024), waiting["lookup"], waiting["download"])).encode() + b" ytdlp=" + (ytdlp_info["version"] or "unknown").encode() + b" active=%d" % active_count() + b" guard=" + (b"on" if GUARD_ON else b"off"), "text/plain")
             if path.startswith(("/http:/", "/https:/")):
                 return self.shortcut(path, u.query, ip)
             return self.send_json(404, {"error": "There is nothing at this address."})
