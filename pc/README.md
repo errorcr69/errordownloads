@@ -89,3 +89,6 @@ in your user folder:
 Put `config.json`, `tokenizer.json`, `vocabulary.txt` and `model.bin` from
 https://huggingface.co/Systran/faster-whisper-tiny in `errordownloads-models\fw-tiny`, then start the server again.
 Without them the choice is simply not shown. With a `GROQ_API_KEY` set, Groq is used instead (faster, more exact).
+
+Keys go in `.errordownloads.env` in your user folder, one `NAME=value` per line: `GEMINI_API_KEY` (free) or
+`ANTHROPIC_API_KEY` (paid) turns on the AI chat. Save the file and the website takes the key by itself.

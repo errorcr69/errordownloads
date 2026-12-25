@@ -319,11 +319,43 @@ try {
 } catch { }
 try { [ED.Power]::SetThreadExecutionState([uint32]2147483649) | Out-Null } catch { }   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 
+# Keys the website itself needs, from the settings file: the AI chat (GEMINI_API_KEY or ANTHROPIC_API_KEY) and Groq.
+# They are given to the website only, never to the tunnel, and never written to a log. $null: could not be read.
+$WebKeyNames = 'GEMINI_API_KEY', 'GEMINI_MODEL', 'ANTHROPIC_API_KEY', 'CLAUDE_MODEL', 'CHAT_DAILY_CAP', 'GROQ_API_KEY'
+function Read-WebKeys {
+    $k = @{}
+    if (-not (Test-Path $EnvFile)) { return $k }
+    try { $lines = [IO.File]::ReadAllLines($EnvFile) } catch { return $null }       # being saved right now
+    foreach ($line in $lines) {
+        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$' -and $WebKeyNames -ccontains $Matches[1]) {
+            $name = $Matches[1]; $v = $Matches[2].Trim().Trim('"', "'").Trim()
+            if ($v) { $k[$name] = $v } else { $k.Remove($name) }
+        }
+    }
+    return $k
+}
+function Join-WebKeys($k) { return (@($WebKeyNames | ForEach-Object { "$_=$($k[$_])" }) -join "`n") }
+
+# Was a key added, changed or taken out since the website started? (then it restarts, once nobody is using it)
+function Test-NewKeys {
+    if ($null -eq $script:WebKeysUsed) { return $false }
+    $k = Read-WebKeys
+    return ($null -ne $k -and (Join-WebKeys $k) -cne $script:WebKeysUsed)
+}
+
 function Start-Server {
     foreach ($f in @($ServerLog, $ServerErr)) { if (Test-Path $f) { Move-Item -Force $f "$f.prev" -ErrorAction SilentlyContinue } }
     $env:NTFY_TOPIC = Get-Topic
-    $p = Start-Process -FilePath $Python -ArgumentList "-u `"$ServerPy`"" -WorkingDirectory $Repo -WindowStyle Hidden `
-        -RedirectStandardOutput $ServerLog -RedirectStandardError $ServerErr -PassThru
+    $keys = Read-WebKeys; $before = @{}
+    if ($null -eq $keys) { Start-Sleep -Seconds 2; $keys = Read-WebKeys }
+    $script:WebKeysUsed = $(if ($null -eq $keys) { '?' } else { Join-WebKeys $keys })
+    try {
+        if ($keys) { foreach ($n in $keys.Keys) { $before[$n] = [Environment]::GetEnvironmentVariable($n); Set-Item -Path "env:$n" -Value $keys[$n] } }
+        $p = Start-Process -FilePath $Python -ArgumentList "-u `"$ServerPy`"" -WorkingDirectory $Repo -WindowStyle Hidden `
+            -RedirectStandardOutput $ServerLog -RedirectStandardError $ServerErr -PassThru
+    } finally {
+        foreach ($n in $before.Keys) { [Environment]::SetEnvironmentVariable($n, $before[$n]) }
+    }
     Write-BackupLog "website started (log: $ServerLog)"
     # wait until it answers, so the Worker is never sent to a server that is still starting
     for ($i = 0; $i -lt 30; $i++) {
@@ -535,6 +567,7 @@ $LinkSaved = $true; $LinkFails = 0; $TunnelSince = Get-Date
 $MainDead = ''; $MainSince = $null
 $nextCheck = Get-Date; $nextMain = Get-Date
 $topicTries = 0; $nextTopic = Get-Date; $nextRest = Get-Date
+$WebKeysUsed = $null; $nextKeys = (Get-Date).AddSeconds(10)
 $UpdateBad = ''; $UpdateSoon = $false; $UpdateSilent = $false; $Again = $false; $nextUpdate = (Get-Date).AddMinutes(10)
 Stop-Leftovers
 try {
@@ -557,6 +590,13 @@ try {
                 } else {
                     Write-BackupLog "Tunnel did not start; retrying (see $TunnelLog)"
                     Stop-Tree $Tunnel
+                }
+            }
+            if ((Get-Date) -ge $nextKeys) {
+                $nextKeys = (Get-Date).AddSeconds(10)
+                if ((Test-NewKeys) -and (Test-Idle)) {
+                    Write-BackupLog 'The keys in the settings file changed: restarting the website with them.'
+                    Stop-Tree $Server                        # the loop starts it again with the new keys
                 }
             }
             if ($topicTries -gt 0 -and (Get-Date) -ge $nextTopic) {
