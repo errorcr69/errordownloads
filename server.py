@@ -2700,15 +2700,16 @@ def word_cues(segments):
     return [(a, b, _two_lines(t)) for a, b, t in out if t]
 
 
-def check_words(segments, st):
+def check_words(segments, st, missed=()):
     """Whisper says for every word how sure it is, and that is a good check (measured with known texts: words from 0.9 up
     were 97% right, under 0.5 about half of them). st["check"]: how many of 100 words were heard clearly, and the times of the lines
-    to look at. (Listening twice with the same program changed almost nothing, so that is not done.)"""
+    to look at: unsure ones, and places where somebody seems to talk but no words were found (missed). (Unsure lines are not
+    listened to twice, that changed almost nothing. Skipped speech is: see again() in listen.py.)"""
     words = [w for s in segments for w in s.get("words") or []]
     if not words:
         return
     st["check"] = {"clear": round(100.0 * sum(w[3] >= 0.7 for w in words) / len(words)),
-                   "look": [int(ws[0][0]) for ws in word_lines(segments) if len(ws[0]) > 3 and sum(w[3] for w in ws) / len(ws) < 0.5]}
+                   "look": sorted({int(ws[0][0]) for ws in word_lines(segments) if len(ws[0]) > 3 and sum(w[3] for w in ws) / len(ws) < 0.5} | {int(t) for t in missed})}
 
 
 def check_note(check, unsure):
@@ -2734,7 +2735,7 @@ def listen_srt(media, workdir, translate, st, stopped, feed=None):
     while not feed and not listen_gate.acquire(timeout=1):
         if stopped():
             raise AiError(STOP_MSG)
-    p, segs, lang, err = None, [], "", os.path.join(workdir, "listen.err")
+    p, segs, missed, lang, err = None, [], [], "", os.path.join(workdir, "listen.err")
     try:
         st.update(percent=2, detail="Listening to the sound\u2026")
         env = dict(os.environ, LISTEN_DEMUXERS=UP_IN[3], PYTHONIOENCODING="utf-8", LISTEN_MOST=str(LISTEN_MAX + 60))
@@ -2762,6 +2763,8 @@ def listen_srt(media, workdir, translate, st, stopped, feed=None):
                 lang = str(d["language"] or "")
             elif "sure" in d:
                 st["unsure"] = d["sure"] < -0.65
+            elif "missed" in d:
+                missed.append(d["missed"])
             else:
                 if "text" in d:
                     segs.append(d)
@@ -2785,7 +2788,7 @@ def listen_srt(media, workdir, translate, st, stopped, feed=None):
         if not feed:
             listen_gate.release()
     if not translate:
-        check_words(segs, st)
+        check_words(segs, st, missed)
     cues = word_cues(segs)
     if not cues:
         raise AiError(NO_SPEECH)
