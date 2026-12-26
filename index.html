@@ -684,28 +684,49 @@
   const pick = a => a[Math.random() * a.length | 0];
   const hsl = (h, s, l, a = 1) => `hsla(${(((h % 360) + 360) % 360).toFixed(0)},${s}%,${l}%,${a})`;
   const el = (cls, css = '') => { const d = document.createElement('div'); if (cls) d.className = cls; d.style.cssText = css; return d; };
-  const off = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
+  const off = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', onCpu())]; };
+  // Phones and slow computers paint the wallpaper on the processor (1 to 9 ms a picture), not on the graphics chip: the glass
+  // reads the wallpaper many times a second, and each read from a slow chip makes the whole page wait till it has finished
+  // everything (0.1 s on average on an old laptop, up to 0.9 s). Its pictures are kept there too, for the same reason.
+  const onCpu = () => lite ? { willReadFrequently: true } : undefined;
 
   // ---------- one animation loop, every display frame, for buttery motion ----------
   const live = new Set();
   // phones: draw at ~30 frames a second and at lower resolution so scrolling stays smooth
   let lite = matchMedia('(pointer: coarse), (max-width: 820px)').matches || !!window.edLight;   // phones, slow graphics chips
-  addEventListener('edlight', () => { lite = true; });      // (found slow while running: from the next wallpaper on)
-  let lastDraw = 0;
+  for (const n of ['edlight', 'edread']) addEventListener(n, () => { if (lite) return; lite = true; if (prepared || making) { prepared = null; prepare(); } });   // (found slow while running: from the next wallpaper on)
+  let lastDraw = 0, lastTs = 0;
+  // edRoll: the page is being scrolled (on), how many of its frames come late meanwhile (late: 0 .. 1) and how long one takes (ms). fast: a quick
+  // swipe on a device that can't keep up: nobody can look at an edge then, so for that moment nearly all drawing waits. Scrolling comes
+  // first: all that draws (the wallpaper, the glass tile, the edges) then takes fewer turns, and all of them again at rest.
+  const roll = window.edRoll = { t: -1e9, late: 0, ms: 17, hz: 17, on: false, fast: false, v: 0, y: 0 };
+  addEventListener('scroll', e => {
+    const now = performance.now(), d = now - roll.t, y = e.target === document ? scrollY : roll.y;
+    if (d > 4) { roll.v = d < 200 ? roll.v * .5 + Math.abs(y - roll.y) / d * .5 : 0; roll.t = now; roll.y = y; }
+  }, { capture: true, passive: true });
   (function loop(ts) {
     requestAnimationFrame(loop);
-    if (document.hidden) return;
-    if (lite && ts - lastDraw < 32) return;
+    if (document.hidden) { lastTs = 0; return; }
+    const on = performance.now() - roll.t < 200, d = ts - lastTs;
+    if (lastTs && d > 4) roll.hz = Math.min(34, Math.max(17, Math.min(roll.hz + .1, d)));   // (its shortest frame lately: 33 ms on a phone that saves power, that is not late)
+    if (on && roll.on && lastTs && d < 500) { roll.late += ((d > roll.hz * 1.3 ? 1 : 0) - roll.late) * .15; roll.ms += (d - roll.ms) * .15; } else if (!on) roll.late *= .98;
+    roll.on = on; lastTs = ts;
+    roll.fast = on && roll.v > (roll.fast ? .7 : 1.2) && (roll.fast || roll.ms > roll.hz * 1.8);
+    if (ts - lastDraw < (roll.fast ? 300 : on && roll.late > .4 ? 90 : lite ? 32 : 0)) return;
     lastDraw = ts;
     const t = ts / 1000;
     for (const s of live) s.draw(t);
   })(performance.now());
 
-  function canvasScene(build) {
+  // (a scene is painted by a generator: it can stop at every "yield", so the next wallpaper is painted a few milliseconds
+  // at a time and the page never stands still for it; see prepare())
+  function* canvasScene(build) {
     const scale = lite ? Math.min(devicePixelRatio || 1, .8) : Math.min(devicePixelRatio || 1, 1.25);
     const W = Math.max(2, Math.round(innerWidth * scale)), H = Math.max(2, Math.round(innerHeight * scale));   // never 0 (a hidden frame)
     const c = document.createElement('canvas'); c.className = 'live'; c.width = W; c.height = H;
-    const x = c.getContext('2d'), s = { canvas: c, ...build(x, W, H) }, d0 = s.draw;
+    c.edCpu = lite;
+    const x = c.getContext('2d', onCpu()), s = { canvas: c, ...(yield* build(x, W, H)) };
+    yield;
     s.draw(performance.now() / 1000);
     return s;
   }
@@ -730,7 +751,7 @@
     b.drawImage(sc, sx - c, sy - c);
   }
   // City skyline (two depth layers) with lit windows, antennas and rooftop boxes. Returns neon signs to animate.
-  function skyline(b, W, H, base, h, cols, layers) {
+  function* skyline(b, W, H, base, h, cols, layers) {
     const signs = [];
     for (const [shade, minH, maxH, win, far] of layers) {
       // windows are collected per colour and painted in one go per layer (thousands of tiny rectangles)
@@ -753,8 +774,9 @@
         if (!far && Math.random() < .5)
           signs.push({ x: x + bw * R(.1, .4), y: y + bh * R(.08, .45), w: bw * R(.3, .7), h: R(8, 22), c: pick(cols), ph: R(0, TAU), fl: Math.random() < .3 });
         x += bw + R(2, 12);
+        yield;
       }
-      winPaths.forEach((p, i) => { b.fillStyle = winCols[i]; b.fill(p); });
+      for (let i = 0; i < 3; i++) { b.fillStyle = winCols[i]; b.fill(winPaths[i]); yield; }
     }
     return signs;
   }
@@ -781,7 +803,7 @@
   const neonSet = h => [hsl(h, 100, 60), hsl(h + 120, 100, 60), hsl(h + 220, 100, 62), hsl(h + 300, 100, 65)];
 
   // ---------- 1: synthwave sunset city (striped sun, skyline, neon grid racing toward you) ----------
-  function synthwave(ctx, W, H) {
+  function* synthwave(ctx, W, H) {
     const h = R(0, 360), neon = hsl(h + 180, 100, 62), hy = H * R(.56, .64), cols = neonSet(h);
     const [bg, b] = off(W, H);
     let g = b.createLinearGradient(0, 0, 0, hy); g.addColorStop(0, hsl(h + 240, 70, 6)); g.addColorStop(.7, hsl(h + 290, 70, 18)); g.addColorStop(1, hsl(h + 330, 85, 38));
@@ -789,7 +811,7 @@
     stars(b, W, hy * .7, 220);
     const sx = W * R(.35, .65), sr = Math.min(W, H) * R(.16, .24), sy = hy - sr * R(.3, .6);
     retroSun(b, W, H, sx, sy, sr, h);
-    const signs = skyline(b, W, H, hy, h, cols, [[hsl(h + 250, 45, 10), .06, .18, .18, true], [hsl(h + 250, 50, 4), .08, .25, .32, false]]);
+    const signs = yield* skyline(b, W, H, hy, h, cols, [[hsl(h + 250, 45, 10), .06, .18, .18, true], [hsl(h + 250, 50, 4), .08, .25, .32, false]]);
     g = b.createLinearGradient(0, hy, 0, H); g.addColorStop(0, hsl(h + 300, 70, 10)); g.addColorStop(1, hsl(h + 250, 70, 3));
     b.fillStyle = g; b.fillRect(0, hy, W, H - hy);
     const speed = R(.25, .45);
@@ -817,13 +839,13 @@
   }
 
   // ---------- 2: rainy neon streets (flickering signs, wet reflections, flying cars) ----------
-  function neonCity(ctx, W, H) {
+  function* neonCity(ctx, W, H) {
     const h = R(0, 360), base = H * R(.72, .8), cols = neonSet(h);
     const [bg, b] = off(W, H);
     let g = b.createLinearGradient(0, 0, 0, base); g.addColorStop(0, hsl(h + 230, 65, 8)); g.addColorStop(1, hsl(h + 290, 70, 26));
     b.fillStyle = g; b.fillRect(0, 0, W, base);
     stars(b, W, base * .5, 140);
-    const signs = skyline(b, W, H, base, h, cols, [[hsl(h + 240, 40, 11), .25, .55, .25, true], [hsl(h + 240, 45, 6), .3, .7, .45, false]]);
+    const signs = yield* skyline(b, W, H, base, h, cols, [[hsl(h + 240, 40, 11), .25, .55, .25, true], [hsl(h + 240, 45, 6), .3, .7, .45, false]]);
     g = b.createLinearGradient(0, base, 0, H); g.addColorStop(0, hsl(h + 260, 50, 9)); g.addColorStop(1, hsl(h + 260, 50, 3));
     b.fillStyle = g; b.fillRect(0, base, W, H - base);
     b.save(); b.globalAlpha = .22; b.translate(0, base * 2); b.scale(1, -1); b.drawImage(bg, 0, 0, W, base, 0, 0, W, base); b.restore();
@@ -848,7 +870,7 @@
   }
 
   // ---------- 3: outrun highway (sun, skyline, palm trees, road rushing toward you) ----------
-  function highway(ctx, W, H) {
+  function* highway(ctx, W, H) {
     const h = R(0, 360), hy = H * R(.5, .58), cx = W * R(.42, .58), cols = neonSet(h), neon = hsl(h + 180, 100, 62);
     const [bg, b] = off(W, H);
     let g = b.createLinearGradient(0, 0, 0, hy); g.addColorStop(0, hsl(h + 250, 70, 7)); g.addColorStop(.6, hsl(h + 300, 75, 22)); g.addColorStop(1, hsl(h + 20, 95, 48));
@@ -856,7 +878,7 @@
     stars(b, W, hy * .5, 160);
     const sr = Math.min(W, H) * R(.14, .2), sy = hy - sr * .35;
     retroSun(b, W, H, cx, sy, sr, h);
-    const signs = skyline(b, W, H, hy, h, cols, [[hsl(h + 260, 45, 14), .04, .11, .2, true], [hsl(h + 260, 50, 7), .05, .15, .38, false]]);
+    const signs = yield* skyline(b, W, H, hy, h, cols, [[hsl(h + 260, 45, 14), .04, .11, .2, true], [hsl(h + 260, 50, 7), .05, .15, .38, false]]);
     g = b.createLinearGradient(0, hy, 0, H); g.addColorStop(0, hsl(h + 280, 60, 9)); g.addColorStop(1, hsl(h + 250, 60, 2));
     b.fillStyle = g; b.fillRect(0, hy, W, H - hy);
     const rw = W * .85;
@@ -897,7 +919,7 @@
   }
 
   // ---------- 4: night harbour (moon, skyline mirrored in rippling water, searchlights, blimps) ----------
-  function harbor(ctx, W, H) {
+  function* harbor(ctx, W, H) {
     const h = R(0, 360), wl = H * R(.6, .68), cols = neonSet(h);
     const [bg, b] = off(W, H);
     let g = b.createLinearGradient(0, 0, 0, wl); g.addColorStop(0, hsl(h + 230, 60, 5)); g.addColorStop(1, hsl(h + 290, 65, 20));
@@ -906,7 +928,7 @@
     const mx = W * R(.15, .85), my = wl * R(.22, .38), mr = Math.min(W, H) * R(.06, .1);
     glow(b, mx, my, mr * .9, mr * 3, hsl(h + 40, 90, 80, .35));
     b.fillStyle = hsl(h + 40, 70, 88); b.beginPath(); b.arc(mx, my, mr, 0, TAU); b.fill();
-    const signs = skyline(b, W, H, wl, h, cols, [[hsl(h + 240, 40, 12), .12, .34, .25, true], [hsl(h + 240, 45, 6), .14, .48, .45, false]]);
+    const signs = yield* skyline(b, W, H, wl, h, cols, [[hsl(h + 240, 40, 12), .12, .34, .25, true], [hsl(h + 240, 45, 6), .14, .48, .45, false]]);
     g = b.createLinearGradient(0, wl, 0, H); g.addColorStop(0, hsl(h + 260, 55, 10)); g.addColorStop(1, hsl(h + 250, 60, 3));
     b.fillStyle = g; b.fillRect(0, wl, W, H - wl);
     const [rf, r] = off(W, Math.ceil(wl)); r.drawImage(bg, 0, 0);
@@ -947,7 +969,7 @@
 
   // ---------- 5: retro-future city: huge blocky towers in a warm amber haze, a great clock tower far away,
   // flying cars darting about all over the sky in every direction, and a light rain ----------
-  function skyLanes(ctx, W, H) {
+  function* skyLanes(ctx, W, H) {
     const h = R(18, 38);
     const [bg, b] = off(W, H), [fg, f] = off(W, H);
     let g = b.createLinearGradient(0, 0, 0, H);
@@ -1006,7 +1028,7 @@
     }
     // the farthest towers: thin pale shapes in the haze, then the far layer
     for (let x = -10; x < W;) { const w = R(W * .02, W * .05); b.fillStyle = hsl(h + 15, 45, 62, .22); b.fillRect(x, H * R(.3, .5), w, H); x += w + R(2, 10); }
-    for (let x = -20; x < W;) { const w = R(W * .04, W * .09); tower(b, x, w, H * R(.2, .46), hsl(h + 15, 35, 55, .5), .25, true); x += w + R(4, 18); }
+    for (let x = -20; x < W;) { const w = R(W * .04, W * .09); tower(b, x, w, H * R(.2, .46), hsl(h + 15, 35, 55, .5), .25, true); x += w + R(4, 18); yield; }
     // the great clock tower in the distance (its hands turn in draw)
     const cx = W * R(.38, .62), cw = Math.max(40, W * .09), ct = H * .13, cr = cw * .38, cy = ct + cw * .55;
     tower(b, cx - cw / 2, cw, ct, hsl(h + 200, 18, 27), .3, false);
@@ -1021,7 +1043,7 @@
       b.beginPath(); b.moveTo(cx + Math.cos(a) * cr * r0, cy + Math.sin(a) * cr * r0); b.lineTo(cx + Math.cos(a) * cr * .93, cy + Math.sin(a) * cr * .93); b.stroke();
     }
     const mids = [];
-    for (let x = -30; x < W;) { const w = R(W * .05, W * .11); if (Math.abs(x + w / 2 - cx) > cw * 1.1) { const top = H * R(.36, .64); tower(b, x, w, top, hsl(h + 195, 22, 18), .4, false); mids.push({ x, w, top }); } x += w + R(10, 40); }
+    for (let x = -30; x < W;) { const w = R(W * .05, W * .11); if (Math.abs(x + w / 2 - cx) > cw * 1.1) { const top = H * R(.36, .64); tower(b, x, w, top, hsl(h + 195, 22, 18), .4, false); mids.push({ x, w, top }); } x += w + R(10, 40); yield; }
     // sky bridges joining neighbouring towers, with a row of lit windows
     for (let i = 0; i + 1 < mids.length; i++) {
       if (Math.random() > .5) continue;
@@ -1032,7 +1054,8 @@
     g = b.createLinearGradient(0, H * .7, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, hsl(h + 15, 70, 60, .35));
     b.fillStyle = g; b.fillRect(0, H * .7, W, H * .3);                                   // warm haze at the bottom
     // two huge dark towers right in front, drawn over the cars for depth
-    tower(f, -W * .03, W * .14, H * .2, hsl(h + 200, 25, 8), .3, false, true);
+    yield; tower(f, -W * .03, W * .14, H * .2, hsl(h + 200, 25, 8), .3, false, true);
+    yield;
     tower(f, W * .9, W * .14, H * .28, hsl(h + 200, 25, 8), .3, false, true);
     // light sprites (made once, so lights are cheap drawImage calls)
     const dot = (col, r) => { const [c, x] = off(r * 2, r * 2); glow(x, r, r, 0, r, col); return c; };
@@ -1194,26 +1217,39 @@
     window.fxHue = h;
   }
   const SCENES = { synthwave, neonCity, highway, harbor, skyLanes };
-  let current = '', prepared = null;
-  function build(kind) {
-    const s = canvasScene(SCENES[kind]);
+  let current = '', prepared = null, making = null;
+  function* make(kind) {
+    const w = innerWidth, h = innerHeight, s = yield* canvasScene(SCENES[kind]);
     const layer = document.createElement('div');
     layer.append(s.canvas, el('scan'), el('vignette'));
-    return { kind, s, layer, w: innerWidth, h: innerHeight };
+    return { kind, s, layer, w, h };
   }
+  const finish = g => { let r; do r = g.next(); while (!r.done); return r.value; };
+  const build = kind => finish(make(kind));
   function show(p) { current = p.kind; swapIn(p.layer, p.s.hue, p.s); }
-  function showLive(kind) { prepared = null; show(build(kind)); }
+  function showLive(kind) { prepared = making = null; show(build(kind)); }
   function pickKind() { let k; do { k = pick(Object.keys(SCENES)); } while (k === current); return k; }
-  // The next wallpaper is drawn a few seconds early, while the browser is idle, so the moment of the
-  // change only has to fade it in.
+  // The next wallpaper is drawn a few seconds early, about 4 ms of it per frame, so the page never stutters for it and
+  // the moment of the change only has to fade it in.
   function prepare() {
     if (document.hidden) return;
-    try { prepared = build(pickKind()); } catch (e) { prepared = null; }
+    const g = making = make(pickKind());
+    const slice = () => {
+      if (making !== g) return;
+      try {
+        const t0 = performance.now();
+        let r;
+        do r = g.next(); while (!r.done && performance.now() - t0 < 4);
+        if (r.done) { making = null; prepared = r.value; } else requestAnimationFrame(() => setTimeout(slice));
+      } catch (e) { making = prepared = null; }
+    };
+    slice();
   }
   const idle = window.requestIdleCallback ? f => requestIdleCallback(f, { timeout: 2500 }) : f => setTimeout(f, 50);
   function next() {
     const forced = new URLSearchParams(location.search).get('weather');   // e.g. ?weather=snow (for testing)
     window.fxWeather = /^(snow|rain|none)$/.test(forced || '') ? forced : pick(['none', 'rain', 'snow', 'none', 'rain', 'snow']);
+    if (making) { const g = making; making = null; try { prepared = finish(g); } catch (e) { prepared = null; } }   // (not ready yet: the rest at once)
     const p = prepared && prepared.w === innerWidth && prepared.h === innerHeight && prepared.kind !== current ? prepared : build(pickKind());
     prepared = null;
     show(p);
@@ -2395,19 +2431,27 @@
 (() => {
   const panels = () => [...document.querySelectorAll('.glass')].filter(g => g.offsetParent !== null);
   // 1. the shine follows one light source
-  let lx = innerWidth * .2, ly = 0, queued = false;
+  // (Every new place of the light makes the browser work out the styles of all that is in the panel again. So all places are
+  // read first, then all are written, a panel where it hardly moved is left alone, and it follows about 30 times a second,
+  // 8 on a slow graphics chip. While the page scrolls it moves on about 6 times a second and once more when it rests.)
+  let lx = innerWidth * .2, ly = 0, queued = 0, shT = -1e9;
   const shine = () => {
-    queued = false;
-    for (const g of panels()) {
-      const r = g.getBoundingClientRect();
-      if (r.bottom < 0 || r.top > innerHeight) continue;
-      g.style.setProperty('--gx', ((lx - r.left) / r.width * 100).toFixed(1) + '%');
-      g.style.setProperty('--gy', ((ly - r.top) / r.height * 100).toFixed(1) + '%');
+    queued = 0; shT = performance.now();
+    const list = panels().map(g => [g, g.getBoundingClientRect()]).filter(p => p[1].bottom >= 0 && p[1].top <= innerHeight && p[1].width);
+    for (const [g, r] of list) {
+      const x = (lx - r.left) / r.width * 100, y = (ly - r.top) / r.height * 100, o = g.edGl;
+      if (o && Math.abs(o[0] - x) < .8 && Math.abs(o[1] - y) < .8) continue;
+      g.edGl = [x, y];
+      g.style.setProperty('--gx', x.toFixed(1) + '%');
+      g.style.setProperty('--gy', y.toFixed(1) + '%');
     }
   };
-  const aim = (x, y) => { lx = x; ly = y; if (!queued) { queued = true; requestAnimationFrame(shine); } };
+  const aim = (x, y, gap = window.edLight ? 120 : 32) => {
+    lx = x; ly = y;
+    if (!queued) queued = setTimeout(() => requestAnimationFrame(shine), Math.max(0, gap - (performance.now() - shT)));
+  };
   addEventListener('pointermove', e => aim(e.clientX, e.clientY), { passive: true });
-  addEventListener('scroll', () => aim(lx, ly), { passive: true });
+  addEventListener('scroll', () => aim(lx, ly, 160), { passive: true });
   let tg = 1e3, tb = 1e3;
   addEventListener('deviceorientation', e => {
     if (e.gamma == null) return;
@@ -2422,7 +2466,7 @@
   const sx = S.getContext('2d');
   const set = (g, k, v) => { if (g.style.getPropertyValue(k) !== v) g.style.setProperty(k, v); };
   function sample() {
-    if (document.hidden) return;
+    if (document.hidden || edRoll.on && edRoll.late > .4) return;   // (scrolling comes first)
     // a slow graphics chip: every read makes the whole page wait for it, so its panels get one deeper, fixed tint instead
     if (window.edLight) { for (const g of panels()) { if (window.edLook !== 'prism') set(g, '--lg-tint', '.5'); set(g, '--lg-glow', 'transparent'); } return; }   // (Prism: from its own copy of the wallpaper, see pzTint)
     const live = document.querySelectorAll('#scene canvas.live'), src = live[live.length - 1];
@@ -3142,7 +3186,8 @@
     tile.el.prepend(c);
     const mkx = o => document.createElement('canvas').getContext('2d', o), rd = { willReadFrequently: true };
     const gl = noGL ? null : c.getContext('webgl', { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
-    const cx = gl ? null : c.getContext('2d'), sx = mkx(), bx = gl ? null : mkx(rd), qx = gl ? null : mkx(rd), rx = gl ? null : mkx();
+    const cx = gl ? null : c.getContext('2d'), bx = gl ? null : mkx(rd), qx = gl ? null : mkx(rd), rx = gl ? null : mkx();
+    let sx = mkx(), sxCpu = false;
     const PAD = 260;   // (Chrome keeps a smaller canvas off the graphics chip, and copying into it would be the slow read)
     const blurry = TILE.blur > 0, bends = TILE.sm > 0;
     const LV = [{ gap: 30, k: 2, nb: 5 }, { gap: 45, k: 1.5, nb: 3 }, { gap: 62, k: 1, nb: 3 }, { gap: 80, k: 1, nb: 1 }];
@@ -3280,6 +3325,8 @@
     }
     // the wallpaper behind the tile: every layer at its opacity, with its vignette (the same as the refract level's copy)
     function wall(R) {
+      const l0 = scene.lastElementChild, v0 = l0 && l0.querySelector('canvas.live'), cpu = !!(v0 && v0.edCpu);
+      if (cpu !== sxCpu) { sxCpu = cpu; sx = mkx(cpu ? rd : undefined); vg = null; size(sx, gl ? Math.max(PAD, W) : W); }   // (it lies where the wallpaper does)
       if (!bg) bg = getComputedStyle(scene).backgroundColor || '#0a0a0f';
       sx.globalAlpha = 1; sx.fillStyle = bg; sx.fillRect(0, 0, W, W);
       const alone = scene.children.length === 1;             // (two while one wallpaper fades into the next)
@@ -3365,12 +3412,15 @@
 
     // the loop, and how hard it works: the median cost of 40 drawings (over 6 ms) or of the page's own frames (over 34 ms
     // apart) takes a step down; it stays there for the visit, so it never swings back and forth
-    let raf = 0, last = 0, prev = 0, seen = false, bad = 0, costs = [], gaps = [];
+    let raf = 0, last = 0, prev = 0, seen = false, bad = 0, lastMs = 0, costs = [], gaps = [];
     const mid = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
     const once = () => {
+      // (the page's layout and a wallpaper painted on the processor wait for whoever asks first: due anyway, not the tile's work)
+      const tA = performance.now();
+      if (innerHeight) for (const v of scene.querySelectorAll('canvas.live')) if (v.edCpu && v.width) v.getContext('2d').getImageData(0, 0, 1, 1);
       const t0 = performance.now();
       try { if (!draw()) return; bad = 0; } catch (e) { if (++bad > 4) { stop(); } return; }   // can't be drawn here: no tile
-      st.draws++; costs.push(performance.now() - t0);
+      st.draws++; lastMs = performance.now() - tA; costs.push(performance.now() - t0);
     };
     const run = () => { if (!raf && !gone && seen && !document.hidden && bad < 5) { prev = 0; raf = requestAnimationFrame(frame); } };
     function frame(t) {
@@ -3379,7 +3429,8 @@
       raf = requestAnimationFrame(frame);
       if (prev && t - prev < 1000) gaps.push(t - prev);
       prev = t;
-      if (t - last < LV[lv].gap) return;
+      const rl = window.edRoll, w = !rl || !rl.on ? 0 : rl.fast ? 300 : rl.late > .4 ? Math.min(150, lastMs * 9) : 0;   // (scrolling comes first)
+      if (t - last < Math.max(w, window.edLight ? 45 : 0, LV[lv].gap)) return;
       last = t;
       once();
       if (costs.length < 40) return;
@@ -3917,7 +3968,10 @@
     if (dl) { const c = mkc('lg-rc-dl'); dl.before(c); S.push({ el: dl, c, place: true, prism: true }); }
     S.forEach(s => { s.key = ''; s.x = s.c.getContext('2d'); });
     stats.surfaces = S.length;
-    const small = document.createElement('canvas'), sx = small.getContext('2d');
+    // (the copy lies where the wallpaper does, on the processor or on the graphics chip: from one to the other is the slow way)
+    let small = null, sx = null, smCpu = null, slowR = 0;
+    const near = cpu => { if (cpu === smCpu) return; smCpu = cpu; small = document.createElement('canvas'); sx = small.getContext('2d', cpu ? { willReadFrequently: true } : undefined); vg = null; };
+    const cpuNow = () => { const v = scene.querySelectorAll('canvas.live'); return v.length > 0 && [...v].every(c => c.edCpu); };
     const big = document.createElement('canvas'), bx = big.getContext('2d', { willReadFrequently: true });
     const mc = document.createElement('canvas'), mx = mc.getContext('2d', { willReadFrequently: true });
     // the entrance slab: its own canvas (a thicker rim, its resting corner radius so the table is built once even while
@@ -4056,7 +4110,38 @@
       C3[0] = (r0 + r1) * .5; C3[1] = (g1 + g2 + g3) * .3333; C3[2] = (b3 + b4) * .5;
     }
 
-    let bgCol = '', bgT = 0, vg = null;
+    // while one wallpaper fades into the next: [the old layer, the new one, how far the new one has faded in]
+    const two = () => {
+      const c = scene.children, ok = l => { const v = l.querySelector('canvas.live'); return v && v.width; };
+      return c.length === 2 && ok(c[0]) && ok(c[1]) ? { a: c[0], b: c[1], op: Math.min(1, Math.max(0, +getComputedStyle(c[1]).opacity || 0)) } : null;
+    };
+    let cg = 1000, calmMs = 0;                             // (calm: ms between two drawings, see tally; the work of the link box)
+
+    // While the page scrolls the link box works from a copy of the wallpaper round it (the wallpaper itself stays put): reading
+    // the graphics chip's picture makes the whole page wait for it, so that happens about 3 times a second, not on every frame.
+    let rol = null;
+    function strip(R, now) {
+      const layer = scene.firstElementChild, cv = layer && layer.querySelector('canvas.live');
+      if (rol && rol.cv === cv && now - rol.t < 300 && rol.iw === innerWidth && rol.ih === innerHeight && Math.max(rol.a, R.top) >= rol.y0 && Math.min(innerHeight, R.bottom) <= rol.y1) return rol;
+      if (!cv || !cv.width || +getComputedStyle(layer).opacity < .99) return null;
+      const cr = cv.getBoundingClientRect(), ss = Math.min(1, cv.width / innerWidth);
+      const a = Math.min(0, cr.top), hh = Math.min(innerHeight - a, R.height + 520), y0 = Math.max(a, Math.min(innerHeight - hh, R.top - 260));   // (a: it zooms a little past the screen)
+      if (!cr.width || !cr.height) return null;
+      const x = rol ? rol.x : document.createElement('canvas').getContext('2d', { willReadFrequently: true }), w = Math.ceil(innerWidth * ss), h = Math.ceil(hh * ss);
+      if (x.canvas.width !== w || x.canvas.height !== h) { x.canvas.width = w; x.canvas.height = h; }
+      const fx = cv.width / cr.width, fy = cv.height / cr.height;
+      x.fillStyle = bgCol || '#0a0a0f'; x.fillRect(0, 0, w, h);
+      x.drawImage(cv, -cr.left * fx, (y0 - cr.top) * fy, w / ss * fx, h / ss * fy, 0, 0, w, h);
+      if (layer.querySelector('.vignette')) {
+        const g = x.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, 'rgba(2,3,10,0)'); g.addColorStop(.42, 'rgba(2,3,10,0)'); g.addColorStop(1, 'rgba(2,3,10,.72)');
+        x.save();
+        x.setTransform(ss * cr.width * .5 * Math.SQRT2, 0, 0, ss * cr.height * .58 * Math.SQRT2, (cr.left + cr.width * .5) * ss, (cr.top + cr.height * .42 - y0) * ss);
+        x.fillStyle = g; x.fillRect(-4, -4, 8, 8);
+        x.restore();
+      }
+      return rol = { x, cv, a, t: now, s: ss, y0, y1: y0 + hh, iw: innerWidth, ih: innerHeight };
+    }
+    let bgCol = '', bgT = 0, vg = null, only = null;       // (only: draw() makes the picture with this wallpaper alone and shows nothing)
     function draw(s, now) {
       const el = s.el;
       if (!el.offsetWidth) { if (s.place) s.c.style.display = 'none'; s.gone = true; return false; }
@@ -4078,18 +4163,24 @@
       let amp = 1;
       if (s.m0) { const u = (now - s.m0) / 520; if (u < 1) amp = Math.max(0, 1 + 2.2 * Math.pow(u - 1, 3) + 1.2 * Math.pow(u - 1, 2)); else s.m0 = 0; }
       const W = s.W, H = s.H, sw = W, sh = H;
+      near(cpuNow());
+      const tr = performance.now();
       if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
       if (big.width !== W || big.height !== H) { big.width = W; big.height = H; }
       if (now - bgT > 1000) { bgT = now; bgCol = getComputedStyle(scene).backgroundColor; }
       // the wallpaper behind the surface: every wallpaper layer at its current opacity, each with its own vignette
       // (#scene .vignette: an ellipse at 50% 42% of the layer, clear to 42%, then darkening to the corners) when it has
       // one, so the bent band matches the clear middle, which shows the real layers, exactly
-      sx.globalAlpha = 1; sx.fillStyle = bgCol || '#0a0a0f'; sx.fillRect(0, 0, sw, sh);
+      const ro = !calm && !only && edRoll.on && scene.children.length === 1 ? strip(R, now) : null;
+      if (ro) {
+        bx.fillStyle = bgCol || '#0a0a0f'; bx.fillRect(0, 0, W, H);
+        bx.drawImage(ro.x.canvas, R.left * ro.s, (R.top - ro.y0) * ro.s, R.width * ro.s, R.height * ro.s, 0, 0, W, H);
+      } else { sx.globalAlpha = 1; sx.fillStyle = bgCol || '#0a0a0f'; sx.fillRect(0, 0, sw, sh); }
       const ex = sw / R.width, ey = sh / R.height;
-      for (const layer of scene.children) {
+      if (!ro) for (const layer of scene.children) {
         const cv = layer.querySelector('canvas.live');
-        if (!cv || !cv.width) continue;
-        const op = +getComputedStyle(layer).opacity;
+        if (!cv || !cv.width || only && layer !== only) continue;
+        const op = only ? 1 : +getComputedStyle(layer).opacity;
         if (!(op > .01)) continue;
         const cr = cv.getBoundingClientRect();
         if (!cr.width || !cr.height) continue;
@@ -4104,8 +4195,10 @@
         sx.restore();
       }
       sx.globalAlpha = 1;
-      bx.drawImage(small, 0, 0, W, H);
+      if (!ro) bx.drawImage(small, 0, 0, W, H);
       const full = bx.getImageData(0, 0, W, H).data;
+      // (a computer that seemed fast, but the page waits long for its graphics chip, again and again: the next wallpapers are painted on the processor)
+      if (!smCpu && !ro && slowR < 12) { slowR = performance.now() - tr > 8 ? slowR + 1 : Math.max(0, slowR - 1); if (slowR > 11) dispatchEvent(new Event('edread')); }
       let mip = full;
       if (s.lod) {   // the 1/3-size copy the squeezed outer strip reads (a smooth average, so it doesn't speckle)
         if (mc.width !== s.MW || mc.height !== s.MH) { mc.width = s.MW; mc.height = s.MH; }
@@ -4166,8 +4259,35 @@
         if (dim !== 1) { r *= dim; g *= dim; b *= dim; }
         d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = al ? al[p] : 255;
       }
-      s.x.putImageData(out, 0, 0);
+      if (!only) s.x.putImageData(out, 0, 0);
       return true;
+    }
+    // calm, while the wallpaper changes: each surface is made twice, once per wallpaper, and from then on only the two
+    // pictures are mixed, in step with the page (reading the wallpaper again and again is what a slow chip can't do)
+    let cf = null;
+    function coreFade(F, t) {
+      if (!cf || cf.a !== F.a || cf.b !== F.b) cf = { a: F.a, b: F.b, step: .02 };
+      for (const s of S) {
+        if (!shown.has(s.el)) continue;
+        const R = s.el.getBoundingClientRect(), at = [R.left, R.top, R.width, R.height].map(Math.round).join();
+        if (s.fF !== cf || s.fAt !== at && t - s.fT > 150) {
+          try {
+            only = F.a; if (!draw(s, t)) continue;
+            s.fa = s.out.data.slice();
+            only = F.b; draw(s, t); s.fb = s.out.data.slice();
+          } finally { only = null; }
+          s.fF = cf; s.fAt = at; s.fT = t; s.fop = -1;
+        }
+        if (Math.abs(F.op - s.fop) < cf.step && !(F.op === 1 && s.fop !== 1)) continue;
+        const t0 = performance.now(), a = s.fa, b = s.fb, d = s.out.data, idx = s.idx, n = idx ? idx.length : s.W * s.H, w = Math.round(F.op * 256);
+        if (a.length !== d.length) { s.fF = null; continue; }
+        for (let q = 0; q < n; q++) {
+          const o = (idx ? idx[q] : q) * 4;
+          d[o] = a[o] + ((b[o] - a[o]) * w >> 8); d[o + 1] = a[o + 1] + ((b[o + 1] - a[o + 1]) * w >> 8); d[o + 2] = a[o + 2] + ((b[o + 2] - a[o + 2]) * w >> 8); d[o + 3] = b[o + 3];
+        }
+        s.x.putImageData(s.out, 0, 0); s.fop = F.op;
+        cf.step = Math.min(.08, Math.max(.02, (performance.now() - t0) * .0034));
+      }
     }
 
     // the loop: the whole visit, whenever a Prism surface is on screen and the page is shown (it picks up again at once
@@ -4176,18 +4296,27 @@
     let raf = 0, last = 0, live = true, costs = [], gap = 30, fails = 0, lvT = 0, coreT = 0;
     stats.draws = 0; stats.level = 0;
     const run = () => { if (!raf && live && shown.size && !document.hidden && !(U && U.busy)) raf = requestAnimationFrame(frame); };
-    const coreRun = () => { if (raf === -1) raf = 0; run(); };   // (calm: now, not at the next turn)
+    // (calm: its pace, faster while the page scrolls as long as a drawing costs little)
+    let cT = 0, scT = -1e9;
+    const cgNow = () => performance.now() - scT < 250 ? Math.min(cg, Math.max(33, (costs.length ? costs[costs.length - 1] : 9) * 9)) : cg;
+    const gapNow = () => performance.now() - scT < 250 ? edRoll.fast ? 250 : (edRoll.late > .4 ? Math.max(gap, Math.min(150, (costs.length ? costs[costs.length - 1] : 9) * 6)) : Math.min(gap, Math.max(14, (costs.length ? costs[costs.length - 1] : 9) * 4))) : gap;
+    addEventListener('scroll', () => { scT = performance.now(); if (calm && live && raf === -1 && scT - last > cgNow()) coreRun(); }, { capture: true, passive: true });
+    const coreRun = () => { if (raf === -1) { clearTimeout(cT); raf = 0; } run(); };   // (calm: now, not at the next turn)
     function frame(t) {
       raf = 0;
       if (!live || !shown.size || document.hidden || (U && U.busy)) return;
-      if (calm) { raf = -1; setTimeout(() => { raf = 0; run(); }, gap); }   // (calm: a timer, no frame loop in between)
+      const F = calm ? two() : null, cgN = calm ? cgNow() : 0;
+      if (cf && !F) { cf = null; last = 0; for (const s of S) s.fF = s.fa = s.fb = null; }
+      if (calm && !F) { raf = -1; clearTimeout(cT); cT = setTimeout(() => { raf = 0; run(); }, cgN); }   // (calm: a timer, no frame loop in between)
       else raf = requestAnimationFrame(frame);
-      if (t - last < (calm ? gap * .8 : gap)) return;
+      if (F) { try { coreFade(F, t); fails = 0; } catch (e) { if (++fails >= 5) stop(); } return; }
+      if (t - last < (calm ? cgN * .8 : gapNow())) return;
       last = t;
       const t0 = performance.now();
       let any = false;
       try { for (const s of S) if (draw(s, t)) { any = true; if (!s.seen) { s.seen = true; frameCheck('refract-' + s.el.id, judge); } } fails = 0; }
       catch (e) { if (++fails >= 5) stop(); return; }       // a wallpaper the page can't read, again and again: plain glass
+      if (calm) calmMs += performance.now() - t0;
       if (any) { stats.draws++; costs.push(performance.now() - t0); if (costs.length > 60) costs.shift(); coreT = t; }
       stats.drawMs = costs.length ? +(costs.reduce((a, b) => a + b) / costs.length).toFixed(2) : 0;
     }
@@ -4202,7 +4331,7 @@
     const LV = [{ gap: 30, k: 3, cap: 1, nb: 5 }, { gap: 45, k: 2, cap: 1, nb: 5 }, { gap: 45, k: 1.5, cap: .6, nb: 3 }, { gap: 45, k: 1, cap: .4, nb: 3 }];
     let upT = 0, upWait = 20000;
     const setLv = n => {
-      if (calm) { lv = 2; lvK = 1; lvCap = .4; nbands = 3; gap = 1500; stats.level = 'calm'; return; } const L = LV[lv = n]; lvT = performance.now(); lvK = L.k; lvCap = L.cap; nbands = FOLD ? L.nb : 1; gap = L.gap; costs = []; stats.level = lv; stats.eased = lv > 0; };
+      if (calm) { lv = 2; lvK = 1; lvCap = .4; nbands = 3; stats.level = 'calm'; return; } const L = LV[lv = n]; lvT = performance.now(); lvK = L.k; lvCap = L.cap; nbands = FOLD ? L.nb : 1; gap = L.gap; costs = []; stats.level = lv; stats.eased = lv > 0; };
     function judge(med) {
       const cost = costs.slice().sort((a, b) => a - b)[costs.length >> 1] || 0, now = performance.now();
       stats.refractFrameMs = med;
@@ -4218,11 +4347,14 @@
         frameCheck('refract-up-' + lv, judge);
       }
     }
-    if (calm) setLv(2); else if (PRISM && !phone) setLv(1);   // (a computer: ~20 drawings a second are plenty)
+    if (calm) setLv(2); else if (PRISM) setLv(1);           // (~20 drawings a second are plenty; it steps up where there is room)
     setInterval(() => { if (live && !calm && !document.hidden && shown.size) frameCheck('refract-again', judge); }, 20000);
+    let pzWake = () => {};
+    const scMo = new MutationObserver(() => { if (!live) return; if (calm) coreRun(); pzWake(); });   // (a new wallpaper: at once, not at the next turn)
+    scMo.observe(scene, { childList: true });
     stats.stopRefract = stop;                              // (goLight: a slow graphics chip)
     function stop() {
-      live = false; cancelAnimationFrame(raf); raf = 0;
+      live = false; cancelAnimationFrame(raf); clearTimeout(cT); raf = 0; scMo.disconnect();
       root.classList.remove('lg-refract'); stats.tier = 'plain';
       S.forEach(s => s.c.remove());
       if (form) form.classList.remove('lg-host');
@@ -4463,14 +4595,14 @@
       const shC = document.createElement('canvas'), shX = shC.getContext('2d', { willReadFrequently: true });
       const soC = document.createElement('canvas'), soX = soC.getContext('2d', { willReadFrequently: true });
       let pvg = null;
-      function paper(x, cw, ch, ss, y0) {
+      function paper(x, cw, ch, ss, y0, one) {               // (one: this wallpaper alone, as if it had faded in fully)
         if (now0 - bgT > 1000) { bgT = now0; bgCol = getComputedStyle(scene).backgroundColor; }
         x.globalAlpha = 1; x.fillStyle = bgCol || '#0a0a0f'; x.fillRect(0, 0, cw, ch);
         x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'low';
         for (const layer of scene.children) {
           const cv = layer.querySelector('canvas.live');
-          if (!cv || !cv.width) continue;
-          const op = +getComputedStyle(layer).opacity;
+          if (!cv || !cv.width || one && layer !== one) continue;
+          const op = one ? 1 : +getComputedStyle(layer).opacity;
           if (!(op > .01)) continue;
           const cr = cv.getBoundingClientRect();
           if (!cr.width || !cr.height) continue;
@@ -4489,10 +4621,10 @@
       }
       let now0 = 0, S = null, T = null, iaT = 0;
       for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'focusin', 'focusout', 'change']) addEventListener(ev, () => { iaT = performance.now(); }, { capture: true, passive: true });
-      function sharp(y0, y1) {
+      function sharp(y0, y1, one) {
         const ss = .4, cw = Math.max(2, Math.ceil(innerWidth * ss)), ch = Math.max(2, Math.ceil((y1 - y0) * ss));
         if (shC.width !== cw || shC.height !== ch) { shC.width = cw; shC.height = ch; pvg = null; }
-        return paper(shX, cw, ch, ss, y0);
+        return paper(shX, cw, ch, ss, y0, one);
       }
       function soft() {
         const ss = .2, cw = Math.max(2, Math.ceil(innerWidth * ss)), ch = Math.max(2, Math.ceil(innerHeight * ss));
@@ -4503,7 +4635,7 @@
       }
 
       // calm (a slow graphics chip): how bright it is behind each card, from the copy just read (no read of its own)
-      function pzTint() {
+      function pzTint(S) {
         for (const s of vis) {
           if (s.kind !== 'after' || !s.el.matches('main > section.glass, main > .msg')) continue;
           const r = s.el.getBoundingClientRect(), x0 = Math.max(0, r.left * S.s | 0), x1 = Math.min(S.w - 1, r.right * S.s | 0), y0 = Math.max(0, r.top * S.s | 0), y1 = Math.min(S.h - 1, r.bottom * S.s | 0);
@@ -4517,10 +4649,10 @@
         }
       }
 
-      // one box: its band, the rows of it on screen
-      function draw(s, L, src, nb) {
-        const R = s.R, sxk = R.width / s.w, syk = R.height / s.h, k = s.k, H = s.H, W = s.W;
-        const j0 = Math.max(0, Math.floor(-R.top / syk * k)), j1 = Math.min(H, Math.ceil((innerHeight - R.top) / syk * k));
+      // one box: its band, the rows of it on screen (to: only worked out into this list of colours, not shown)
+      const rowsOf = s => { const y = s.R.height / s.h; return [Math.max(0, Math.floor(-s.R.top / y * s.k)), Math.min(s.H, Math.ceil((innerHeight - s.R.top) / y * s.k))]; };
+      function draw(s, L, src, nb, to) {
+        const R = s.R, sxk = R.width / s.w, syk = R.height / s.h, [j0, j1] = rowsOf(s);
         if (j1 <= j0) return 0;
         const D = src.d, SW = src.w, SH = src.h, ss = src.s, mx = SW - 1.001, my = SH - 1.001, W4 = SW * 4;
         const ax = R.left * ss - .5, ay = (R.top - src.y0) * ss - .5, kx = sxk * ss, ky = syk * ss;
@@ -4550,14 +4682,25 @@
             g = D[i + 1] * a + D[i + 5] * c + D[j + 1] * e + D[j + 5] * f;
             b = D[i + 2] * a + D[i + 6] * c + D[j + 2] * e + D[j + 6] * f;
           }
-          const pp = P[q], o = pix[q], q3 = q * 3;
+          const pp = P[q], q3 = q * 3;
+          if (to) {
+            to[q3] = (A[0] * r + A[1] * g + A[2] * b + A[9]) * pp + Q[q3];
+            to[q3 + 1] = (A[3] * r + A[4] * g + A[5] * b + A[10]) * pp + Q[q3 + 1];
+            to[q3 + 2] = (A[6] * r + A[7] * g + A[8] * b + A[11]) * pp + Q[q3 + 2];
+            continue;
+          }
+          const o = pix[q];
           d[o] = (A[0] * r + A[1] * g + A[2] * b + A[9]) * pp + Q[q3];
           d[o + 1] = (A[3] * r + A[4] * g + A[5] * b + A[10]) * pp + Q[q3 + 1];
           d[o + 2] = (A[6] * r + A[7] * g + A[8] * b + A[11]) * pp + Q[q3 + 2];
           d[o + 3] = aq[q];
         }
-        // only what was drawn goes to the canvas: the top and bottom rows, the side columns between them
-        const cB = s.cB, sB = Math.min(s.sB, W >> 1);
+        if (!to) show(s, j0, j1);
+        return q1 - q0;
+      }
+      // only what was drawn goes to the canvas: the top and bottom rows, the side columns between them
+      function show(s, j0, j1) {
+        const img = s.M.img, W = s.W, H = s.H, cB = s.cB, sB = Math.min(s.sB, W >> 1);
         let put = (y, y2, x, w, i) => { if (y2 > y && w > 0) s.x.putImageData(img, 0, 0, x, y, w, y2 - y); };
         if (s.strip) {                                                     // (each part to its own strip)
           const xs = s.xs;
@@ -4572,7 +4715,96 @@
           const e = s.strip ? OV : 0, m0 = Math.max(j0, cB - e), m1 = Math.min(j1, H - cB + e);
           put(m0, m1, 0, sB, 2); put(m0, m1, W - sB, sB, 3);
         }
-        return q1 - q0;
+      }
+
+      // One wallpaper fading into the next: every edge shows both, in step with the page. Each wallpaper is read once (the
+      // new one, which moves, again now and then), each box folds both once, and from then on it only mixes its two folded
+      // bands by how far the new one has faded in: cheap enough for every frame. Where even that costs, the steps get
+      // bigger (at most 8% of the fade), so an edge is never further behind than one step.
+      let fd = null;
+      function mix(s, op) {
+        const M = s.M, d = M.img.data, pix = M.pix, a = s.fa, b = s.fb, aq = s.aq, [j0, j1] = s.fJ, w = Math.round(op * 256);
+        for (let q = M.rows[j0], e = M.rows[j1], i = q * 3; q < e; q++, i += 3) {
+          const o = pix[q];
+          d[o] = a[i] + ((b[i] - a[i]) * w >> 8); d[o + 1] = a[i + 1] + ((b[i + 1] - a[i + 1]) * w >> 8); d[o + 2] = a[i + 2] + ((b[i + 2] - a[i + 2]) * w >> 8); d[o + 3] = aq[q];
+        }
+        show(s, j0, j1); s.fop = op; st.mixes = (st.mixes || 0) + 1;
+      }
+      function snap(layer, t) {                              // (one wallpaper alone; the soft copy too where a box needs it)
+        const c = sharp(0, innerHeight, layer);
+        c.t = t; c.n = 1; c.L = layer; c.iw = innerWidth; c.ih = innerHeight;
+        c.T = [...vis].some(s => s.soft) ? soft() : null;
+        return c;
+      }
+      const mixed = (a, b, w, d) => {
+        if (!a || !b || a.d.length !== b.d.length) { const c = b || a; return { d: c.d.slice(), w: c.w, h: c.h, s: c.s, y0: c.y0 }; }   // (never the copy itself: it is written into)
+        if (!d || d.length !== a.d.length) d = new Uint8ClampedArray(a.d.length);
+        for (let i = 0, A = a.d, B = b.d; i < d.length; i += 4) { d[i] = A[i] + ((B[i] - A[i]) * w >> 8); d[i + 1] = A[i + 1] + ((B[i + 1] - A[i + 1]) * w >> 8); d[i + 2] = A[i + 2] + ((B[i + 2] - A[i + 2]) * w >> 8); }
+        return { d, w: b.w, h: b.h, s: b.s, y0: b.y0 };
+      };
+      // (true: this frame is done; false: the usual drawing goes on, while the page scrolls from a mixed copy)
+      function fade(t, t0, L, busy) {
+        const F = two();
+        if (!F) {
+          if (!fd) return false;
+          const o = fd; fd = null; S = T = null;
+          if (o.B && scene.children.length === 1 && scene.firstElementChild === o.b) {
+            for (const s of vis) if (s.fF === o && s.fM === s.M && s.fop < 1) { mix(s, 1); s.t = t; }
+            if (o.B.iw === innerWidth && o.B.ih === innerHeight) { S = o.B; T = o.B.T; }
+          }
+          for (const s of hosts.values()) s.fF = s.fa = s.fb = s.fA = s.fB = null;   // (their pictures hold the old wallpaper)
+          return false;
+        }
+        if (!fd || fd.a !== F.a || fd.b !== F.b) fd = { a: F.a, b: F.b, A: null, B: null, step: .012, tint: false, buf: null, bufT: null };
+        const f = fd, old = c => !c || c.iw !== innerWidth || c.ih !== innerHeight && t - c.t > 120;
+        if (old(f.A)) {
+          if (S && S.L === f.a && !old(S) && t - S.t < 1500) { f.A = S; if (!S.T) S.T = T || ([...vis].some(s => s.soft) ? soft() : null); }   // (the last copy is still it: it stopped moving)
+          else { f.A = snap(f.a, t); if (F.op < .05) return true; }          // (one read a frame, while hardly anything has changed)
+        }
+        if (old(f.B) || f.A.d.length !== f.B.d.length || !busy && t - f.B.t > (calm ? Math.max(700, cg) : late > .4 ? 700 : Math.max(150, 60 * L.gapK * gx))) {
+          const first = !f.B;
+          f.B = snap(f.b, t);
+          if (first && F.op < .05) return true;
+        }
+        if (F.op >= .5 && !f.tint) { f.tint = true; if (window.edLight) pzTint(f.B); }
+        if (busy) {
+          for (const s of hosts.values()) s.fF = null;       // (they move: what was folded before is for another place)
+          if (!S || S.fd !== f || S.B !== f.B || Math.abs(F.op - S.op) > .025) {
+            const w = Math.round(F.op * 256);
+            S = mixed(f.A, f.B, w, f.buf); f.buf = S.d; T = f.A.T && f.B.T ? mixed(f.A.T, f.B.T, w, f.bufT) : null; if (T) f.bufT = T.d;
+            Object.assign(S, { fd: f, B: f.B, op: F.op, t, n: 2, iw: innerWidth, ih: innerHeight });
+          }
+          return false;
+        }
+        // what changed since each was folded: its size, its place, its colours, the new wallpaper (looked at a few times a second)
+        const todo = [], tm = performance.now();
+        let n = 0;
+        for (const s of vis) {
+          const have = s.fF === f && s.fM === s.M;
+          if (have && (Math.abs(F.op - s.fop) >= f.step || F.op === 1 && s.fop !== 1)) { mix(s, F.op); n++; }
+          if (!have || s.fB !== f.B || s.fA !== f.A || s.fA0 !== s.A || s.fP !== s.P || s.ownT <= iaT || t - s.fT > (calm ? 900 : 250)) todo.push([have ? s.fT : -1, s]);
+        }
+        if (n) f.step = Math.min(.08, Math.max(late > .4 ? .035 : calm ? .02 : .012, (performance.now() - tm) * .0034));   // (at most a fifth of the time; frames late anyway: fewer steps)
+        todo.sort((a, b) => a[0] - b[0]);
+        const t1 = performance.now(), most = F.op > .03 && todo.length && todo[0][0] < 0 ? 9 : L.bud;      // (never folded yet and already visible: sooner)
+        for (const [, s] of todo) {
+          if (performance.now() - t1 > most) break;
+          if (!prep(s, t, t0, L, false)) { s.fT = t; s.fF = null; continue; }
+          own(s, t0, false);
+          const nb = s.soft ? L.nbS : L.nbT, R = s.R, J = rowsOf(s), m = s.fR;
+          s.fT = s.t = t;
+          if (J[1] <= J[0]) { s.fF = null; continue; }
+          const same = s.fF === f && s.fM === s.M && s.fA === f.A && s.fA0 === s.A && s.fP === s.P && s.fnb === nb && m && Math.abs(m.left - R.left) + Math.abs(m.top - R.top) + Math.abs(m.width - R.width) + Math.abs(m.height - R.height) < .5;
+          if (same && s.fB === f.B) continue;
+          const N = s.M.n * 3;
+          if (!s.fa || s.fa.length !== N) { s.fa = new Uint8ClampedArray(N); s.fb = new Uint8ClampedArray(N); }
+          const from = c => s.soft && c.T || c;
+          if (!same) draw(s, L, from(f.A), nb, s.fa);
+          draw(s, L, from(f.B), nb, s.fb);
+          s.fF = f; s.fM = s.M; s.fA = f.A; s.fB = f.B; s.fA0 = s.A; s.fP = s.P; s.fnb = nb; s.fR = R; s.fJ = J;
+          mix(s, F.op); st.draws++;
+        }
+        return true;
       }
 
       // the loop: while a box is on screen and the page is shown (not during the entrance)
@@ -4585,15 +4817,17 @@
       // (while it scrolls a scroll event comes every frame: gaps over 25 ms mean late frames, like a late timer below)
       addEventListener('scroll', () => { const now = performance.now(), g = now - scrT; if (g < 120) late += ((g > 25 ? 1 : 0) - late) * .2; scrT = now; clearTimeout(kT); kT = setTimeout(kick, calm ? 330 : 310); if (g > 300 && live) { clearTimeout(nxT); run(); } }, { capture: true, passive: true });
       let kT = 0;
-      const kick = () => { if (!live) return; for (const s of vis) s.t = 0; clearTimeout(nxT); run(); };
+      const kick = () => { if (!live) return; for (const s of vis) s.t = s.fT = 0; clearTimeout(nxT); run(); };
       if (calm) {
         for (const ev of ['pointerup', 'keyup', 'change', 'focusin', 'focusout']) addEventListener(ev, () => setTimeout(() => { if (!live) return; iaT = performance.now(); clearTimeout(nxT); run(); }, 40), { capture: true, passive: true });
         const mainEl = document.querySelector('main');
         if (mainEl && window.ResizeObserver) new ResizeObserver(() => { if (!live) return; last = 0; coreRun(); kick(); }).observe(mainEl);
       }
+      pzWake = () => { clearTimeout(nxT); run(); };
       function warm() { gx = Math.max(gx, 3); }
       const runOK = () => live && vis.size && !document.hidden && !(U && U.busy);
-      const run = () => { if (!raf && runOK()) raf = requestAnimationFrame(frame); };
+      let rqT = 0;
+      const run = () => { if (!raf && runOK()) { rqT = performance.now(); raf = requestAnimationFrame(frame); } };
       // (between drawings there is no frame loop: a timer wakes it a frame before the next box is due; how late that
       // timer comes tells whether the page is short of time, like a late frame)
       let wake = 0;
@@ -4619,19 +4853,42 @@
         if (!runOK()) return;
         raf = requestAnimationFrame(frame);
         if (lastF && t - lastF < 500) { nF++; if (t - lastF > 25) slowF++; late += ((t - lastF > 25 ? 1 : 0) - late) * .15; }   // (is the page itself keeping up?)
-        lastF = t; ft = t; mc.port2.postMessage(0);
+        if (calm && rqT) { nF++; if (performance.now() - rqT > 45) slowF++; rqT = 0; }      // (a frame that is long in coming: the graphics chip is busy)
+        lastF = t; ft = t;
+        if (fd) work(t); else mc.port2.postMessage(0);         // (while the wallpaper changes: in this very frame)
+      }
+      // a box about to be drawn: its size, its place, what it sits on (false: not to be seen now)
+      function prep(s, t, t0, L, busy) {
+        const el = s.el;
+        if (s.mode === 'place') {
+          const st2 = s.c.style;
+          if (document.activeElement === el || !el.offsetWidth || el.offsetParent !== s.c.offsetParent && s.c.offsetParent) { st2.display = 'none'; return false; }
+          const v = [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight].map(n => n + 'px');
+          if (st2.left !== v[0] || st2.top !== v[1] || st2.width !== v[2] || st2.height !== v[3] || st2.display) {
+            st2.left = v[0]; st2.top = v[1]; st2.width = v[2]; st2.height = v[3]; st2.display = '';
+          }
+        }
+        const tl = performance.now();
+        const ok = s.c.isConnected && layout(s, L, busy);
+        part.lay += performance.now() - tl;
+        if (!ok) return false;
+        const R = s.R = el.getBoundingClientRect();
+        if (R.bottom <= 0 || R.top >= innerHeight || R.width < 2) return false;
+        under(s, t0, busy);
+        return true;
       }
       function work(t) {
         if (!runOK()) return;
         const e = effLv(), L = PL[e];
         st.level = e;
         const t0 = performance.now(); now0 = t0;
-        const busy = t - scrT < 300, short = calm && busy && late > .5, quick = busy && !calm, fd = Math.min(80, Math.max(16, t - wT));
+        const busy = t - scrT < 300, short = calm && busy && late > .5, quick = busy && (!calm || late < .35), fdt = Math.min(80, Math.max(16, t - wT));
         wT = t;
         st.busy = (st.busy || 0) + (busy ? 1 : 0); st.short = (st.short || 0) + (short ? 1 : 0); st.late = +late.toFixed(2);
-        const bud = quick ? (coreT === t ? Math.max(2, .08 * fd) : Math.min(10, Math.max(4.5, .15 * fd))) : (coreT === t ? L.bud * .4 : L.bud) * (short ? .5 : 1);   // (less in a frame the link box was drawn in)
+        const bud = quick ? (coreT === t ? Math.max(2, .08 * fdt) : edRoll.late > .4 ? (edRoll.ms > 40 ? Math.min(4, Math.max(2, .05 * fdt)) : Math.min(8, Math.max(3.5, .12 * fdt))) : Math.min(10, Math.max(4.5, .15 * fdt))) : (coreT === t ? L.bud * .4 : L.bud) * (short ? .5 : 1);   // (less in a frame the link box was drawn in)
+        if (fade(t, t0, L, busy)) { tally(t0, 0); return; }
         const gk = L.gapK * gx, due = [];
-        const gpOf = s => { if (calm) return !s.key || !s.t || s.ownT <= iaT ? 60 : busy ? 200 : 1000; const g = (s.soft ? 100 : 66) * gk; return quick ? (late > .5 ? 60 : 24) : g; };
+        const gpOf = s => { if (calm) return !s.key || !s.t || s.ownT <= iaT ? 60 : edRoll.fast ? 200 : busy ? (quick ? 16 : fd ? 80 : 200) : cg; const g = (s.soft ? 100 : 66) * gk; return edRoll.fast && s.key && s.t ? 200 : quick ? (late > .5 ? 60 : 24) : g; };
         // (the ones due, and those nearly due with them: fewer, fuller drawings)
         for (const s of vis) { const od = (t - s.t) / gpOf(s); if (od >= .7) due.push([od, s]); }
         if (!due.length || due.every(d => d[0] < 1)) { sleep(t, gpOf); tally(t0, 0); return; }
@@ -4644,22 +4901,7 @@
           // (short of frames while it scrolls: a box just scrolled in, never drawn yet, is built once it has stayed on
           // screen a second, or the scrolling stops; most only pass by)
           if (short && !s.key && t0 - s.visT < 1000) continue;
-          const el = s.el;
-          if (s.mode === 'place') {
-            const st2 = s.c.style;
-            if (document.activeElement === el || !el.offsetWidth || el.offsetParent !== s.c.offsetParent && s.c.offsetParent) { st2.display = 'none'; s.t = t; continue; }
-            const v = [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight].map(n => n + 'px');
-            if (st2.left !== v[0] || st2.top !== v[1] || st2.width !== v[2] || st2.height !== v[3] || st2.display) {
-              st2.left = v[0]; st2.top = v[1]; st2.width = v[2]; st2.height = v[3]; st2.display = '';
-            }
-          }
-          const tl = performance.now();
-          const ok = s.c.isConnected && layout(s, L, busy);
-          part.lay += performance.now() - tl;
-          if (!ok) { s.t = t; continue; }
-          const R = s.R = el.getBoundingClientRect();
-          if (R.bottom <= 0 || R.top >= innerHeight || R.width < 2) { s.t = t; continue; }
-          under(s, t0, busy);
+          if (!prep(s, t, t0, L, busy)) { s.t = t; continue; }
           if (s.soft) needT = true;
           go.push(s);
         }
@@ -4667,7 +4909,7 @@
         let px = 0;
         try {
           const ts = performance.now();
-          if (!S || t - S.t > (calm ? (busy ? (scene.children.length > 1 || S.n > 1 ? 700 : 1e6) : 900) : short ? Math.max(500, 150 * gk) : busy ? Math.max(300, 150 * gk) : Math.max(150, 60 * gk)) || S.iw !== innerWidth || (S.ih !== innerHeight && (!quick || t - S.t > 100))) { S = sharp(0, innerHeight); S.t = t; S.n = scene.children.length; S.iw = innerWidth; S.ih = innerHeight; if (window.edLight) pzTint(); T = null; }
+          if (!(fd && S && S.fd === fd) && (!S || S.fd || t - S.t > (calm ? (busy ? (scene.children.length > 1 || S.n > 1 ? 700 : 1e6) : cg * .9) : short ? Math.max(500, 150 * gk) : busy ? Math.max(300, 150 * gk) : Math.max(150, 60 * gk)) || S.iw !== innerWidth || (S.ih !== innerHeight && (!quick || t - S.t > 100)))) { S = sharp(0, innerHeight); S.t = t; S.n = scene.children.length; S.L = S.n === 1 ? scene.firstElementChild : null; S.iw = innerWidth; S.ih = innerHeight; if (window.edLight) pzTint(S); T = null; }
           if (needT && !T) T = soft();
           part.snap += performance.now() - ts;
           let drawn = 0;
@@ -4691,20 +4933,29 @@
       // frames late: at most 5 times; a new screen starts at 3 times and eases off a fifth a second); under 70 ms for
       // a while -> a step back up (it starts two
       // steps down: 4 s, then 20 s, twice as long each time a step up proved too much within 30 s, at most 5 min)
+      let cgLo = 80, cgT = -1e9;
       function tally(t0, px) {
         const now = performance.now(), c = now - t0;
-        if (now - scrT < 300 && !calm) { acc = nF = slowF = 0; accT = now; return; }   // (scrolling: that extra work says nothing about the pace at rest)
+        if (fd || now - scrT < 300 && !calm) { acc = calmMs = nF = slowF = 0; accT = now; return; }   // (scrolling, a wallpaper changing: that extra work says nothing about the pace at rest)
         acc += c; st.frameMs = +c.toFixed(2);
         if (!accT) accT = now;
         if (now - accT < 1000) return;
-        const per = acc * 1000 / (now - accT);
+        const span = now - accT, per = acc * 1000 / span;
         st.msPerS = Math.round(per); acc = 0; accT = now;
         let age = 0;
         for (const s of vis) if (s.t && s.R && s.R.bottom > 0 && s.R.top < innerHeight) age = Math.max(age, now - s.t);
         st.maxAgeMs = Math.round(age);
         st.part = Object.fromEntries(Object.entries(part).map(([k, v]) => [k, Math.round(v)])); part = { lay: 0, snap: 0, own: 0, draw: 0 };
-        const slow = nF > 10 && slowF / nF > .5; nF = slowF = 0;
+        const slow = nF > (calm ? 1 : 10) && slowF / nF > .5; nF = slowF = 0;
         st.gx = +gx.toFixed(2); st.slow = slow;
+        // (calm: as often as this device can: about 6% of its time, 12 times a second at most, once a second at least. Late
+        // frames: less often, and not that often again for a minute)
+        if (calm) {
+          const p = per + calmMs * 1000 / span; calmMs = 0;
+          if (slow) { cgLo = Math.min(1000, cg * 1.6); cgT = now; }
+          const want = Math.min(1000, Math.max(now - cgT < 60000 ? cgLo : 80, cg * Math.max(p, 3) / 60));
+          cg = want < cg ? Math.max(want, cg * .55) : want; st.calmGap = Math.round(cg); st.calmMs = Math.round(p);
+        }
         if (pick === tier || calm) return;                   // ?glass=... keeps it as it is, for testing
         // (on the last step, too much work slows every box down instead: at most 3 times, 5 on a phone already short of
         // frames, so never frozen)
@@ -5938,9 +6189,8 @@
   function light() {
     lq = false;
     if (!root.classList.contains('ag-prism') || lx === null) return;
-    for (const el of lit()) {
-      if (!el || !el.offsetWidth) continue;
-      const r = el.getBoundingClientRect();
+    // (all places are read first, then written: a read after a write makes the page work out its styles again)
+    for (const [el, r] of lit().filter(el => el && el.offsetWidth).map(el => [el, el.getBoundingClientRect()])) {
       if (r.bottom < 0 || r.top > innerHeight) continue;
       const vx = (lx - r.left - r.width / 2) / (r.width / 2), vy = (ly - r.top - r.height / 2) / (r.height / 2), l = Math.hypot(vx, vy);
       if (l < .08) continue;                                   // the light right over its middle: keep the last direction
