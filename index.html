@@ -384,9 +384,13 @@
   .ch-msg pre { background: rgba(0,0,0,.45); padding: 10px 12px; border-radius: 12px; overflow-x: auto; margin: 6px 0; }
   .ch-msg pre code { background: none; padding: 0; white-space: pre; }
   .ch-msg h4 { margin: 6px 0 4px; font-size: 15px; }
-  .ch-typing span { display: inline-block; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; background: rgba(255,255,255,.75);
+  .ch-typing { display: flex; align-items: center; }
+  .ch-typing span { flex: none; display: inline-block; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; background: rgba(255,255,255,.75);
                     animation: chdot 1.2s infinite ease-in-out; }
   .ch-typing span:nth-child(2) { animation-delay: .15s; } .ch-typing span:nth-child(3) { animation-delay: .3s; }
+  /* what the AI is doing right now, in words, and for how many seconds */
+  .ch-typing b { min-width: 0; margin-left: 10px; font-size: 14px; font-weight: 400; opacity: .85; overflow-wrap: anywhere; }
+  .ch-typing i { flex: none; margin-left: 10px; font-size: 13px; font-style: normal; opacity: .6; font-variant-numeric: tabular-nums; }
   @keyframes chdot { 0%, 80%, 100% { transform: translateY(0); opacity: .4; } 40% { transform: translateY(-5px); opacity: 1; } }
   .ch-tips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
   .ch-tips .chip { font-size: 13px; padding: 7px 12px; }
@@ -7836,6 +7840,61 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     }
     return out;
   }
+  // While the AI works, the page shows what it is doing: moving dots, a short sentence and the seconds. The sentences come
+  // from the server as they happen (one line of JSON for each step, the answer is the last line).
+  function working() {
+    const d = document.createElement('div'), say = document.createElement('b'), sec = document.createElement('i'), t0 = Date.now();
+    d.className = 'ch-msg ai ch-typing'; d.innerHTML = '<span></span><span></span><span></span>';
+    say.setAttribute('role', 'status'); sec.setAttribute('aria-hidden', 'true'); d.append(say, sec);
+    const last = history[history.length - 1], files = (last && last.files) || [];
+    let known = false, next = 0, until = 0, now = '';
+    const put = t => {
+      if (now === t) return;                        // (not read back from the page: the browser may have translated it)
+      const low = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      now = say.textContent = t;
+      if (low) box.scrollTop = box.scrollHeight;    // (someone reading further up is left alone)
+    };
+    const then = (t, ms) => {                       // a sentence stays long enough to be read; the answer never waits for it
+      clearTimeout(next); const wait = until - Date.now();
+      if (wait > 0) next = setTimeout(then, wait, t, ms); else { put(t); until = Date.now() + ms; }
+    };
+    put(!files.length ? 'Reading your question' : files.length > 1 ? 'Looking at your files' : /^image\//.test(files[0].mime || '') ? 'Looking at your picture' : 'Reading your file');
+    const id = setInterval(() => {
+      const n = Math.round((Date.now() - t0) / 1000);
+      sec.textContent = n + 's';
+      if (!known && n >= 3) put(n < 20 ? 'Thinking' : 'Still working on it');       // (no steps from the server: only what is certain)
+    }, 1000);
+    return {
+      el: d, end() { clearInterval(id); clearTimeout(next); d.remove(); },
+      step(x) {
+        known = true;
+        const words = Array.isArray(x.words) ? x.words.slice(0, 2).map(w => '\u201c' + String(w).slice(0, 80) + '\u201d') : [];
+        if (x.step === 'look' && words.length) then('Looking up ' + words.join(' and '), 1200); else then('Writing the answer', 0);
+      },
+    };
+  }
+  // A long answer is read from its beginning: the question (or, if that is long too, the answer) goes to the top of the box.
+  function toAnswer() {
+    const q = [...box.querySelectorAll('.ch-msg.me')].pop(), a = [...box.querySelectorAll('.ch-msg.ai')].pop();
+    const el = q && q.offsetHeight < box.clientHeight / 3 ? q : a;
+    box.scrollTop = el.offsetTop - box.firstElementChild.offsetTop;      // (not measured on screen: the bubbles may still be moving in)
+  }
+  async function readSteps(r, step) {
+    const dec = new TextDecoder(); let rest = '', data = null;
+    const line = l => { if (!l.trim()) return; const x = JSON.parse(l); if (x.step) step(x); else data = x; };
+    if (r.body && r.body.getReader) {
+      const rd = r.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read();
+        rest += done ? dec.decode() : dec.decode(value, { stream: true });
+        const ls = rest.split('\n'); rest = done ? '' : ls.pop(); ls.forEach(line);
+        if (data) rd.cancel().catch(() => {});
+        if (data || done) break;
+      }
+    } else (await r.text()).split('\n').forEach(line);
+    if (!data) throw new TypeError('the answer stopped halfway');
+    return data;
+  }
   async function ask(text, again) {
     if (waiting) return;
     if (!again) {
@@ -7848,21 +7907,20 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
     }
     save(); render();
     waiting = true; setSend(true);
-    const typing = document.createElement('div');
-    typing.className = 'ch-msg ai ch-typing'; typing.innerHTML = '<span></span><span></span><span></span>';
-    box.append(typing); box.scrollTop = box.scrollHeight;
+    const typing = working();
+    box.append(typing.el); box.scrollTop = box.scrollHeight;
     ctrl = new AbortController();
     try {
-      const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
+      const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Steps': '1' }, signal: ctrl.signal,
                                            body: JSON.stringify({ messages: payload(), search: web.checked }) });
       let data;
-      try { data = await r.json(); }
-      catch (e) { throw new Error(r.status === 413 ? 'Those files are too big. Please attach smaller ones.' : 'The AI is busy right now. Please try again in a moment.'); }
+      try { data = /ndjson/.test(r.headers.get('Content-Type') || '') ? await readSteps(r, typing.step) : await r.json(); }
+      catch (e) { if (e.name === 'AbortError' || e instanceof TypeError) throw e; throw new Error(r.status === 413 ? 'Those files are too big. Please attach smaller ones.' : 'The AI is busy right now. Please try again in a moment.'); }
       if (!r.ok || data.error) throw new Error(data.error || 'Something went wrong. Please try again.');
       history.push({ role: 'ai', text: data.reply, sources: data.sources || [] });
-      save(); render();
+      save(); render(); toAnswer();
     } catch (e) {
-      typing.remove();
+      typing.end();
       const d = document.createElement('div'); d.className = 'ch-msg ai err';
       d.textContent = e.name === 'AbortError' ? 'Stopped.'
         : e instanceof TypeError ? "Couldn't reach the AI. Check your internet connection and press Try again."
@@ -7872,7 +7930,7 @@ $('paste').onclick = async () => { await pasteBtn(); if (/^https?:\/\/\S+$/i.tes
       b.addEventListener('click', () => ask(null, true)); row.append(b);
       box.append(d, row); box.scrollTop = box.scrollHeight;
     } finally {
-      waiting = false; ctrl = null; setSend(false);
+      typing.end(); waiting = false; ctrl = null; setSend(false);
       if (!touch) inp.focus({ preventScroll: true });
     }
   }
